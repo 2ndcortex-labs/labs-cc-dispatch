@@ -28,13 +28,13 @@ export function isAuthorized(req) {
 }
 
 export function resolveTarget(url = '') {
-  if (url.startsWith('/tmux')) {
-    return { port: Number(process.env.TMUX_MCP_PORT || 8001), path: url.replace(/^\/tmux/, '/mcp') || '/mcp' };
+  if (url === '/tmux' || url.startsWith('/tmux/') || url.startsWith('/tmux?')) {
+    return { port: Number(process.env.TMUX_MCP_PORT || 8001), path: url };
   }
-  if (url.startsWith('/files')) {
-    return { port: Number(process.env.FILES_MCP_PORT || 8002), path: url.replace(/^\/files/, '/mcp') || '/mcp' };
+  if (url === '/files' || url.startsWith('/files/') || url.startsWith('/files?')) {
+    return { port: Number(process.env.FILES_MCP_PORT || 8002), path: url };
   }
-  if (url.startsWith('/terminal')) {
+  if (url === '/terminal' || url.startsWith('/terminal/') || url.startsWith('/terminal?')) {
     return { port: Number(process.env.TTYD_PORT || 7681), path: url };
   }
   return null;
@@ -72,8 +72,18 @@ export const server = http.createServer((req, res) => {
   );
 
   proxyReq.on('error', (err) => {
-    res.writeHead(502, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: err.message }));
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err.message }));
+    } else {
+      res.end();
+    }
+  });
+
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      proxyReq.destroy();
+    }
   });
 
   req.pipe(proxyReq, { end: true });

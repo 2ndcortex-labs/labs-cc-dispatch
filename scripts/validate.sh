@@ -43,7 +43,7 @@ process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
 process.env.TMUX_MCP_PORT = '18001';
 process.env.TTYD_PORT = '17681';
 
-const { server } = await import('./templates/railway-worker/gateway.mjs');
+const { server, resolveTarget } = await import('./templates/railway-worker/gateway.mjs');
 
 const upstream = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -62,15 +62,28 @@ try {
   assert.equal(healthBody.ok, true);
   assert.equal(healthBody.status, 'ok');
 
-  const unauthRes = await fetch(`${base}/tmux`);
+  const unauthRes = await fetch(`${base}/tmux/sse`);
   assert.equal(unauthRes.status, 401);
 
-  const authRes = await fetch(`${base}/tmux`, {
+  const authRes = await fetch(`${base}/tmux/sse`, {
     headers: { Authorization: 'Bearer test-secret-token-12345' },
   });
   assert.equal(authRes.status, 200);
   const body = await authRes.json();
-  assert.equal(body.proxiedPath, '/mcp');
+  assert.equal(body.proxiedPath, '/tmux/sse');
+
+  const msgRes = await fetch(`${base}/tmux/message?sessionId=test123`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-secret-token-12345' },
+  });
+  assert.equal(msgRes.status, 200);
+  const msgBody = await msgRes.json();
+  assert.equal(msgBody.proxiedPath, '/tmux/message?sessionId=test123');
+
+  assert.deepEqual(resolveTarget('/files/sse'), { port: 8002, path: '/files/sse' });
+  assert.deepEqual(resolveTarget('/files/message?sessionId=abc'), { port: 8002, path: '/files/message?sessionId=abc' });
+  assert.deepEqual(resolveTarget('/terminal'), { port: 17681, path: '/terminal' });
+  assert.equal(resolveTarget('/tmuxfoo'), null);
 
   const notFoundRes = await fetch(`${base}/unknown`, {
     headers: { Authorization: 'Bearer test-secret-token-12345' },

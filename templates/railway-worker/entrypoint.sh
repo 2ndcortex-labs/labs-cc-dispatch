@@ -146,7 +146,6 @@ echo "[entrypoint] Starting Supergateway (tmux-mcp) on 127.0.0.1:8001..."
 supergateway \
   --stdio "npx -y tmux-mcp" \
   --port 8001 \
-  --baseUrl "http://127.0.0.1:8001/tmux" \
   --ssePath "/tmux/sse" \
   --messagePath "/tmux/message" &
 
@@ -154,7 +153,6 @@ echo "[entrypoint] Starting Supergateway (filesystem-mcp) on 127.0.0.1:8002..."
 supergateway \
   --stdio "npx -y @modelcontextprotocol/server-filesystem ${WORKSPACE_DIR}" \
   --port 8002 \
-  --baseUrl "http://127.0.0.1:8002/files" \
   --ssePath "/files/sse" \
   --messagePath "/files/message" &
 
