@@ -130,6 +130,16 @@ case "${CMD}" in
       exit 2
     fi
 
+    if [ -n "${GCLOUD_CONFIG}" ]; then
+      case "${GCLOUD_CONFIG}" in
+        [a-z]*) ;;
+        *)
+          echo "ERROR: --gcloud-config must start with a lowercase letter a-z (e.g. cce-${ORG}; got: '${GCLOUD_CONFIG}')" >&2
+          exit 2
+          ;;
+      esac
+    fi
+
     mkdir -p "${ORGS_DIR}"
     chmod 700 "${ORGS_DIR}"
     PROFILE="${ORGS_DIR}/${ORG}.env"

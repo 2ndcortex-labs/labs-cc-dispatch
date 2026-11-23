@@ -112,8 +112,8 @@ To manage profiles manually without the wizard:
 
 ```bash
 # Example: two organizations with separate GCP projects & gcloud logins
-./scripts/org-profile.sh init 2ndcortex --gcp-project 2ndcortex-orchestrator --gcloud-config 2ndcortex
-./scripts/org-profile.sh init acme      --gcp-project acme-orchestrator      --gcloud-config acme
+./scripts/org-profile.sh init 2ndcortex --gcp-project 2ndcortex-orchestrator --gcloud-config cce-2ndcortex
+./scripts/org-profile.sh init acme      --gcp-project acme-orchestrator      --gcloud-config cce-acme
 
 ./scripts/org-profile.sh list
 ```

@@ -103,37 +103,39 @@ if [ -z "${ORG}" ]; then
   ORG="$(prompt_plain "Organization short name (lowercase, e.g. 2ndcortex or acme)")"
 fi
 validate_org_name "${ORG}"
+# gcloud configuration names must start with a lowercase letter [a-z]
+GCLOUD_CFG="cce-${ORG}"
 
 echo ""
-echo "--- Step 1: Isolated gcloud configuration ('${ORG}') & Google Sign-In ---"
-if gcloud config configurations describe "${ORG}" >/dev/null 2>&1; then
-  echo "[OK] Reusing existing gcloud configuration '${ORG}'."
+echo "--- Step 1: Isolated gcloud configuration ('${GCLOUD_CFG}') & Google Sign-In ---"
+if gcloud config configurations describe "${GCLOUD_CFG}" >/dev/null 2>&1; then
+  echo "[OK] Reusing existing gcloud configuration '${GCLOUD_CFG}'."
 else
-  gcloud config configurations create "${ORG}" --no-activate >/dev/null
-  echo "[OK] Created gcloud configuration '${ORG}'."
+  gcloud config configurations create "${GCLOUD_CFG}" --no-activate >/dev/null
+  echo "[OK] Created gcloud configuration '${GCLOUD_CFG}'."
 fi
 
-ACTIVE_ACCT="$(gcloud auth list --configuration="${ORG}" --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -n 1 || true)"
+ACTIVE_ACCT="$(gcloud auth list --configuration="${GCLOUD_CFG}" --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -n 1 || true)"
 if [ -n "${ACTIVE_ACCT}" ]; then
   USE_EXISTING="$(prompt_plain "Signed in as ${ACTIVE_ACCT}. Keep this Google account? (Y/n)" "Y")"
   case "${USE_EXISTING}" in
     n|N|no|NO)
-      gcloud auth login --configuration="${ORG}"
+      gcloud auth login --configuration="${GCLOUD_CFG}"
       ;;
   esac
 else
-  echo "Opening browser for Google Cloud login (configuration: '${ORG}')..."
-  gcloud auth login --configuration="${ORG}"
+  echo "Opening browser for Google Cloud login (configuration: '${GCLOUD_CFG}')..."
+  gcloud auth login --configuration="${GCLOUD_CFG}"
 fi
 
 echo ""
 echo "--- Step 2: Select GCP Project & Enable Secret Manager API ---"
-CURRENT_PROJ="$(gcloud config get-value project --configuration="${ORG}" 2>/dev/null | tr -d '\r\n ' || true)"
+CURRENT_PROJ="$(gcloud config get-value project --configuration="${GCLOUD_CFG}" 2>/dev/null | tr -d '\r\n ' || true)"
 [ "${CURRENT_PROJ}" = "(unset)" ] && CURRENT_PROJ=""
 
 if [ -z "${GCP_PROJECT}" ]; then
   echo "Available GCP projects for this account:"
-  gcloud projects list --configuration="${ORG}" --format='table(projectId,name)' || true
+  gcloud projects list --configuration="${GCLOUD_CFG}" --format='table(projectId,name)' || true
   echo ""
   GCP_PROJECT="$(prompt_plain "Enter GCP Project ID for org '${ORG}'" "${CURRENT_PROJ}")"
 fi
@@ -143,9 +145,9 @@ if [ -z "${GCP_PROJECT}" ]; then
   exit 1
 fi
 
-gcloud config set project "${GCP_PROJECT}" --configuration="${ORG}" >/dev/null
+gcloud config set project "${GCP_PROJECT}" --configuration="${GCLOUD_CFG}" >/dev/null
 echo "Enabling Secret Manager API on '${GCP_PROJECT}'..."
-gcloud services enable secretmanager.googleapis.com --project="${GCP_PROJECT}" --configuration="${ORG}"
+gcloud services enable secretmanager.googleapis.com --project="${GCP_PROJECT}" --configuration="${GCLOUD_CFG}"
 echo "[OK] Secret Manager API enabled on '${GCP_PROJECT}'."
 
 echo ""
@@ -163,7 +165,7 @@ case "${DO_SHARED}" in
 
     SHARED_PAYLOAD="$(printf 'SCL_CF_DOMAIN=%s\nSCL_CF_ACCESS_CLIENT_ID=%s\nSCL_CF_ACCESS_CLIENT_SECRET=%s' \
       "${CF_DOMAIN}" "${CF_ACCESS_ID}" "${CF_ACCESS_SECRET}")"
-    upsert_secret "${GCP_PROJECT}" "${ORG}" "cce-orchestrator-shared" "${SHARED_PAYLOAD}"
+    upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-shared" "${SHARED_PAYLOAD}"
     unset CF_DOMAIN CF_ACCESS_ID CF_ACCESS_SECRET SHARED_PAYLOAD
     ;;
 esac
@@ -192,7 +194,7 @@ case "${DO_ADMIN}" in
 
     ADMIN_PAYLOAD="$(printf 'SCL_RAILWAY_API_TOKEN=%s\nSCL_CF_API_TOKEN=%s\nSCL_CF_ACCOUNT_ID=%s\nSCL_CF_ZONE_ID=%s\nSCL_MCP_BASE_SECRET=%s\nSCL_CLAUDE_CODE_OAUTH_TOKEN=%s' \
       "${RAILWAY_TOK}" "${CF_API_TOK}" "${CF_ACCT_ID}" "${CF_ZONE_ID}" "${MCP_BASE}" "${CLAUDE_TOK}")"
-    upsert_secret "${GCP_PROJECT}" "${ORG}" "cce-orchestrator-admin" "${ADMIN_PAYLOAD}"
+    upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-admin" "${ADMIN_PAYLOAD}"
     unset RAILWAY_TOK CF_API_TOK CF_ACCT_ID CF_ZONE_ID MCP_BASE CLAUDE_TOK ADMIN_PAYLOAD
     ;;
 esac
@@ -201,7 +203,7 @@ echo ""
 echo "--- Step 5: Save Non-Secret Org Profile & Verify ---"
 "${SCRIPT_DIR}/org-profile.sh" init "${ORG}" \
   --gcp-project "${GCP_PROJECT}" \
-  --gcloud-config "${ORG}"
+  --gcloud-config "${GCLOUD_CFG}"
 
 echo ""
 echo "Running pre-flight check (mode: ${VERIFY_MODE})..."
