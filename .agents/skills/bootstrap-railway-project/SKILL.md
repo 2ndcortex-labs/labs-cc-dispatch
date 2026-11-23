@@ -5,10 +5,15 @@ description: Provision a brand-new isolated Railway project (rw-<project-slug>),
 
 # Skill: Bootstrap Isolated Railway Project (`<project-slug>`)
 
-## 0. Directive 2 Pre-Note: Empty GitHub Repository URL for `nexus/`
-Per Directive 2, the Claude Code session launched inside `/workspace/corhub/nexus` on first run will ask for the project's empty GitHub repository remote URL to initialize `nexus/`.
-- If the user already provided the empty GitHub repository URL, export `NEXUS_GIT_REMOTE="<url>"` so it is persisted in `/tmp/cce-session-<project-slug>.env` for Step 4.
-- If the user has not provided it yet, do **not** block provisioning—start provisioning immediately and inform the user: *"While Railway builds `rw-<project-slug>` (60–120s), please have an empty GitHub repository URL ready for `nexus/` first-run initialization."*
+## 0. Directive 2 Pre-Note: `nexus-<project>` GitHub Repository URL & Per-Owner Auth
+Per `corhub` (`README.md` / `CLAUDE.md`), the Claude Code session launched inside `/workspace/corhub/nexus` runs its 8 launch checks on the first message and asks for the project's GitHub repository URL (`nexus-<project>`):
+- **Repository Requirements (Enforced by `corhub`):**
+  - The repository name **must begin with `nexus-`** (e.g., `nexus-<project-slug>`).
+  - For a **new project**: default branch `main` holding **only `README.md`** (tick *"Add a README file"*, leave `.gitignore` and licence at None). **An empty repository is refused.**
+  - For an **existing project**: default branch `main` already holding `CLAUDE.md`, `.gitignore`, `roadwork/`, and `docs/`.
+- **Interactive GitHub Auth (No Shared PAT in Codex Cloud):** Do not inject a GitHub PAT into `railway variables --set`. Inside the worker container, `gh` is pre-installed and credentials persist on `/workspace/.config`; the human authenticates interactively via `/workspace/corhub/bin/corhub-github-auth` in `/terminal` when prompted.
+- If the user already provided the `nexus-<project>` GitHub repository URL, export `NEXUS_GIT_REMOTE="<url>"` so it is persisted in `/tmp/cce-session-<project-slug>.env` for Step 4.
+- If the user has not provided it yet, do **not** block provisioning—start provisioning immediately and inform the user: *"While Railway builds `rw-<project-slug>` (60–120s), please have a `nexus-<project>` GitHub repository ready (tick 'Add a README file' only—no `.gitignore` or licence—since `corhub` refuses empty repos) and prepare a fine-grained GitHub PAT scoped to that repository (Contents: Read and write)."*
 
 ## 1. Verify Admin Pre-Flight & Railway Auth
 Ensure the CLI path is active and verify all admin secrets:

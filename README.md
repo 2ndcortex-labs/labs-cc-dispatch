@@ -43,6 +43,10 @@ Each `<project-slug>` worker container runs `entrypoint.sh`, which launches four
 
 *Note: `railway domain` is never used. The container has no public Railway URL; all traffic enters exclusively through the Cloudflare Tunnel.*
 
+### Worker First-Boot Setup & GitHub Auth (`corhub` Alignment)
+- On first boot of an empty `/workspace` volume, `entrypoint.sh` clones `2ndcortex-labs/corhub` to `/workspace/corhub`, copies `skeleton/beacon/CLAUDE.md` to `/workspace/CLAUDE.md`, copies `skeleton/settings/settings.local.json` to `/workspace/corhub/.claude/settings.local.json`, and writes a 7-check verification report to `/workspace/.corhub-instance-report.txt`.
+- **Per-Project / Per-Owner GitHub Auth:** The worker image includes `gh` (GitHub CLI) and persists `XDG_CONFIG_HOME=/workspace/.config` and `GIT_CONFIG_GLOBAL=/workspace/.config/git/config` on the `/workspace` volume. No shared GitHub PAT is stored in Codex Cloud or injected via `railway variables`; instead, the human Operator authenticates per-project and per-owner interactively in a second tmux window via `/terminal` using `/workspace/corhub/bin/corhub-github-auth`.
+
 ---
 
 ## 3. One-Time Codex Cloud Environment Setup

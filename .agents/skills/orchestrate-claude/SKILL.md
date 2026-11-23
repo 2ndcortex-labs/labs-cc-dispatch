@@ -11,10 +11,10 @@ When this skill is invoked (or when a session starts without an explicit `<proje
 
 > **How would you like to proceed in this session?**
 > 1. **Operate an Existing Project (`operate <project-slug>`)** — Attach to an existing Railway worker (`rw-<project-slug>`) and run Claude Code, shell, or file tasks over its Cloudflare Tunnel.
-> 2. **Bootstrap a New Isolated Project (`bootstrap <project-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<project-slug>`), DNS CNAME, and standalone Railway project with a persistent `/workspace` volume. *(Have an empty GitHub repository URL ready for `nexus/` first-run initialization.)*
+> 2. **Bootstrap a New Isolated Project (`bootstrap <project-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<project-slug>`), DNS CNAME, and standalone Railway project with a persistent `/workspace` volume. *(Have a `nexus-<project>` GitHub repository URL ready for first-run initialization—either a new repo containing only `README.md` on `main`, or an existing corhub project.)*
 > 3. **Fleet Discovery (`list`)** — Query Cloudflare and Railway to list all active `rw-<project-slug>` workers and check their `/health` status before choosing one.
 >
-> *Reply with **1**, **2**, or **3** (plus `<project-slug>`, and the empty GitHub repository URL if choosing **2**).*
+> *Reply with **1**, **2**, or **3** (plus `<project-slug>`, and the `nexus-<project>` GitHub repository URL if choosing **2**).*
 
 *(If the user already provided their choice or `<project-slug>` in the same message that triggered this skill, skip the prompt and proceed directly to the matching option below.)*
 
@@ -43,8 +43,8 @@ Ensure the Railway CLI path is loaded in the current shell without running full 
 ## Option 2: Bootstrap a New Isolated Project (`bootstrap <project-slug>`)
 
 1. If the user selected **Option 2** without naming `<project-slug>`, ask:
-   *"What `<project-slug>` (lowercase letters, numbers, and hyphens) should we use for the new Railway project, and what is the empty GitHub repository URL for initializing `nexus/` on first run?"*
-2. If the user provided `<project-slug>` without the empty GitHub repository URL yet, remind them to create or share the empty GitHub repository URL while the Railway worker builds, then proceed immediately with **`.agents/skills/bootstrap-railway-project/SKILL.md`**:
+   *"What `<project-slug>` (lowercase letters, numbers, and hyphens) should we use for the new Railway project, and what is the `nexus-<project>` GitHub repository URL (a new repo with only `README.md` on `main`, or an existing corhub project)?"*
+2. If the user provided `<project-slug>` without the `nexus-<project>` GitHub repository URL yet, remind them to create or share it (named `nexus-<project>`, initialized with **Add a README file** only—no `.gitignore`, no licence; empty repos are refused by `corhub`) while the Railway worker builds, then proceed immediately with **`.agents/skills/bootstrap-railway-project/SKILL.md`**:
    - Run `./scripts/cce-init.sh --mode bootstrap --skip-validate`.
    - Derive the bearer token (`./scripts/derive-token.sh <project-slug>`) and provision the Cloudflare Tunnel + DNS (`./scripts/provision-cf-tunnel.sh <project-slug>`).
    - Stage `templates/railway-worker/` in `mktemp -d`, create standalone Railway project `rw-<project-slug>`, attach `/workspace` volume, set variables, and deploy with `railway up --detach`.

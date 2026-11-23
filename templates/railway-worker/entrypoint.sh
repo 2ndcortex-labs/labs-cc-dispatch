@@ -4,14 +4,12 @@ set -euo pipefail
 export WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"
 export TMUX_SESSION="${TMUX_SESSION:-claude-work}"
 export CORHUB_REPO_URL="${CORHUB_REPO_URL:-https://github.com/2ndcortex-labs/corhub}"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${WORKSPACE_DIR}/.config}"
+export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-${XDG_CONFIG_HOME}/git/config}"
 
-mkdir -p "${WORKSPACE_DIR}"
-
-# Configure GitHub token auth if GH_TOKEN or GITHUB_TOKEN is provided
-if [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
-  TOKEN_VAL="${GH_TOKEN:-${GITHUB_TOKEN}}"
-  git config --global url."https://x-access-token:${TOKEN_VAL}@github.com/".insteadOf "https://github.com/"
-fi
+mkdir -p "${WORKSPACE_DIR}" "${XDG_CONFIG_HOME}/git"
+chmod 700 "${XDG_CONFIG_HOME}"
+[ -f "${GIT_CONFIG_GLOBAL}" ] || : > "${GIT_CONFIG_GLOBAL}"
 
 # ---------------------------------------------------------------------------
 # 1. Directive 2: Idempotent Claude Code Project Instance Setup in <root> (/workspace)
@@ -19,9 +17,19 @@ fi
 setup_corhub_instance() {
   local root="${WORKSPACE_DIR}"
 
-  # If already set up on persistent volume, skip installation
+  # If already set up on persistent volume, skip fresh clone
   if [ -d "${root}/corhub" ] || [ -e "${root}/CLAUDE.md" ]; then
     echo "[entrypoint] Existing instance detected in ${root} (corhub/ or CLAUDE.md present). Skipping fresh clone."
+    if [ -f "${root}/corhub/skeleton/settings/settings.local.json" ] && [ ! -f "${root}/corhub/.claude/settings.local.json" ]; then
+      mkdir -p "${root}/corhub/.claude"
+      cp "${root}/corhub/skeleton/settings/settings.local.json" "${root}/corhub/.claude/settings.local.json"
+      echo "[entrypoint] Backfilled missing ${root}/corhub/.claude/settings.local.json from skeleton."
+    fi
+    if [ -x "${root}/corhub/bin/corhub-github-auth" ] && command -v gh >/dev/null 2>&1; then
+      if gh auth status >/dev/null 2>&1 && ! "${root}/corhub/bin/corhub-github-auth" --check >/dev/null 2>&1; then
+        "${root}/corhub/bin/corhub-github-auth" --hookup || true
+      fi
+    fi
     return 0
   fi
 
@@ -37,7 +45,15 @@ setup_corhub_instance() {
   fi
   cp "${root}/corhub/skeleton/beacon/CLAUDE.md" "${root}/CLAUDE.md"
 
-  # Step 4: Verify and record each result
+  # Step 4: Copy <root>/corhub/skeleton/settings/settings.local.json to <root>/corhub/.claude/settings.local.json
+  if [ ! -f "${root}/corhub/skeleton/settings/settings.local.json" ]; then
+    echo "[entrypoint] ERROR: Missing template ${root}/corhub/skeleton/settings/settings.local.json" >&2
+    return 1
+  fi
+  mkdir -p "${root}/corhub/.claude"
+  cp "${root}/corhub/skeleton/settings/settings.local.json" "${root}/corhub/.claude/settings.local.json"
+
+  # Step 5: Verify and record each result
   local commit_hash
   commit_hash="$(git -C "${root}/corhub" rev-parse HEAD)"
 
@@ -45,7 +61,9 @@ setup_corhub_instance() {
   [ -d "${root}/corhub/.git" ] && v_git="PASS"
 
   local v_beacon="FAIL"
-  if [ -f "${root}/CLAUDE.md" ] && [ "$(head -n 1 "${root}/CLAUDE.md" | tr -d '\r')" = "# Root beacon" ]; then
+  if [ -f "${root}/CLAUDE.md" ] \
+    && [ "$(head -n 1 "${root}/CLAUDE.md" | tr -d '\r')" = "# Root beacon" ] \
+    && cmp -s "${root}/CLAUDE.md" "${root}/corhub/skeleton/beacon/CLAUDE.md"; then
     v_beacon="PASS"
   fi
 
@@ -61,10 +79,13 @@ setup_corhub_instance() {
   for req in \
     "${root}/corhub/CLAUDE.md" \
     "${root}/corhub/bin/nexus-git" \
+    "${root}/corhub/bin/corhub-github-auth" \
+    "${root}/corhub/bin/corhub-git-credential" \
     "${root}/corhub/.claude/rules/roadwork-constitution.md" \
     "${root}/corhub/.claude/skills/MANIFEST" \
     "${root}/corhub/.claude/agents" \
-    "${root}/corhub/skeleton/nexus"; do
+    "${root}/corhub/skeleton/nexus" \
+    "${root}/corhub/skeleton/settings/settings.local.json"; do
     if [ ! -e "${req}" ]; then
       v_files="FAIL"
       missing_items+=("${req}")
@@ -74,22 +95,33 @@ setup_corhub_instance() {
   local v_no_nexus_git="FAIL"
   [ ! -e "${root}/corhub/.nexus-git" ] && v_no_nexus_git="PASS"
 
+  local v_settings="FAIL"
+  if [ -f "${root}/corhub/.claude/settings.local.json" ] \
+    && [ -z "$(git -C "${root}/corhub" status --porcelain)" ]; then
+    v_settings="PASS"
+  fi
+
+  local v_gh="FAIL"
+  command -v gh >/dev/null 2>&1 && v_gh="PASS"
+
   {
     echo "=== Directive 2 Instance Report ==="
     echo "Root: ${root}"
     echo "Corhub Commit: ${commit_hash}"
     echo "Check 1 (<root>/corhub/.git/ is a directory): ${v_git}"
-    echo "Check 2 (<root>/CLAUDE.md exists & first line is '# Root beacon'): ${v_beacon}"
+    echo "Check 2 (<root>/CLAUDE.md exists, line 1 is '# Root beacon', matches skeleton): ${v_beacon}"
     echo "Check 3 (<root>/corhub/nexus/ contains only .gitkeep): ${v_nexus}"
     echo "Check 4 (Required corhub files/dirs exist): ${v_files} ${missing_items[*]:-}"
     echo "Check 5 (<root>/corhub/.nexus-git/ does not exist): ${v_no_nexus_git}"
+    echo "Check 6 (<root>/corhub/.claude/settings.local.json present & corhub worktree clean): ${v_settings}"
+    echo "Check 7 (GitHub CLI 'gh' installed): ${v_gh}"
     echo ""
     echo "Launch command:"
     echo "cd ${root}/corhub/nexus && claude"
-    echo "Note: The session launched from there will ask for the project's git remote URL on first run; the human should have an empty GitHub repository ready for it; and Claude Code will ask permission the first time the session reaches a folder outside nexus/, which the human approves."
+    echo "Note: Send any first message to run launch checks. On first run Claude Code asks for a nexus-<project> GitHub repo URL (new repo with only README.md on main, or an existing corhub project) and guides the human to run ${root}/corhub/bin/corhub-github-auth in a separate terminal (never paste tokens into Claude Code)."
   } | tee "${root}/.corhub-instance-report.txt"
 
-  if [ "${v_git}" != "PASS" ] || [ "${v_beacon}" != "PASS" ] || [ "${v_nexus}" != "PASS" ] || [ "${v_files}" != "PASS" ] || [ "${v_no_nexus_git}" != "PASS" ]; then
+  if [ "${v_git}" != "PASS" ] || [ "${v_beacon}" != "PASS" ] || [ "${v_nexus}" != "PASS" ] || [ "${v_files}" != "PASS" ] || [ "${v_no_nexus_git}" != "PASS" ] || [ "${v_settings}" != "PASS" ] || [ "${v_gh}" != "PASS" ]; then
     echo "[entrypoint] ERROR: Directive 2 verification failed!" >&2
     return 1
   fi

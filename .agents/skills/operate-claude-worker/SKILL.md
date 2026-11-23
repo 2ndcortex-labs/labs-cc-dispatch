@@ -45,21 +45,28 @@ Check that the worker container and Cloudflare Tunnel are online:
 If `/health` is unreachable (`530` / `404`), check whether `rw-${PROJECT_SLUG}` exists in Railway (`RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}" railway list`) and ask the user if they want to bootstrap `<project-slug>` using `.agents/skills/bootstrap-railway-project/SKILL.md`.
 
 ## 3. Directive 2 Instance Layout & Launching Claude Code
-Every worker volume (`/workspace`) is structured according to Directive 2:
-- `/workspace/CLAUDE.md` — Root beacon (`# Root beacon`) that stops Claude if launched in `/workspace` directly.
+Every worker volume (`/workspace`) is structured according to Directive 2 and `corhub`:
+- `/workspace/CLAUDE.md` — Root beacon (`# Root beacon`, byte-identical to `corhub/skeleton/beacon/CLAUDE.md`) that stops Claude if launched outside `corhub/nexus/` and checks that `corhub/CLAUDE.md` loaded in full.
 - `/workspace/corhub/` — Full clone of `2ndcortex-labs/corhub`.
+- `/workspace/corhub/.claude/settings.local.json` — Machine settings copied from `skeleton/settings/settings.local.json` at container boot (gitignored by `corhub`; selects the `"Terse bullets"` output style and stores Claude Code folder approvals).
 - `/workspace/corhub/nexus/` — The project folder where `claude-work` tmux starts and where Claude Code MUST be launched.
+- `/workspace/<target-repo>/` — Sibling target repositories added via `/corhub-target-repo-setup` (repositories this project works on).
+- `/workspace/reference/<ref-repo>/` — Read-only shallow clones added via `/corhub-reference-repo-setup`.
+- `/workspace/.config/` — Persistent `XDG_CONFIG_HOME` + `GIT_CONFIG_GLOBAL` (`0700`) storing `gh` auth and `corhub-git-credential` per-owner tokens across container restarts.
 - `/workspace/.corhub-instance-report.txt` — Verification report generated on first container boot.
 
 **First-Attach Check & Launch Command:**
-1. Inspect `/workspace/.corhub-instance-report.txt` via `/files` MCP to confirm all 5 Directive 2 checks passed.
+1. Inspect `/workspace/.corhub-instance-report.txt` via `/files` MCP to confirm all 7 Directive 2 checks passed (including machine settings and `gh` CLI availability).
 2. Always launch Claude Code inside the `claude-work` tmux session from `/workspace/corhub/nexus` using the exact command:
 
        cd /workspace/corhub/nexus && claude
 
-3. **First-Run Project Initialization & Folder Permissions:**
-   - The session launched from `/workspace/corhub/nexus` will ask for the project's git remote URL on first run. If `NEXUS_GIT_REMOTE` was already provided during bootstrap, supply it to Claude Code; otherwise prompt the user for the empty GitHub repository URL.
-   - Claude Code will ask permission the first time the session reaches a folder outside `nexus/`, which the operator/human approves.
+3. **First-Run Project Initialization, GitHub Auth, & Repo Setup:**
+   - Send any first message to Claude Code to trigger `corhub`'s 8 launch checks (L1–L8).
+   - **Project repository URL (`nexus-<project>`):** Supply `NEXUS_GIT_REMOTE` if already collected during bootstrap; otherwise ask the user for a `nexus-<project>` GitHub repository URL (a new repo holding **only `README.md`** on `main`—empty repos are refused—or an existing initialized `nexus-` project).
+   - **Interactive GitHub Auth (NEVER paste tokens into chat or Claude Code):** When `corhub` prompts for GitHub login (or later for a private repo under a different GitHub owner), direct the human to `https://${WORKER_HOST}/terminal`, have them open a second tmux window (`Ctrl-b c`) outside Claude Code, run the exact command Claude printed (`/workspace/corhub/bin/corhub-github-auth` for the project owner, or `/workspace/corhub/bin/corhub-github-auth <plain-repo-url>` for another owner), paste their fine-grained PAT unseen, switch back (`Ctrl-b p` or `Ctrl-b 0`), and reply `done`.
+   - **Target & Reference Repos:** After `nexus/` initializes, `corhub` notes the `"Terse bullets"` output style and prompts to add a **Target Repository** (`/corhub-target-repo-setup`, which also runs `git push --dry-run` to verify write access) and any **Reference Repositories** (`/corhub-reference-repo-setup`, read-only clones under `/workspace/reference/`).
+   - **Out-of-folder permissions:** Claude Code will ask permission the first time the session reaches a folder outside `nexus/` (such as a target or reference repo), which the operator/human approves.
 
 ## 4. Execute Remote MCP Tools (`/tmux` & `/files`)
 Use `./scripts/mcp-call.sh` to list or call MCP tools on the worker over SSE/JSON-RPC:
