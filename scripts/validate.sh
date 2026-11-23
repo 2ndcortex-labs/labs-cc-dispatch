@@ -39,8 +39,9 @@ bash -n \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh
 
-echo "4. Checking Node.js syntax on gateway.mjs..."
+echo "4. Checking Node.js syntax on gateway.mjs and gsm-fetch.mjs..."
 node --check templates/railway-worker/gateway.mjs
+node --check scripts/gsm-fetch.mjs
 
 echo "5. Running gateway.mjs unit & routing smoke tests..."
 node --input-type=module << 'NODE_EOF'
@@ -147,5 +148,45 @@ assert servers["rw-demo-app-tmux"]["env"]["SCL_GCP_PROJECT"] == "unit-test-proj"
 raw = json.dumps(cfg)
 assert "Bearer" not in raw and "SECRET" not in raw
 PY_EOF
+
+echo "9. Testing gsm-fetch.mjs offline JWT signing and payload decoding..."
+node --input-type=module << 'NODE_EOF'
+import crypto from 'node:crypto';
+import assert from 'node:assert/strict';
+import { loadServiceAccount, createSignedJwt, decodeSecretPayload } from './scripts/gsm-fetch.mjs';
+
+const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
+
+const saObj = {
+  project_id: 'demo-gcp-proj',
+  client_email: 'orchestrator-ro@demo-gcp-proj.iam.gserviceaccount.com',
+  private_key: privateKey,
+};
+const b64 = Buffer.from(JSON.stringify(saObj), 'utf8').toString('base64');
+const loaded = loadServiceAccount({ SCL_GCP_SA_KEY_B64: b64 });
+assert.equal(loaded.project_id, 'demo-gcp-proj');
+assert.equal(loaded.client_email, saObj.client_email);
+
+const jwt = createSignedJwt(loaded, 1700000000);
+const [hdrB64, payB64, sigB64] = jwt.split('.');
+const verifier = crypto.createVerify('RSA-SHA256');
+verifier.update(`${hdrB64}.${payB64}`);
+verifier.end();
+assert.equal(verifier.verify(publicKey, Buffer.from(sigB64, 'base64url')), true);
+
+const claims = JSON.parse(Buffer.from(payB64, 'base64url').toString('utf8'));
+assert.equal(claims.iss, saObj.client_email);
+assert.equal(claims.exp, 1700003600);
+
+const decoded = decodeSecretPayload({
+  payload: { data: Buffer.from('SCL_CF_DOMAIN=mytunnels.fyi\n', 'utf8').toString('base64') },
+});
+assert.equal(decoded, 'SCL_CF_DOMAIN=mytunnels.fyi\n');
+console.log('gsm-fetch.mjs unit tests passed!');
+NODE_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

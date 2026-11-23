@@ -108,7 +108,10 @@ What `./scripts/cce-init.sh` does automatically during environment setup:
 - Runs `./scripts/validate.sh` to verify executable script permissions (`100755`), Bash/Node syntax, `gateway.mjs` HTTP/WebSocket auth routing smoke tests, deterministic token derivation, `load-env.sh`, and `mcp-config.sh`.
 - Checks Shared Cloud Environment, Google Secret Manager, or Personal Vault readiness.
 
-*Note: Codex Cloud can either use its built-in Shared Environment + Personal Vault below, or pull from the exact same Google Secret Manager secrets by allowing `secretmanager.googleapis.com` and `oauth2.googleapis.com` in `ALLOWLIST_PROXY` and authenticating `gcloud` with a read-only GCP Service Account.*
+*Single source of truth (use Google Secret Manager inside Codex Cloud too, without installing `gcloud`):*
+1. Create a read-only GCP Service Account with `roles/secretmanager.secretAccessor` on `cce-orchestrator-shared` (and `cce-orchestrator-admin` for admins).
+2. Base64-encode its JSON key (`base64 < sa-key.json | tr -d '\n'`) and save it as `SCL_GCP_SA_KEY_B64` (an **Environment variable**, not Network secret) in Codex Personal Vault (or use `SCL_GCP_SA_KEY_JSON`).
+3. Add `oauth2.googleapis.com, secretmanager.googleapis.com` to `ALLOWLIST_PROXY`. `scripts/load-env.sh` automatically invokes `scripts/gsm-fetch.mjs` (zero-dependency Node.js REST fetcher) to load all `SCL_*` variables from the exact same Secret Manager secrets used by Antigravity / Gemini CLI.
 
 ### Required Codex Cloud Variables
 
@@ -137,7 +140,8 @@ Must be saved as **`Environment variables`** (never `Network secrets`, which inj
 ## 4. Repository Structure & CLI Reference
 
 - `AGENTS.md` — Dual-context directives for Antigravity / Gemini CLI and Codex Cloud.
-- `scripts/load-env.sh` — Safe shared secret loader (shell env -> Google Cloud Secret Manager -> optional local `.env`).
+- `scripts/load-env.sh` — Safe shared secret loader (shell env -> Google Cloud Secret Manager via `gsm-fetch.mjs` REST or `gcloud` -> optional local `.env`).
+- `scripts/gsm-fetch.mjs` — Zero-dependency Node.js REST fetcher for Google Cloud Secret Manager (lets Codex Cloud or minimal containers share Secret Manager without installing `gcloud`).
 - `scripts/cce-init.sh` — Idempotent environment setup, cross-platform (macOS + Linux) Railway CLI installer trigger, validator runner, and secret pre-flight checker (`--mode setup|check|operate|bootstrap`).
 - `scripts/install-railway-cli.sh` — Installs pinned Railway CLI (`v4.3.0`) for macOS (`apple-darwin`) or Linux (`linux-musl`) outside the git checkout.
 - `scripts/derive-token.sh <project-slug>` — Derives the deterministic HMAC-SHA256 bearer token for `<project-slug>`.

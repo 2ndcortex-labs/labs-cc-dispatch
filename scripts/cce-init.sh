@@ -113,6 +113,9 @@ echo "------------------------------------------------------------------------"
 
 # 5. Read-Only Environment & Secret Source Inspection
 echo "[INFO] Secret Source: ${SCL_ENV_SOURCE:-shell-env}"
+if [[ "${SCL_GCP_SA_KEY_JSON:-}" == CODEX_NET_SECRET* ]] || [[ "${SCL_GCP_SA_KEY_B64:-}" == CODEX_NET_SECRET* ]]; then
+  echo "[WARN] SCL_GCP_SA_KEY_JSON / SCL_GCP_SA_KEY_B64 is set as a 'Network secret' placeholder; move it to 'Environment variable' in Codex Personal Vault." >&2
+fi
 missing_shared=()
 missing_admin=()
 

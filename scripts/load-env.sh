@@ -52,31 +52,61 @@ _scl_parse_dotenv_stream() {
 }
 
 _scl_load_env_main() {
+  local load_dir
+  load_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
   local gcp_project="${SCL_GCP_PROJECT:-}"
   local loaded_gsm=0
+  local has_sa_cred=0
   local secret_name payload
 
-  if [ -z "${gcp_project}" ] && [ "${SCL_USE_GSM:-0}" = "1" ] && command -v gcloud >/dev/null 2>&1; then
-    gcp_project="$(gcloud config get-value project 2>/dev/null | tr -d '\r\n ' || true)"
-    [ "${gcp_project}" = "(unset)" ] && gcp_project=""
+  if [ -n "${SCL_GCP_SA_KEY_JSON:-}" ] || [ -n "${SCL_GCP_SA_KEY_B64:-}" ] || [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
+    case "${SCL_GCP_SA_KEY_JSON:-}${SCL_GCP_SA_KEY_B64:-}" in
+      CODEX_NET_SECRET*) ;;
+      *) has_sa_cred=1 ;;
+    esac
   fi
 
-  if [ -n "${gcp_project}" ]; then
-    if ! command -v gcloud >/dev/null 2>&1; then
-      echo "[load-env] WARN: SCL_GCP_PROJECT=${gcp_project} is set, but 'gcloud' is not on PATH." >&2
-    else
-      for secret_name in \
+  # Path 1: Direct Secret Manager REST API via Node.js (works in Codex Cloud / containers without gcloud)
+  if [ "${has_sa_cred}" -eq 1 ]; then
+    if command -v node >/dev/null 2>&1 && [ -f "${load_dir}/gsm-fetch.mjs" ]; then
+      if payload="$(node "${load_dir}/gsm-fetch.mjs" "${gcp_project:--}" \
         "${SCL_GSM_SHARED_SECRET:-cce-orchestrator-shared}" \
         "${SCL_GSM_ADMIN_SECRET:-cce-orchestrator-admin}" \
-        "${SCL_GSM_OPERATOR_SECRET:-cce-orchestrator-operator}"; do
-        [ -n "${secret_name}" ] || continue
-        if payload="$(gcloud secrets versions access latest --project="${gcp_project}" --secret="${secret_name}" 2>/dev/null)"; then
-          _scl_parse_dotenv_stream <<< "${payload}"
-          loaded_gsm=1
+        "${SCL_GSM_OPERATOR_SECRET:-cce-orchestrator-operator}" 2>/dev/null)"; then
+        _scl_parse_dotenv_stream <<< "${payload}"
+        loaded_gsm=1
+        export SCL_ENV_SOURCE="gcp-secret-manager-rest:${gcp_project:-sa-default}"
+      else
+        echo "[load-env] WARN: Direct Secret Manager fetch via gsm-fetch.mjs failed (check SA permissions/allowlist)." >&2
+      fi
+    fi
+  fi
+
+  # Path 2: gcloud CLI (interactive Antigravity / Gemini CLI / Cloud Workstations)
+  if [ "${loaded_gsm}" -eq 0 ]; then
+    if [ -z "${gcp_project}" ] && [ "${SCL_USE_GSM:-0}" = "1" ] && command -v gcloud >/dev/null 2>&1; then
+      gcp_project="$(gcloud config get-value project 2>/dev/null | tr -d '\r\n ' || true)"
+      [ "${gcp_project}" = "(unset)" ] && gcp_project=""
+    fi
+
+    if [ -n "${gcp_project}" ]; then
+      if ! command -v gcloud >/dev/null 2>&1; then
+        echo "[load-env] WARN: SCL_GCP_PROJECT=${gcp_project} is set, but 'gcloud' is not on PATH (and no SA key for gsm-fetch.mjs)." >&2
+      else
+        for secret_name in \
+          "${SCL_GSM_SHARED_SECRET:-cce-orchestrator-shared}" \
+          "${SCL_GSM_ADMIN_SECRET:-cce-orchestrator-admin}" \
+          "${SCL_GSM_OPERATOR_SECRET:-cce-orchestrator-operator}"; do
+          [ -n "${secret_name}" ] || continue
+          if payload="$(gcloud secrets versions access latest --project="${gcp_project}" --secret="${secret_name}" 2>/dev/null)"; then
+            _scl_parse_dotenv_stream <<< "${payload}"
+            loaded_gsm=1
+          fi
+        done
+        if [ "${loaded_gsm}" -eq 1 ]; then
+          export SCL_ENV_SOURCE="gcp-secret-manager:${gcp_project}"
         fi
-      done
-      if [ "${loaded_gsm}" -eq 1 ]; then
-        export SCL_ENV_SOURCE="gcp-secret-manager:${gcp_project}"
       fi
     fi
   fi
