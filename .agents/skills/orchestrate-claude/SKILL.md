@@ -8,6 +8,7 @@ description: Interactive entry-point router for CCE Railway Claude Code sessions
 ## Immediate Action on Invocation
 
 First check if multiple organization profiles are configured (`./scripts/org-profile.sh list`).
+- If **no org profiles** exist and `SCL_*` variables are not already set in the environment (or if the user asks to onboard a new organization), read and follow **`.agents/skills/org-setup/SKILL.md`**.
 - If **multiple org profiles** exist and `SCL_ORG` is not already set (or named in the user's message), ask the user **which organization** they are working in alongside the 3 workflow options below (and `export SCL_ORG="<org>"` once chosen).
 - If **1 org profile** exists, `scripts/load-env.sh` auto-selects it automatically.
 
