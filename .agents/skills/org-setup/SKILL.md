@@ -57,7 +57,7 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
    *(Do not dump internal implementation jargon like `corhub`, `namespaced sessions/MCP entries`, or `CLOUDSDK_ACTIVE_CONFIG_NAME` in this intro.)*
 
 2. **What to Have Ready Before Running:**
-   - The **Google account** and **GCP Project ID** for this organization (billing enabled on the GCP project)
+   - The **Google account** and **GCP Project ID** for this organization (with billing enabled on the GCP project) — *(if you don't have this set up yet, tell them they can run the **`gcp-project-setup`** skill in this or a separate session for a quick step-by-step walkthrough)*
    - **Shared operator settings (`cce-orchestrator-shared`):**
      - `SCL_CF_DOMAIN` (root Cloudflare domain, e.g. `mytunnels.fyi`)
      - `SCL_CF_ACCESS_CLIENT_ID`
