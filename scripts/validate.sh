@@ -13,6 +13,7 @@ for script in \
   scripts/cce-init.sh \
   scripts/load-env.sh \
   scripts/org-profile.sh \
+  scripts/org-setup-gsm.sh \
   scripts/install-railway-cli.sh \
   scripts/derive-token.sh \
   scripts/provision-cf-tunnel.sh \
@@ -32,6 +33,7 @@ bash -n \
   scripts/cce-init.sh \
   scripts/load-env.sh \
   scripts/org-profile.sh \
+  scripts/org-setup-gsm.sh \
   scripts/install-railway-cli.sh \
   scripts/derive-token.sh \
   scripts/provision-cf-tunnel.sh \

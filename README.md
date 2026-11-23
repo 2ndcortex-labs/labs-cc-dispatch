@@ -100,7 +100,15 @@ Antigravity natively discovers `AGENTS.md` and `.agents/skills/*/SKILL.md` in th
 
 ### Multi-Organization Setup (Separate Secret Manager per Organization)
 
-To manage multiple organizations from the same machine (each with its own GCP Secret Manager project, optional separate `gcloud` login, Railway workspace, and Cloudflare domain), create one non-secret org profile per organization:
+To manage multiple organizations from the same machine (each with its own GCP Secret Manager project, optional separate `gcloud` login, Railway workspace, and Cloudflare domain), run the interactive setup wizard once per organization in your local terminal (outside AI chat):
+
+```bash
+./scripts/org-setup-gsm.sh <org-name>
+```
+
+The wizard creates an isolated `gcloud` named configuration, opens browser sign-in, enables Secret Manager on the selected GCP project, prompts for secrets with hidden input (`stty -echo`, auto-generating `SCL_MCP_BASE_SECRET` on Enter), uploads both secrets straight to Secret Manager without writing them to disk, saves the non-secret org profile, and runs a pre-flight verification check.
+
+To manage profiles manually without the wizard:
 
 ```bash
 # Example: two organizations with separate GCP projects & gcloud logins
@@ -161,6 +169,7 @@ Must be saved as **`Environment variables`** (never `Network secrets`, which inj
 - `AGENTS.md` — Dual-context directives for Antigravity / Gemini CLI and Codex Cloud.
 - `scripts/load-env.sh` — Safe shared secret loader (shell env -> optional org profile -> Google Cloud Secret Manager via `gsm-fetch.mjs` REST or `gcloud` -> optional local `.env`).
 - `scripts/org-profile.sh <list|show|path|init>` — Manages non-secret multi-org routing profiles under `~/.config/cce-orchestrator/orgs/<org>.env`.
+- `scripts/org-setup-gsm.sh [org] [gcp-project]` — Interactive local terminal wizard that sets up an org's `gcloud` config, Secret Manager secrets (hidden input, zero disk writes), org profile, and verification.
 - `scripts/gsm-fetch.mjs` — Zero-dependency Node.js REST fetcher for Google Cloud Secret Manager (lets Codex Cloud or minimal containers share Secret Manager without installing `gcloud`).
 - `scripts/cce-init.sh` — Idempotent environment setup, cross-platform (macOS + Linux) Railway CLI installer trigger, validator runner, and secret pre-flight checker (`--mode setup|check|operate|bootstrap`).
 - `scripts/install-railway-cli.sh` — Installs pinned Railway CLI (`v4.3.0`) for macOS (`apple-darwin`) or Linux (`linux-musl`) outside the git checkout.

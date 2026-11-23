@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Interactive setup wizard for onboarding an organization onto Google Cloud Secret Manager.
+# Run directly in your local terminal (never inside an AI chat session).
+# Secret values are read with echo disabled and piped straight to Secret Manager —
+# nothing is printed or written to disk.
+#
+# Usage:
+#   ./scripts/org-setup-gsm.sh [org-name] [gcp-project-id]
+set -euo pipefail
+
+export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ ! -t 0 ]; then
+  echo "ERROR: Run this script directly in an interactive terminal (not piped or inside chat)." >&2
+  exit 1
+fi
+
+if ! command -v gcloud >/dev/null 2>&1; then
+  echo "ERROR: 'gcloud' CLI is not on PATH. Install Google Cloud CLI first." >&2
+  exit 1
+fi
+
+restore_tty() {
+  stty echo 2>/dev/null || true
+}
+trap restore_tty EXIT INT TERM
+
+validate_org_name() {
+  local name="$1"
+  case "${name}" in
+    ''|-*|*[!a-z0-9-]*)
+      echo "ERROR: Org name must use lowercase letters, numbers, and hyphens only (got: '${name}')" >&2
+      exit 2
+      ;;
+  esac
+}
+
+prompt_plain() {
+  local label="$1"
+  local default_val="${2:-}"
+  local reply=""
+  if [ -n "${default_val}" ]; then
+    printf "%s [%s]: " "${label}" "${default_val}" >&2
+  else
+    printf "%s: " "${label}" >&2
+  fi
+  IFS= read -r reply
+  if [ -z "${reply}" ]; then
+    reply="${default_val}"
+  fi
+  printf '%s' "${reply}"
+}
+
+prompt_secret() {
+  local label="$1"
+  local allow_empty="${2:-0}"
+  local reply=""
+  while true; do
+    printf "%s (hidden): " "${label}" >&2
+    stty -echo
+    IFS= read -r reply
+    stty echo 2>/dev/null || true
+    printf "\n" >&2
+    if [ -n "${reply}" ] || [ "${allow_empty}" = "1" ]; then
+      printf '%s' "${reply}"
+      return 0
+    fi
+    echo "  Value cannot be empty. Please try again." >&2
+  done
+}
+
+upsert_secret() {
+  local project="$1"
+  local cfg="$2"
+  local name="$3"
+  local payload="$4"
+
+  if gcloud secrets describe "${name}" --project="${project}" --configuration="${cfg}" >/dev/null 2>&1; then
+    printf '%s\n' "${payload}" | gcloud secrets versions add "${name}" \
+      --project="${project}" \
+      --configuration="${cfg}" \
+      --data-file=- >/dev/null
+    echo "[OK] Added new version to Secret Manager secret '${name}' in project '${project}'."
+  else
+    printf '%s\n' "${payload}" | gcloud secrets create "${name}" \
+      --project="${project}" \
+      --configuration="${cfg}" \
+      --replication-policy="automatic" \
+      --data-file=- >/dev/null
+    echo "[OK] Created Secret Manager secret '${name}' in project '${project}'."
+  fi
+}
+
+echo "========================================================================"
+echo " CCE Orchestrator — Organization Google Secret Manager Setup Wizard"
+echo "========================================================================"
+
+ORG="${1:-}"
+GCP_PROJECT="${2:-}"
+
+if [ -z "${ORG}" ]; then
+  ORG="$(prompt_plain "Organization short name (lowercase, e.g. 2ndcortex or acme)")"
+fi
+validate_org_name "${ORG}"
+
+echo ""
+echo "--- Step 1: Isolated gcloud configuration ('${ORG}') & Google Sign-In ---"
+if gcloud configurations describe "${ORG}" >/dev/null 2>&1; then
+  echo "[OK] Reusing existing gcloud configuration '${ORG}'."
+else
+  gcloud configurations create "${ORG}" >/dev/null
+  echo "[OK] Created gcloud configuration '${ORG}'."
+fi
+
+ACTIVE_ACCT="$(gcloud auth list --configuration="${ORG}" --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -n 1 || true)"
+if [ -n "${ACTIVE_ACCT}" ]; then
+  USE_EXISTING="$(prompt_plain "Signed in as ${ACTIVE_ACCT}. Keep this Google account? (Y/n)" "Y")"
+  case "${USE_EXISTING}" in
+    n|N|no|NO)
+      gcloud auth login --configuration="${ORG}"
+      ;;
+  esac
+else
+  echo "Opening browser for Google Cloud login (configuration: '${ORG}')..."
+  gcloud auth login --configuration="${ORG}"
+fi
+
+echo ""
+echo "--- Step 2: Select GCP Project & Enable Secret Manager API ---"
+CURRENT_PROJ="$(gcloud config get-value project --configuration="${ORG}" 2>/dev/null | tr -d '\r\n ' || true)"
+[ "${CURRENT_PROJ}" = "(unset)" ] && CURRENT_PROJ=""
+
+if [ -z "${GCP_PROJECT}" ]; then
+  echo "Available GCP projects for this account:"
+  gcloud projects list --configuration="${ORG}" --format='table(projectId,name)' || true
+  echo ""
+  GCP_PROJECT="$(prompt_plain "Enter GCP Project ID for org '${ORG}'" "${CURRENT_PROJ}")"
+fi
+
+if [ -z "${GCP_PROJECT}" ]; then
+  echo "ERROR: GCP Project ID is required." >&2
+  exit 1
+fi
+
+gcloud config set project "${GCP_PROJECT}" --configuration="${ORG}" >/dev/null
+echo "Enabling Secret Manager API on '${GCP_PROJECT}'..."
+gcloud services enable secretmanager.googleapis.com --project="${GCP_PROJECT}" --configuration="${ORG}"
+echo "[OK] Secret Manager API enabled on '${GCP_PROJECT}'."
+
+echo ""
+echo "--- Step 3: Shared Operator Secret (cce-orchestrator-shared) ---"
+DO_SHARED="$(prompt_plain "Create/update 'cce-orchestrator-shared'? (Y/n)" "Y")"
+case "${DO_SHARED}" in
+  n|N|no|NO)
+    echo "[SKIP] Skipping cce-orchestrator-shared."
+    ;;
+  *)
+    CF_DOMAIN="$(prompt_plain "SCL_CF_DOMAIN (root Cloudflare domain, e.g. mytunnels.fyi)")"
+    CF_DOMAIN="$(printf '%s' "${CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's#^https?://##; s#^\*\.##; s#/*$##')"
+    CF_ACCESS_ID="$(prompt_plain "SCL_CF_ACCESS_CLIENT_ID")"
+    CF_ACCESS_SECRET="$(prompt_secret "SCL_CF_ACCESS_CLIENT_SECRET")"
+
+    SHARED_PAYLOAD="$(printf 'SCL_CF_DOMAIN=%s\nSCL_CF_ACCESS_CLIENT_ID=%s\nSCL_CF_ACCESS_CLIENT_SECRET=%s' \
+      "${CF_DOMAIN}" "${CF_ACCESS_ID}" "${CF_ACCESS_SECRET}")"
+    upsert_secret "${GCP_PROJECT}" "${ORG}" "cce-orchestrator-shared" "${SHARED_PAYLOAD}"
+    unset CF_DOMAIN CF_ACCESS_ID CF_ACCESS_SECRET SHARED_PAYLOAD
+    ;;
+esac
+
+echo ""
+echo "--- Step 4: Admin Bootstrap Secret (cce-orchestrator-admin) ---"
+DO_ADMIN="$(prompt_plain "Create/update 'cce-orchestrator-admin'? (Y/n)" "Y")"
+VERIFY_MODE="operate"
+case "${DO_ADMIN}" in
+  n|N|no|NO)
+    echo "[SKIP] Skipping cce-orchestrator-admin."
+    ;;
+  *)
+    VERIFY_MODE="bootstrap"
+    RAILWAY_TOK="$(prompt_secret "SCL_RAILWAY_API_TOKEN")"
+    CF_API_TOK="$(prompt_secret "SCL_CF_API_TOKEN")"
+    CF_ACCT_ID="$(prompt_plain "SCL_CF_ACCOUNT_ID")"
+    CF_ZONE_ID="$(prompt_plain "SCL_CF_ZONE_ID")"
+    echo "  (Press Enter on SCL_MCP_BASE_SECRET to auto-generate a new 64-char hex secret)"
+    MCP_BASE="$(prompt_secret "SCL_MCP_BASE_SECRET" "1")"
+    if [ -z "${MCP_BASE}" ]; then
+      MCP_BASE="$(openssl rand -hex 32)"
+      echo "  [OK] Auto-generated fresh 64-char hex SCL_MCP_BASE_SECRET."
+    fi
+    CLAUDE_TOK="$(prompt_secret "SCL_CLAUDE_CODE_OAUTH_TOKEN (from 'claude setup-token')")"
+
+    ADMIN_PAYLOAD="$(printf 'SCL_RAILWAY_API_TOKEN=%s\nSCL_CF_API_TOKEN=%s\nSCL_CF_ACCOUNT_ID=%s\nSCL_CF_ZONE_ID=%s\nSCL_MCP_BASE_SECRET=%s\nSCL_CLAUDE_CODE_OAUTH_TOKEN=%s' \
+      "${RAILWAY_TOK}" "${CF_API_TOK}" "${CF_ACCT_ID}" "${CF_ZONE_ID}" "${MCP_BASE}" "${CLAUDE_TOK}")"
+    upsert_secret "${GCP_PROJECT}" "${ORG}" "cce-orchestrator-admin" "${ADMIN_PAYLOAD}"
+    unset RAILWAY_TOK CF_API_TOK CF_ACCT_ID CF_ZONE_ID MCP_BASE CLAUDE_TOK ADMIN_PAYLOAD
+    ;;
+esac
+
+echo ""
+echo "--- Step 5: Save Non-Secret Org Profile & Verify ---"
+"${SCRIPT_DIR}/org-profile.sh" init "${ORG}" \
+  --gcp-project "${GCP_PROJECT}" \
+  --gcloud-config "${ORG}"
+
+echo ""
+echo "Running pre-flight check (mode: ${VERIFY_MODE})..."
+"${SCRIPT_DIR}/cce-init.sh" --org "${ORG}" --mode "${VERIFY_MODE}" --skip-validate
+
+echo ""
+echo "========================================================================"
+echo " Done! Org '${ORG}' is configured and verified."
+echo " Use in any session with: export SCL_ORG=${ORG}   (or --org ${ORG})"
+echo "========================================================================"
