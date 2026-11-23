@@ -50,8 +50,11 @@ echo "--- Existing org profiles ---"
 
 Present the following clearly to the user (substituting the real `<REPO_ROOT>` path from Step 1, and `<org-name>` if the user already gave one):
 
-1. **Context & Security Boundary:**
-   Explain that each organization gets its own isolated `gcloud` configuration, its own GCP Secret Manager project, its own non-secret local profile (`~/.config/cce-orchestrator/orgs/<org>.env`), and namespaced sessions/MCP entries—all sharing `2ndcortex-labs/corhub` as the worker shell. Secrets are entered directly in the user's local Terminal (hidden input) and never pasted into chat or written to disk.
+1. **Context & Security Boundary (Plain Language — No Jargon):**
+   Tell the user clearly and simply:
+   - Each organization is **completely isolated**—it gets its own Google Cloud Secret Manager vault, Google sign-in, Railway account, and Cloudflare domain. No secrets, workspaces, containers, or project data are ever shared between organizations.
+   - To keep your keys out of chat history and off your hard drive, you'll enter them directly in your local Terminal with hidden input; the script sends them straight to this organization's Google Secret Manager.
+   *(Do not dump internal implementation jargon like `corhub`, `namespaced sessions/MCP entries`, or `CLOUDSDK_ACTIVE_CONFIG_NAME` in this intro.)*
 
 2. **What to Have Ready Before Running:**
    - The **Google account** and **GCP Project ID** for this organization (billing enabled on the GCP project)
@@ -74,10 +77,10 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
    *(If the user already named an org, include it: `<REPO_ROOT>/scripts/org-setup-gsm.sh <org-name>`.)*
 
 4. **Print "What it walks you through":**
-   1. Creates an isolated `gcloud` named configuration for the org and opens browser sign-in.
-   2. Lists your GCP projects, lets you pick one, and enables `secretmanager.googleapis.com`.
-   3. Prompts for `cce-orchestrator-shared` and `cce-orchestrator-admin` with **hidden input** (`stty -echo`), auto-generates `SCL_MCP_BASE_SECRET` if you hit Enter, and uploads straight to Secret Manager without writing any secret to disk (safely adds a new version if re-run later to rotate secrets).
-   4. Saves the non-secret org profile (`~/.config/cce-orchestrator/orgs/<org>.env`) via `org-profile.sh init` and runs `cce-init.sh --mode bootstrap` to verify Secret Manager + `railway whoami`.
+   1. Sets up a separate Google Cloud login for this organization and opens your browser to sign in.
+   2. Lists your Google Cloud projects, lets you pick one, and turns on Secret Manager for it.
+   3. Prompts for your Cloudflare, Railway, and Claude tokens with **hidden input** (auto-generating `SCL_MCP_BASE_SECRET` if you hit Enter) and uploads them straight to Google Secret Manager without saving them to disk (re-running later safely rotates/updates them).
+   4. Saves a small non-secret routing config for this org and runs a quick check confirming Secret Manager and Railway connect cleanly.
 
 5. **Wait for Handoff:**
    Tell the user: *"Once your terminal prints `Done! Org '<name>' is configured and verified.`, come back here and say **done** (with the org name) so I can verify everything from this session and get you rolling."*

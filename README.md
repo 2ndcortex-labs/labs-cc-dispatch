@@ -121,7 +121,7 @@ To manage profiles manually without the wizard:
 - Profiles live at `~/.config/cce-orchestrator/orgs/<org>.env` (`chmod 600`) and store **only routing metadata** (`SCL_SECRET_PROVIDER`, `SCL_GCP_PROJECT`, `CLOUDSDK_ACTIVE_CONFIG_NAME`, secret names)—never secrets.
 - Select an org per session (`export SCL_ORG=acme`) or per command (`./scripts/cce-init.sh --org acme --mode bootstrap`, `./scripts/mcp-call.sh --org acme ...`, `./scripts/mcp-config.sh --org acme ... --write`).
 - Session files (`/tmp/cce-session-<org>-<slug>.env`) and MCP server names (`rw-<org>-<slug>-tmux`, `rw-<org>-<slug>-files`) are namespaced by org so identical project slugs across organizations never collide.
-- All organizations use `https://github.com/2ndcortex-labs/corhub` as the worker shell.
+- Organizations share no secrets, accounts, containers, or project data; each worker container simply installs the standard read-only `2ndcortex-labs/corhub` template onto its own private `/workspace` volume.
 
 ### Option B: One-Time Codex Cloud Environment Setup
 
