@@ -151,7 +151,7 @@ case "${CMD}" in
     echo "Saved org profile: ${PROFILE}"
     if [ -n "${GCLOUD_CONFIG}" ]; then
       echo "Tip: Create/authenticate its isolated gcloud config with:"
-      echo "  gcloud configurations create ${GCLOUD_CONFIG} && gcloud auth login --configuration=${GCLOUD_CONFIG} && gcloud config set project ${GCP_PROJECT:-<gcp-project>} --configuration=${GCLOUD_CONFIG}"
+      echo "  gcloud config configurations create ${GCLOUD_CONFIG} --no-activate && gcloud auth login --configuration=${GCLOUD_CONFIG} && gcloud config set project ${GCP_PROJECT:-<gcp-project>} --configuration=${GCLOUD_CONFIG}"
     fi
     ;;
   *)

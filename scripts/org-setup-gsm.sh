@@ -106,10 +106,10 @@ validate_org_name "${ORG}"
 
 echo ""
 echo "--- Step 1: Isolated gcloud configuration ('${ORG}') & Google Sign-In ---"
-if gcloud configurations describe "${ORG}" >/dev/null 2>&1; then
+if gcloud config configurations describe "${ORG}" >/dev/null 2>&1; then
   echo "[OK] Reusing existing gcloud configuration '${ORG}'."
 else
-  gcloud configurations create "${ORG}" >/dev/null
+  gcloud config configurations create "${ORG}" --no-activate >/dev/null
   echo "[OK] Created gcloud configuration '${ORG}'."
 fi
 
