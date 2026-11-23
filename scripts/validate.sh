@@ -123,7 +123,7 @@ export SCL_TEST_QUOTED="quoted value"
 SCL_TEST_OVERRIDE=from-file
 ENV_EOF
 LOAD_OUT="$(
-  SCL_GCP_PROJECT="" SCL_USE_GSM=0 SCL_ENV_FILE="${TMP_ENV_FILE}" SCL_TEST_OVERRIDE="from-shell" \
+  SCL_ENV_SOURCE="" SCL_GCP_PROJECT="" SCL_USE_GSM=0 SCL_ENV_FILE="${TMP_ENV_FILE}" SCL_TEST_OVERRIDE="from-shell" \
     bash -c 'source ./scripts/load-env.sh && printf "%s|%s|%s|%s\n" "${SCL_TEST_PLAIN}" "${SCL_TEST_QUOTED}" "${SCL_TEST_OVERRIDE}" "${SCL_ENV_SOURCE}"'
 )"
 if [ "${LOAD_OUT}" != "hello-world|quoted value|from-shell|dotenv:${TMP_ENV_FILE}" ]; then

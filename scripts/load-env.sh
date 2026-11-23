@@ -118,7 +118,7 @@ _scl_load_env_main() {
 
   if [ -n "${env_file}" ] && [ -f "${env_file}" ]; then
     _scl_parse_dotenv_stream < "${env_file}"
-    if [ -z "${SCL_ENV_SOURCE:-}" ]; then
+    if [ "${loaded_gsm}" -eq 0 ]; then
       export SCL_ENV_SOURCE="dotenv:${env_file}"
     fi
   fi
