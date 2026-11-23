@@ -6,17 +6,6 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ONBOARDING_BIN="/workspace/.onboarding/bin"
 LOCAL_BIN="${HOME}/.local/bin"
 
-# Load SCL_* variables from Google Secret Manager (if SCL_GCP_PROJECT / SCL_USE_GSM=1) or optional local .env
-# shellcheck disable=SC1091
-source "${SCRIPT_DIR}/load-env.sh"
-
-# Bridge SCL_RAILWAY_API_TOKEN to RAILWAY_API_TOKEN for native Railway CLI
-if [ -n "${SCL_RAILWAY_API_TOKEN:-}" ]; then
-  export RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}"
-fi
-
-export PATH="${ONBOARDING_BIN}:${LOCAL_BIN}:${PATH}"
-
 MODE="setup"
 STRICT=0
 SKIP_CLI=0
@@ -24,6 +13,10 @@ SKIP_VALIDATE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --org)
+      export SCL_ORG="${2:?Missing value for --org}"
+      shift 2
+      ;;
     --mode)
       MODE="${2:?Missing value for --mode}"
       shift 2
@@ -45,11 +38,22 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     *)
-      echo "Usage: $0 [--mode setup|check|operate|bootstrap] [--strict] [--skip-cli] [--skip-validate]" >&2
+      echo "Usage: $0 [--org <org>] [--mode setup|check|operate|bootstrap] [--strict] [--skip-cli] [--skip-validate]" >&2
       exit 2
       ;;
   esac
 done
+
+# Load SCL_* variables from org profile + Secret Manager (or shell env / optional local .env)
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/load-env.sh"
+
+# Bridge SCL_RAILWAY_API_TOKEN to RAILWAY_API_TOKEN for native Railway CLI
+if [ -n "${SCL_RAILWAY_API_TOKEN:-}" ]; then
+  export RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}"
+fi
+
+export PATH="${ONBOARDING_BIN}:${LOCAL_BIN}:${PATH}"
 
 echo "========================================================================"
 echo " CCE Orchestrator Automated Setup & Pre-Flight (Mode: ${MODE})"
@@ -112,7 +116,15 @@ fi
 echo "------------------------------------------------------------------------"
 
 # 5. Read-Only Environment & Secret Source Inspection
+echo "[INFO] Organization:  ${SCL_ORG:-<none>}"
 echo "[INFO] Secret Source: ${SCL_ENV_SOURCE:-shell-env}"
+if [ -z "${SCL_ORG:-}" ] && [ -x "${SCRIPT_DIR}/org-profile.sh" ]; then
+  AVAILABLE_ORGS="$("${SCRIPT_DIR}/org-profile.sh" list || true)"
+  if [ -n "${AVAILABLE_ORGS}" ]; then
+    echo "[INFO] Configured org profiles (select with --org <name> or export SCL_ORG=<name>):"
+    printf '  - %s\n' ${AVAILABLE_ORGS}
+  fi
+fi
 if [[ "${SCL_GCP_SA_KEY_JSON:-}" == CODEX_NET_SECRET* ]] || [[ "${SCL_GCP_SA_KEY_B64:-}" == CODEX_NET_SECRET* ]]; then
   echo "[WARN] SCL_GCP_SA_KEY_JSON / SCL_GCP_SA_KEY_B64 is set as a 'Network secret' placeholder; move it to 'Environment variable' in Codex Personal Vault." >&2
 fi

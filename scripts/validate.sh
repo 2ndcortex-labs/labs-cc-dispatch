@@ -12,6 +12,7 @@ echo "2. Checking executable bits on repository scripts..."
 for script in \
   scripts/cce-init.sh \
   scripts/load-env.sh \
+  scripts/org-profile.sh \
   scripts/install-railway-cli.sh \
   scripts/derive-token.sh \
   scripts/provision-cf-tunnel.sh \
@@ -30,6 +31,7 @@ echo "3. Checking Bash syntax..."
 bash -n \
   scripts/cce-init.sh \
   scripts/load-env.sh \
+  scripts/org-profile.sh \
   scripts/install-railway-cli.sh \
   scripts/derive-token.sh \
   scripts/provision-cf-tunnel.sh \
@@ -188,5 +190,69 @@ const decoded = decodeSecretPayload({
 assert.equal(decoded, 'SCL_CF_DOMAIN=mytunnels.fyi\n');
 console.log('gsm-fetch.mjs unit tests passed!');
 NODE_EOF
+
+echo "10. Testing multi-org profile isolation (separate Secret Managers & non-colliding MCP entries)..."
+TMP_ORGS_DIR="$(mktemp -d)"
+TMP_MOCK_BIN="$(mktemp -d)"
+TMP_MULTI_MCP="$(mktemp)"
+rm -f "${TMP_MULTI_MCP}"
+trap 'rm -f "${TMP_ENV_FILE:-}" "${TMP_MCP_CFG:-}" "${TMP_MULTI_MCP:-}"; rm -rf "${TMP_ORGS_DIR:-}" "${TMP_MOCK_BIN:-}"' EXIT
+
+cat << 'GCLOUD_MOCK' > "${TMP_MOCK_BIN}/gcloud"
+#!/bin/sh
+proj=""; sec=""
+for arg in "$@"; do
+  case "$arg" in
+    --project=*) proj="${arg#--project=}" ;;
+    --secret=*)  sec="${arg#--secret=}" ;;
+  esac
+done
+if [ "${sec}" = "cce-orchestrator-shared" ]; then
+  printf 'SCL_CF_DOMAIN=%s.example.com\nSCL_CF_ACCESS_CLIENT_ID=cid-%s\nSCL_CF_ACCESS_CLIENT_SECRET=csec-%s\n' "${proj}" "${CLOUDSDK_ACTIVE_CONFIG_NAME:-default}" "${proj}"
+  exit 0
+fi
+exit 1
+GCLOUD_MOCK
+chmod +x "${TMP_MOCK_BIN}/gcloud"
+
+SCL_ORGS_DIR="${TMP_ORGS_DIR}" ./scripts/org-profile.sh init acme --gcp-project acme-gcp --gcloud-config cfg-acme >/dev/null
+SCL_ORGS_DIR="${TMP_ORGS_DIR}" ./scripts/org-profile.sh init beta --gcp-project beta-gcp --gcloud-config cfg-beta >/dev/null
+
+ORG_LIST="$(SCL_ORGS_DIR="${TMP_ORGS_DIR}" ./scripts/org-profile.sh list | tr '\n' ',')"
+if [ "${ORG_LIST}" != "acme,beta," ]; then
+  echo "ERROR: Unexpected org-profile list: ${ORG_LIST}" >&2
+  exit 1
+fi
+
+ACME_OUT="$(
+  PATH="${TMP_MOCK_BIN}:${PATH}" SCL_ORGS_DIR="${TMP_ORGS_DIR}" SCL_ORG="acme" SCL_ENV_SOURCE="" SCL_GCP_PROJECT="" SCL_CF_DOMAIN="" SCL_CF_ACCESS_CLIENT_ID="" \
+    bash -c 'source ./scripts/load-env.sh && printf "%s|%s|%s\n" "${SCL_CF_DOMAIN}" "${SCL_CF_ACCESS_CLIENT_ID}" "${SCL_ENV_SOURCE}"'
+)"
+BETA_OUT="$(
+  PATH="${TMP_MOCK_BIN}:${PATH}" SCL_ORGS_DIR="${TMP_ORGS_DIR}" SCL_ORG="beta" SCL_ENV_SOURCE="" SCL_GCP_PROJECT="" SCL_CF_DOMAIN="" SCL_CF_ACCESS_CLIENT_ID="" \
+    bash -c 'source ./scripts/load-env.sh && printf "%s|%s|%s\n" "${SCL_CF_DOMAIN}" "${SCL_CF_ACCESS_CLIENT_ID}" "${SCL_ENV_SOURCE}"'
+)"
+if [ "${ACME_OUT}" != "acme-gcp.example.com|cid-cfg-acme|org:acme/gcp-secret-manager:acme-gcp" ]; then
+  echo "ERROR: Unexpected acme org load output: ${ACME_OUT}" >&2
+  exit 1
+fi
+if [ "${BETA_OUT}" != "beta-gcp.example.com|cid-cfg-beta|org:beta/gcp-secret-manager:beta-gcp" ]; then
+  echo "ERROR: Unexpected beta org load output: ${BETA_OUT}" >&2
+  exit 1
+fi
+
+SCL_ORGS_DIR="${TMP_ORGS_DIR}" ./scripts/mcp-config.sh --org acme billing --write "${TMP_MULTI_MCP}" >/dev/null
+SCL_ORGS_DIR="${TMP_ORGS_DIR}" ./scripts/mcp-config.sh --org beta billing --write "${TMP_MULTI_MCP}" >/dev/null
+python3 - "${TMP_MULTI_MCP}" << 'PY_EOF'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    servers = json.load(fh)["mcpServers"]
+assert "rw-acme-billing-tmux" in servers and "rw-acme-billing-files" in servers
+assert "rw-beta-billing-tmux" in servers and "rw-beta-billing-files" in servers
+assert servers["rw-acme-billing-tmux"]["args"] == ["--org", "acme", "billing", "tmux"]
+assert servers["rw-beta-billing-tmux"]["args"] == ["--org", "beta", "billing", "tmux"]
+assert servers["rw-acme-billing-tmux"]["env"]["SCL_ORG"] == "acme"
+assert servers["rw-beta-billing-tmux"]["env"]["SCL_ORG"] == "beta"
+PY_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

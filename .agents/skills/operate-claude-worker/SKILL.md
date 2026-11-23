@@ -6,15 +6,17 @@ description: Attach to and operate an existing isolated Railway Claude Code work
 # Skill: Operate Claude Worker (`<project-slug>`)
 
 ## 1. Bind Chat Session to `<project-slug>`
-Verify operator credentials and save the session parameters to `/tmp/cce-session-<project-slug>.env`:
+Verify operator credentials and save the session parameters to `/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env`:
 
     export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
     export PROJECT_SLUG="<project-slug>"
+    # If operating across multiple orgs, also set: export SCL_ORG="<org>"
     source ./scripts/load-env.sh
     ./scripts/cce-init.sh --mode operate --skip-cli --skip-validate
 
-    if [ -f "/tmp/cce-session-${PROJECT_SLUG}.env" ]; then
-      source "/tmp/cce-session-${PROJECT_SLUG}.env"
+    SESSION_FILE="/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
+    if [ -f "${SESSION_FILE}" ]; then
+      source "${SESSION_FILE}"
     fi
 
     CLEAN_DOMAIN=$(printf '%s' "${SCL_CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's/^\*\.//')
@@ -27,7 +29,8 @@ Verify operator credentials and save the session parameters to `/tmp/cce-session
       export WORKER_TOKEN="${SCL_MCP_BEARER_TOKEN}"
     fi
 
-    cat <<EOF2 > "/tmp/cce-session-${PROJECT_SLUG}.env"
+    cat <<EOF2 > "${SESSION_FILE}"
+    export SCL_ORG="${SCL_ORG:-}"
     export PROJECT_SLUG="${PROJECT_SLUG}"
     export WORKER_HOST="${WORKER_HOST}"
     export WORKER_URL="${WORKER_URL}"
@@ -38,7 +41,7 @@ Verify operator credentials and save the session parameters to `/tmp/cce-session
 ## 2. Verify Worker Health
 Check that the worker container and Cloudflare Tunnel are online:
 
-    source "/tmp/cce-session-${PROJECT_SLUG}.env"
+    source "/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
     curl -fsSL "${WORKER_URL}/health" \
       -H "CF-Access-Client-Id: ${SCL_CF_ACCESS_CLIENT_ID}" \
       -H "CF-Access-Client-Secret: ${SCL_CF_ACCESS_CLIENT_SECRET}"

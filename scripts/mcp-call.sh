@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_SLUG="${1:?Usage: mcp-call.sh <project-slug> <tmux|files> <method> [params-json]}"
-SERVICE="${2:?Usage: mcp-call.sh <project-slug> <tmux|files> <method> [params-json]}"
-METHOD="${3:?Usage: mcp-call.sh <project-slug> <tmux|files> <method> [params-json]}"
+if [ "${1:-}" = "--org" ]; then
+  export SCL_ORG="${2:?Missing value for --org}"
+  shift 2
+fi
+
+PROJECT_SLUG="${1:?Usage: mcp-call.sh [--org <org>] <project-slug> <tmux|files> <method> [params-json]}"
+SERVICE="${2:?Usage: mcp-call.sh [--org <org>] <project-slug> <tmux|files> <method> [params-json]}"
+METHOD="${3:?Usage: mcp-call.sh [--org <org>] <project-slug> <tmux|files> <method> [params-json]}"
 PARAMS_JSON="${4:-{}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/load-env.sh"
 
-if [ -f "/tmp/cce-session-${PROJECT_SLUG}.env" ]; then
+SESSION_FILE="/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
+if [ -f "${SESSION_FILE}" ]; then
+  # shellcheck disable=SC1090
+  source "${SESSION_FILE}"
+elif [ -z "${SCL_ORG:-}" ] && [ -f "/tmp/cce-session-${PROJECT_SLUG}.env" ]; then
   # shellcheck disable=SC1090
   source "/tmp/cce-session-${PROJECT_SLUG}.env"
 else

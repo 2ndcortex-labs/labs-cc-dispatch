@@ -71,7 +71,8 @@ Wait for Railway to finish building and starting the worker container (typically
       sleep 5
     done
 
-    cat <<EOF2 > "/tmp/cce-session-${PROJECT_SLUG}.env"
+    cat <<EOF2 > "/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
+    export SCL_ORG="${SCL_ORG:-}"
     export PROJECT_SLUG="${PROJECT_SLUG}"
     export WORKER_HOST="${WORKER_HOST}"
     export WORKER_URL="${WORKER_URL}"
