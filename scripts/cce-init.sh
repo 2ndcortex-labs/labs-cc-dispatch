@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Bridge SCL_RAILWAY_API_TOKEN to RAILWAY_API_TOKEN for native Railway CLI
-if [ -n "${SCL_RAILWAY_API_TOKEN:-}" ]; then
-  export RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}"
-fi
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ONBOARDING_BIN="/workspace/.onboarding/bin"
 LOCAL_BIN="${HOME}/.local/bin"
+
+# Load SCL_* variables from Google Secret Manager (if SCL_GCP_PROJECT / SCL_USE_GSM=1) or optional local .env
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/load-env.sh"
+
+# Bridge SCL_RAILWAY_API_TOKEN to RAILWAY_API_TOKEN for native Railway CLI
+if [ -n "${SCL_RAILWAY_API_TOKEN:-}" ]; then
+  export RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}"
+fi
 
 export PATH="${ONBOARDING_BIN}:${LOCAL_BIN}:${PATH}"
 
@@ -51,9 +55,13 @@ echo "========================================================================"
 echo " CCE Orchestrator Automated Setup & Pre-Flight (Mode: ${MODE})"
 echo "========================================================================"
 
-# 1. Persist PATH in ~/.bashrc and ~/.profile (Idempotent across restarts)
+# 1. Persist PATH in shell rc files (Idempotent across restarts)
 PATH_LINE='export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"'
-for rc_file in "${HOME}/.bashrc" "${HOME}/.profile"; do
+RC_FILES=("${HOME}/.bashrc" "${HOME}/.profile")
+if [ "$(uname -s)" = "Darwin" ] || [ -f "${HOME}/.zshrc" ]; then
+  RC_FILES+=("${HOME}/.zshrc")
+fi
+for rc_file in "${RC_FILES[@]}"; do
   if [ -f "${rc_file}" ]; then
     if ! grep -Fq "/workspace/.onboarding/bin" "${rc_file}" 2>/dev/null; then
       printf "\n# Added by cce-init.sh\n%s\n" "${PATH_LINE}" >> "${rc_file}"
@@ -103,7 +111,8 @@ fi
 
 echo "------------------------------------------------------------------------"
 
-# 5. Read-Only Environment & Personal Vault Inspection
+# 5. Read-Only Environment & Secret Source Inspection
+echo "[INFO] Secret Source: ${SCL_ENV_SOURCE:-shell-env}"
 missing_shared=()
 missing_admin=()
 
@@ -124,30 +133,30 @@ check_var() {
   fi
 }
 
-check_var "SCL_CF_DOMAIN"               "shared" "Shared Cloud Environment -> Environment variables (e.g. mytunnels.fyi)"
-check_var "SCL_CF_ACCESS_CLIENT_ID"     "shared" "Shared Cloud Environment -> Environment variables"
-check_var "SCL_CF_ACCESS_CLIENT_SECRET" "shared" "Shared Cloud Environment -> Network secrets (*.mytunnels.fyi) or Environment variables"
+check_var "SCL_CF_DOMAIN"               "shared" "GSM 'cce-orchestrator-shared' or Codex Shared Env (e.g. mytunnels.fyi)"
+check_var "SCL_CF_ACCESS_CLIENT_ID"     "shared" "GSM 'cce-orchestrator-shared' or Codex Shared Env"
+check_var "SCL_CF_ACCESS_CLIENT_SECRET" "shared" "GSM 'cce-orchestrator-shared' or Codex Shared Env"
 
-check_var "SCL_MCP_BASE_SECRET"         "admin"  "Personal Vault -> Environment variables (openssl rand -hex 32)"
-check_var "SCL_CLAUDE_CODE_OAUTH_TOKEN" "admin"  "Personal Vault -> Environment variables (claude setup-token)"
-check_var "SCL_CF_ACCOUNT_ID"           "admin"  "Personal Vault -> Environment variables"
-check_var "SCL_CF_ZONE_ID"              "admin"  "Personal Vault -> Environment variables"
-check_var "SCL_CF_API_TOKEN"            "admin"  "Personal Vault -> Environment variables (Cloudflare API Token)"
-check_var "SCL_RAILWAY_API_TOKEN"       "admin"  "Personal Vault -> Environment variables (Railway API Token)"
+check_var "SCL_MCP_BASE_SECRET"         "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault (openssl rand -hex 32)"
+check_var "SCL_CLAUDE_CODE_OAUTH_TOKEN" "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault (claude setup-token)"
+check_var "SCL_CF_ACCOUNT_ID"           "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault"
+check_var "SCL_CF_ZONE_ID"              "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault"
+check_var "SCL_CF_API_TOKEN"            "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault (Cloudflare API Token)"
+check_var "SCL_RAILWAY_API_TOKEN"       "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault (Railway API Token)"
 
 if [ ${#missing_shared[@]} -eq 0 ]; then
   echo "[OK] Shared Operator Environment Variables: READY"
 else
-  echo "[MISSING] Shared Cloud Environment Settings:"
+  echo "[MISSING] Shared Operator Settings (set SCL_GCP_PROJECT for Google Secret Manager, or Codex Shared Env):"
   printf '%s\n' "${missing_shared[@]}"
 fi
 
 echo "------------------------------------------------------------------------"
 
 if [ ${#missing_admin[@]} -eq 0 ]; then
-  echo "[OK] Admin Bootstrap Personal Vault Variables: READY"
+  echo "[OK] Admin Bootstrap Secrets: READY"
 else
-  echo "[MISSING/MISCONFIGURED] Admin Personal Vault Settings:"
+  echo "[MISSING/MISCONFIGURED] Admin Bootstrap Settings (GSM 'cce-orchestrator-admin' or Codex Personal Vault):"
   printf '%s\n' "${missing_admin[@]}"
 fi
 echo "========================================================================"

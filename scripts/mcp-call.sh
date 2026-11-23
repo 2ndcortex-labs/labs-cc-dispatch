@@ -7,6 +7,8 @@ METHOD="${3:?Usage: mcp-call.sh <project-slug> <tmux|files> <method> [params-jso
 PARAMS_JSON="${4:-{}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/load-env.sh"
 
 if [ -f "/tmp/cce-session-${PROJECT_SLUG}.env" ]; then
   # shellcheck disable=SC1090

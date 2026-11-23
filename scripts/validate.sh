@@ -11,9 +11,13 @@ fi
 echo "2. Checking executable bits on repository scripts..."
 for script in \
   scripts/cce-init.sh \
+  scripts/load-env.sh \
   scripts/install-railway-cli.sh \
   scripts/derive-token.sh \
   scripts/provision-cf-tunnel.sh \
+  scripts/mcp-call.sh \
+  scripts/mcp-bridge.sh \
+  scripts/mcp-config.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh; do
   if [ ! -x "${script}" ]; then
@@ -25,9 +29,13 @@ done
 echo "3. Checking Bash syntax..."
 bash -n \
   scripts/cce-init.sh \
+  scripts/load-env.sh \
   scripts/install-railway-cli.sh \
   scripts/derive-token.sh \
   scripts/provision-cf-tunnel.sh \
+  scripts/mcp-call.sh \
+  scripts/mcp-bridge.sh \
+  scripts/mcp-config.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh
 
@@ -103,5 +111,41 @@ if [ "${#TEST_OUT}" -ne 64 ]; then
   echo "ERROR: Expected 64-char hex token from derive-token.sh, got: ${TEST_OUT}" >&2
   exit 1
 fi
+
+echo "7. Testing shared env loader (safe dotenv parsing & precedence)..."
+TMP_ENV_FILE="$(mktemp)"
+trap 'rm -f "${TMP_ENV_FILE}" "${TMP_MCP_CFG:-}"' EXIT
+cat << 'ENV_EOF' > "${TMP_ENV_FILE}"
+# Comment line
+SCL_TEST_PLAIN=hello-world
+export SCL_TEST_QUOTED="quoted value"
+SCL_TEST_OVERRIDE=from-file
+ENV_EOF
+LOAD_OUT="$(
+  SCL_GCP_PROJECT="" SCL_USE_GSM=0 SCL_ENV_FILE="${TMP_ENV_FILE}" SCL_TEST_OVERRIDE="from-shell" \
+    bash -c 'source ./scripts/load-env.sh && printf "%s|%s|%s|%s\n" "${SCL_TEST_PLAIN}" "${SCL_TEST_QUOTED}" "${SCL_TEST_OVERRIDE}" "${SCL_ENV_SOURCE}"'
+)"
+if [ "${LOAD_OUT}" != "hello-world|quoted value|from-shell|dotenv:${TMP_ENV_FILE}" ]; then
+  echo "ERROR: Unexpected load-env.sh output: ${LOAD_OUT}" >&2
+  exit 1
+fi
+
+echo "8. Testing Antigravity / Gemini CLI zero-secret MCP config generator..."
+TMP_MCP_CFG="$(mktemp)"
+rm -f "${TMP_MCP_CFG}"
+SCL_GCP_PROJECT="unit-test-proj" ./scripts/mcp-config.sh "demo-app" --write "${TMP_MCP_CFG}" >/dev/null
+python3 - "${TMP_MCP_CFG}" << 'PY_EOF'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    cfg = json.load(fh)
+servers = cfg["mcpServers"]
+assert "rw-demo-app-tmux" in servers
+assert "rw-demo-app-files" in servers
+assert servers["rw-demo-app-tmux"]["args"] == ["demo-app", "tmux"]
+assert servers["rw-demo-app-files"]["args"] == ["demo-app", "files"]
+assert servers["rw-demo-app-tmux"]["env"]["SCL_GCP_PROJECT"] == "unit-test-proj"
+raw = json.dumps(cfg)
+assert "Bearer" not in raw and "SECRET" not in raw
+PY_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

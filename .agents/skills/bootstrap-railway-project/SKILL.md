@@ -16,9 +16,10 @@ Per `corhub` (`README.md` / `CLAUDE.md`), the Claude Code session launched insid
 - If the user has not provided it yet, do **not** block provisioning—start provisioning immediately and inform the user: *"While Railway builds `rw-<project-slug>` (60–120s), please have a `nexus-<project>` GitHub repository ready (tick 'Add a README file' only—no `.gitignore` or licence—since `corhub` refuses empty repos) and prepare a fine-grained GitHub PAT scoped to that repository (Contents: Read and write)."*
 
 ## 1. Verify Admin Pre-Flight & Railway Auth
-Ensure the CLI path is active and verify all admin secrets:
+Ensure the CLI path is active, load secrets (`SCL_*` from Google Secret Manager or shell env), and verify all admin secrets:
 
     export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
+    source ./scripts/load-env.sh
     ./scripts/cce-init.sh --mode bootstrap --skip-validate
 
 ## 2. Derive Token & Provision Cloudflare Tunnel + DNS

@@ -1,6 +1,6 @@
 # CCE Railway Orchestrator — Agent Operating Directives
 
-This repository supports two distinct agent execution contexts in Codex Cloud. Identify your current context below and follow ONLY that section:
+This repository supports both **Antigravity / Gemini CLI** (using Google Cloud Secret Manager via `SCL_GCP_PROJECT`) and **Codex Cloud** (using Codex Cloud Environment & Personal Vault). Identify your current context below and follow ONLY that section:
 
 1. **Context A — Environment Onboarding & Setup Agent:** Active when initializing, building, or validating the Codex Cloud container environment itself (or when the user explicitly requests environment setup/diagnostics).
 2. **Context B — Interactive Project Operator (Per-Chat Default):** Active in all normal user chat sessions for provisioning, operating, or inspecting isolated Railway worker projects (`<project-slug>`).
@@ -36,9 +36,10 @@ This repository supports two distinct agent execution contexts in Codex Cloud. I
 
 ### Step 0: Fast Session Initialization (Run Once Per Chat)
 
-Ensure the CLI path is loaded in your shell without re-running validation:
+Ensure the CLI path and secrets (`SCL_*` from Google Secret Manager or shell env) are loaded without re-running validation:
 
     export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
+    source ./scripts/load-env.sh
     command -v railway >/dev/null 2>&1 || ./scripts/cce-init.sh --skip-validate
 
 **Strict Operational Rules:**
@@ -54,7 +55,8 @@ If the user starts a chat without naming a `<project-slug>` or asks what project
 
 1. **List Active Cloudflare Tunnels (`rw-*`) and Railway Projects:**
 
-       CLEAN_TOKEN=$(printf '%s' "${SCL_CF_API_TOKEN:-}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^Bearer[[:space:]]+//I')
+       source ./scripts/load-env.sh
+       CLEAN_TOKEN=$(printf '%s' "${SCL_CF_API_TOKEN:-}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+//')
        if [ -n "${CLEAN_TOKEN}" ] && [ -n "${SCL_CF_ACCOUNT_ID:-}" ]; then
          curl -fsSL "https://api.cloudflare.com/client/v4/accounts/${SCL_CF_ACCOUNT_ID}/cfd_tunnel?is_deleted=false" \
            -H "Authorization: Bearer ${CLEAN_TOKEN}" \

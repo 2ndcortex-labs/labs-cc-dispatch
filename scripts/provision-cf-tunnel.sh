@@ -2,12 +2,16 @@
 set -euo pipefail
 
 PROJECT_SLUG="${1:?Usage: provision-cf-tunnel.sh <project-slug>}"
-: "${SCL_CF_API_TOKEN:?SCL_CF_API_TOKEN must be set in CCE secrets}"
-: "${SCL_CF_ACCOUNT_ID:?SCL_CF_ACCOUNT_ID must be set in CCE secrets}"
-: "${SCL_CF_ZONE_ID:?SCL_CF_ZONE_ID must be set in CCE secrets}"
-: "${SCL_CF_DOMAIN:?SCL_CF_DOMAIN must be set in CCE secrets}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/load-env.sh"
 
-CLEAN_TOKEN=$(printf '%s' "${SCL_CF_API_TOKEN}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^Bearer[[:space:]]+//I')
+: "${SCL_CF_API_TOKEN:?SCL_CF_API_TOKEN must be set (Google Secret Manager or shell env)}"
+: "${SCL_CF_ACCOUNT_ID:?SCL_CF_ACCOUNT_ID must be set (Google Secret Manager or shell env)}"
+: "${SCL_CF_ZONE_ID:?SCL_CF_ZONE_ID must be set (Google Secret Manager or shell env)}"
+: "${SCL_CF_DOMAIN:?SCL_CF_DOMAIN must be set (Google Secret Manager or shell env)}"
+
+CLEAN_TOKEN=$(printf '%s' "${SCL_CF_API_TOKEN}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+//')
 CLEAN_DOMAIN=$(printf '%s' "${SCL_CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's/^\*\.//')
 
 TUNNEL_NAME="rw-${PROJECT_SLUG}"

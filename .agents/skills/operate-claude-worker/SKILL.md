@@ -10,6 +10,7 @@ Verify operator credentials and save the session parameters to `/tmp/cce-session
 
     export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
     export PROJECT_SLUG="<project-slug>"
+    source ./scripts/load-env.sh
     ./scripts/cce-init.sh --mode operate --skip-cli --skip-validate
 
     if [ -f "/tmp/cce-session-${PROJECT_SLUG}.env" ]; then
@@ -69,6 +70,8 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
    - **Out-of-folder permissions:** Claude Code will ask permission the first time the session reaches a folder outside `nexus/` (such as a target or reference repo), which the operator/human approves.
 
 ## 4. Execute Remote MCP Tools (`/tmux` & `/files`)
+
+### Option A: Shell helper (`scripts/mcp-call.sh` — works in both Codex Cloud and Antigravity / Gemini CLI)
 Use `./scripts/mcp-call.sh` to list or call MCP tools on the worker over SSE/JSON-RPC:
 
 - **List available tools on `/tmux` or `/files`:**
@@ -83,6 +86,13 @@ Use `./scripts/mcp-call.sh` to list or call MCP tools on the worker over SSE/JSO
 - **Call a tool on `/tmux` (e.g., launch Claude or run a command in `claude-work`):**
 
       ./scripts/mcp-call.sh "${PROJECT_SLUG}" tmux tools/call '{"name":"execute-command","arguments":{"sessionId":"claude-work","command":"cd /workspace/corhub/nexus && claude"}}'
+
+### Option B: Native MCP Servers in Antigravity / Gemini CLI (Zero Secrets on Disk)
+Register the worker's `/tmux` and `/files` endpoints in `~/.gemini/config/mcp_config.json` via `scripts/mcp-bridge.sh` (which loads `SCL_*` live from Google Secret Manager or shell env and derives the bearer token in memory):
+
+    ./scripts/mcp-config.sh "${PROJECT_SLUG}" --write
+
+*(Run without `--write` to preview the JSON snippet first.)*
 
 ## 5. Human Web Terminal (`/terminal`)
 Share `https://${WORKER_HOST}/terminal` when the user wants to view or type in the live `claude-work` tmux session in their browser.

@@ -22,9 +22,10 @@ When this skill is invoked (or when a session starts without an explicit `<proje
 
 ## Pre-Check (Run Before Executing Options 1, 2, or 3)
 
-Ensure the Railway CLI path is loaded in the current shell without running full validation:
+Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or shell env) are loaded in the current shell without running full validation:
 
     export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
+    source ./scripts/load-env.sh
     command -v railway >/dev/null 2>&1 || ./scripts/cce-init.sh --skip-validate
 
 ---
@@ -56,7 +57,8 @@ Ensure the Railway CLI path is loaded in the current shell without running full 
 
 1. Query active `rw-*` Cloudflare Tunnels and Railway projects:
 
-       CLEAN_TOKEN=$(printf '%s' "${SCL_CF_API_TOKEN:-}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^Bearer[[:space:]]+//I')
+       source ./scripts/load-env.sh
+       CLEAN_TOKEN=$(printf '%s' "${SCL_CF_API_TOKEN:-}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+//')
        if [ -n "${CLEAN_TOKEN}" ] && [ -n "${SCL_CF_ACCOUNT_ID:-}" ]; then
          echo "=== Active Cloudflare Worker Tunnels (rw-*) ==="
          curl -fsSL "https://api.cloudflare.com/client/v4/accounts/${SCL_CF_ACCOUNT_ID}/cfd_tunnel?is_deleted=false" \

@@ -20,16 +20,23 @@ else
 fi
 mkdir -p "${INSTALL_DIR}"
 
+OS="$(uname -s)"
 ARCH="$(uname -m)"
-case "${ARCH}" in
-  x86_64|amd64)
+case "${OS}:${ARCH}" in
+  Linux:x86_64|Linux:amd64)
     TARGET="x86_64-unknown-linux-musl"
     ;;
-  aarch64|arm64)
+  Linux:aarch64|Linux:arm64)
     TARGET="aarch64-unknown-linux-musl"
     ;;
+  Darwin:x86_64|Darwin:amd64)
+    TARGET="x86_64-apple-darwin"
+    ;;
+  Darwin:aarch64|Darwin:arm64)
+    TARGET="aarch64-apple-darwin"
+    ;;
   *)
-    echo "ERROR: Unsupported architecture: ${ARCH}" >&2
+    echo "ERROR: Unsupported platform: ${OS} ${ARCH}" >&2
     exit 1
     ;;
 esac
@@ -43,7 +50,14 @@ echo "Downloading Railway CLI v${RAILWAY_VERSION} (${TARGET})..."
 curl -fsSL "${BASE_URL}/${TARBALL}" -o "${TMP_DIR}/${TARBALL}"
 
 if [ -n "${RAILWAY_CLI_SHA256:-}" ]; then
-  echo "${RAILWAY_CLI_SHA256}  ${TMP_DIR}/${TARBALL}" | sha256sum -c -
+  if command -v sha256sum >/dev/null 2>&1; then
+    echo "${RAILWAY_CLI_SHA256}  ${TMP_DIR}/${TARBALL}" | sha256sum -c -
+  elif command -v shasum >/dev/null 2>&1; then
+    echo "${RAILWAY_CLI_SHA256}  ${TMP_DIR}/${TARBALL}" | shasum -a 256 -c -
+  else
+    echo "ERROR: Neither sha256sum nor shasum found to verify RAILWAY_CLI_SHA256" >&2
+    exit 1
+  fi
 fi
 
 tar -xzf "${TMP_DIR}/${TARBALL}" -C "${TMP_DIR}"
