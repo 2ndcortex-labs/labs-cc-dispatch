@@ -100,7 +100,7 @@ Antigravity natively discovers `AGENTS.md` and `.agents/skills/*/SKILL.md` in th
 
 ### Multi-Organization Setup (Separate Secret Manager per Organization)
 
-To manage multiple organizations from the same machine (each with its own GCP Secret Manager project, optional separate `gcloud` login, Railway workspace, and Cloudflare domain), either start a fresh Antigravity session and ask it to run the **`org-setup` skill** (`.agents/skills/org-setup/SKILL.md`), or run the interactive setup wizard directly in your local terminal (outside AI chat):
+To manage multiple organizations from the same machine (each with its own GCP Secret Manager project, optional separate `gcloud` login, Railway workspace, and Cloudflare domain), start a fresh Antigravity session and run the **`org-setup` skill** (`.agents/skills/org-setup/SKILL.md`) — or **`gcp-project-setup`** (`.agents/skills/gcp-project-setup/SKILL.md`) first if you need to create a GCP project with billing enabled — or run the interactive setup wizard directly in your local terminal (outside AI chat):
 
 ```bash
 ./scripts/org-setup-gsm.sh <org-name>

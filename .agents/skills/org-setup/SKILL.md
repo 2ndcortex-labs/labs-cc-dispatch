@@ -57,7 +57,9 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
    *(Do not dump internal implementation jargon like `corhub`, `namespaced sessions/MCP entries`, or `CLOUDSDK_ACTIVE_CONFIG_NAME` in this intro.)*
 
 2. **What to Have Ready Before Running:**
-   - The **Google account** and **GCP Project ID** for this organization (with billing enabled on the GCP project) — *(if you don't have this set up yet, tell them they can run the **`gcp-project-setup`** skill in this or a separate session for a quick step-by-step walkthrough)*
+   - **Google account + GCP Project ID (with billing enabled)** for this organization.
+     - Always explicitly include this callout for the user: *"Don't have a GCP Project with billing set up yet? Start a separate session (or ask right here) to run **`gcp-project-setup`** (`.agents/skills/gcp-project-setup/SKILL.md`) for a step-by-step walkthrough before running the terminal command below."*
+     - If the user asks for help setting up their Google account or GCP project right here, immediately read and follow **`.agents/skills/gcp-project-setup/SKILL.md`**, then return to this skill.
    - **Shared operator settings (`cce-orchestrator-shared`):**
      - `SCL_CF_DOMAIN` (root Cloudflare domain, e.g. `mytunnels.fyi`)
      - `SCL_CF_ACCESS_CLIENT_ID`
