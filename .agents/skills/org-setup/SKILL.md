@@ -50,27 +50,45 @@ echo "--- Existing org profiles ---"
 
 Present the following clearly to the user (substituting the real `<REPO_ROOT>` path from Step 1, and `<org-name>` if the user already gave one):
 
-1. **Context & Security Boundary (Plain Language — No Jargon):**
+1. **Context, Terminology & Security Boundary (Plain Language — No Jargon):**
    Tell the user clearly and simply:
-   - Each organization is **completely isolated**—it gets its own Google Cloud Secret Manager vault, Google sign-in, Railway account, and Cloudflare domain. No secrets, workspaces, containers, or project data are ever shared between organizations.
-   - To keep your keys out of chat history and off your hard drive, you'll enter them directly in your local Terminal with hidden input; the script sends them straight to this organization's Google Secret Manager.
+   - **Quick terminology note (so "project" isn't confusing):**
+     - **Organization Orchestrator:** What we are setting up right now—**once per organization**—to manage **many** isolated app/work projects later.
+     - **Google Cloud Vault (GCP Project):** Google Cloud calls its billing/Secret Manager container a "Project." You only need **one** GCP Project for this entire organization's orchestrator (not one per app).
+     - **Managed Worker (`<worker-slug>`):** An individual isolated Claude Code workspace (e.g., `billing-api`) that this orchestrator will spin up on Railway later.
+   - **Complete isolation:** Each organization gets its own Google Cloud Secret Manager vault, Google sign-in, Railway account, and Cloudflare domain. No secrets, workspaces, containers, or project data are ever shared between organizations.
+   - **Secret safety:** To keep your keys out of chat history and off your hard drive, you'll enter them directly in your local Terminal with hidden input; the script sends them straight to this organization's Google Secret Manager.
    *(Do not dump internal implementation jargon like `corhub`, `namespaced sessions/MCP entries`, or `CLOUDSDK_ACTIVE_CONFIG_NAME` in this intro.)*
 
-2. **What to Have Ready Before Running:**
-   - **Google account + GCP Project ID (with billing enabled)** for this organization.
-     - Always explicitly include this callout for the user: *"Don't have a GCP Project with billing set up yet? Start a separate session (or ask right here) to run **`gcp-project-setup`** (`.agents/skills/gcp-project-setup/SKILL.md`) for a step-by-step walkthrough before running the terminal command below."*
+2. **Explain Every Setting Needed & Offer Interactive Help:**
+   Present a clean, plain-English table so a first-time user understands *what* each value does before running the wizard:
+
+   - **Prerequisite — Google Cloud Vault:**
+     - **Google account + GCP Project ID** *(billing enabled)* — Holds this organization's Secret Manager vault (one per organization).
+     - Always explicitly include this callout: *"Don't have a Google Cloud vault (GCP Project with billing) set up yet? Start a separate session (or ask right here) to run **`gcp-project-setup`** (`.agents/skills/gcp-project-setup/SKILL.md`) for a step-by-step walkthrough before running the terminal command below."*
      - If the user asks for help setting up their Google account or GCP project right here, immediately read and follow **`.agents/skills/gcp-project-setup/SKILL.md`**, then return to this skill.
-   - **Shared operator settings (`cce-orchestrator-shared`):**
-     - `SCL_CF_DOMAIN` (root Cloudflare domain, e.g. `mytunnels.fyi`)
-     - `SCL_CF_ACCESS_CLIENT_ID`
-     - `SCL_CF_ACCESS_CLIENT_SECRET`
-   - **Admin bootstrap settings (`cce-orchestrator-admin`)** *(optional for operate-only teammates)*:
-     - `SCL_RAILWAY_API_TOKEN`
-     - `SCL_CF_API_TOKEN`
-     - `SCL_CF_ACCOUNT_ID`
-     - `SCL_CF_ZONE_ID`
-     - `SCL_CLAUDE_CODE_OAUTH_TOKEN` *(from `claude setup-token`)*
-     - `SCL_MCP_BASE_SECRET` *(optional — press Enter in the wizard to auto-generate a fresh 64-char hex secret)*
+
+   - **Shared Operator Settings** *(used by anyone operating workers in this org)*:
+     | Setting | What it does |
+     | :--- | :--- |
+     | `SCL_CF_DOMAIN` | Root Cloudflare domain where private worker URLs live (e.g. `mytunnels.fyi` → `<worker>.mytunnels.fyi`) |
+     | `SCL_CF_ACCESS_CLIENT_ID` | Cloudflare Zero Trust Service Token **Client ID** that unlocks your private tunnel URLs |
+     | `SCL_CF_ACCESS_CLIENT_SECRET` | Matching Cloudflare Zero Trust Service Token **Client Secret** |
+
+   - **Admin Orchestrator Settings** *(needed to spin up new workers; operate-only teammates can skip)*:
+     | Setting | What it does |
+     | :--- | :--- |
+     | `SCL_RAILWAY_API_TOKEN` | Railway Account/Workspace API token so the orchestrator can create & deploy isolated worker containers |
+     | `SCL_CF_API_TOKEN` | Cloudflare API token (`Tunnel: Edit` + `DNS: Edit`) to auto-create private tunnels and DNS records |
+     | `SCL_CF_ACCOUNT_ID` | Your Cloudflare Account ID (owns the tunnels) |
+     | `SCL_CF_ZONE_ID` | Your Cloudflare Zone ID for `SCL_CF_DOMAIN` (owns the DNS records) |
+     | `SCL_CLAUDE_CODE_OAUTH_TOKEN` | Headless Claude Code token (`claude setup-token`) so workers run Claude Code under this org's subscription |
+     | `SCL_MCP_BASE_SECRET` | Master secret used to derive unique per-worker auth tokens — **press Enter in the wizard to auto-generate** |
+
+   - **Interactive Help Offer (Always Include):**
+     Tell the user clearly:
+     > *"Need help finding or creating any of these values? Just tell me which one(s) (for example, 'walk me through Cloudflare Access', 'where do I get my Railway token?', or 'walk me through all of them one by one') and I'll guide you step-by-step right here—keeping the actual secret values in your password manager until you run the terminal command."*
+   - Whenever the user asks where or how to get any setting(s), read **`.agents/skills/org-setup/references/credential-guide.md`** and guide them interactively one item (or group) at a time!
 
 3. **Exact Command to Run in Local Terminal (Outside Chat):**
    ```bash
@@ -80,7 +98,7 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
 
 4. **Print "What it walks you through":**
    1. Sets up a separate Google Cloud login for this organization and opens your browser to sign in.
-   2. Lists your Google Cloud projects, lets you pick one, and turns on Secret Manager for it.
+   2. Lists your Google Cloud vaults (GCP Projects), lets you pick the one for this organization's orchestrator, and turns on Secret Manager for it.
    3. Prompts for your Cloudflare, Railway, and Claude tokens with **hidden input** (auto-generating `SCL_MCP_BASE_SECRET` if you hit Enter) and uploads them straight to Google Secret Manager without saving them to disk (re-running later safely rotates/updates them).
    4. Saves a small non-secret routing config for this org and runs a quick check confirming Secret Manager and Railway connect cleanly.
 

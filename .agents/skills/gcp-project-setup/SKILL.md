@@ -21,12 +21,13 @@ Use this skill to walk an operator step-by-step through preparing the **Google a
 
 ## Opening Context (Plain Language)
 
-Start by setting clear, reassuring expectations:
-- We are creating **one small, dedicated Google Cloud project** for this organization so its API tokens can live safely in **Google Cloud Secret Manager** (completely isolated from any other organization).
-- **Why billing is required & what it costs:** Google requires a billing account on a project before Secret Manager can be turned on, **but** usage here is tiny—Google's free tier includes 6 active secret versions and 10,000 reads/month free, and above that it's roughly \$0.06/secret/month (pennies). We'll also include an optional 30-second step to set a \$5/month budget alert for peace of mind.
+Start by setting clear, reassuring expectations (and clearing up the word "project" right away):
+- **One vault for this entire organization's orchestrator:** Even though Google Cloud calls its container a **"Project"**, you are only creating **one** Google Cloud Project for this organization's **orchestrator**—not one per app or repository. That single orchestrator will manage **many** isolated worker workspaces later.
+- **Complete isolation:** This Google Cloud vault belongs exclusively to this organization so its API tokens stay safely in **Google Cloud Secret Manager**, completely separate from any other organization.
+- **Why billing is required & what it costs:** Google requires a billing account attached before Secret Manager can be turned on, **but** usage here is tiny—Google's free tier includes 6 active secret versions and 10,000 reads/month free, and above that it's roughly \$0.06/secret/month (pennies). We'll also include an optional 30-second step to set a \$5/month budget alert for peace of mind.
 
 Ask the operator:
-> **Which organization are we setting this up for, and do you already have a Google account (e.g. a Google Workspace email for this org) you want to use?**
+> **Which organization's orchestrator are we setting this up for, and do you already have a Google account (e.g. a Google Workspace email for this org) you want to use?**
 
 ---
 
