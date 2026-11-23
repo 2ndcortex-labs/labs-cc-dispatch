@@ -58,6 +58,9 @@ const base = `http://127.0.0.1:${port}`;
 try {
   const healthRes = await fetch(`${base}/health`);
   assert.equal(healthRes.status, 200);
+  const healthBody = await healthRes.json();
+  assert.equal(healthBody.ok, true);
+  assert.equal(healthBody.status, 'ok');
 
   const unauthRes = await fetch(`${base}/tmux`);
   assert.equal(unauthRes.status, 401);
