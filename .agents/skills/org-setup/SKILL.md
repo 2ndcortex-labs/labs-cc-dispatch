@@ -70,21 +70,21 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
      - If the user asks for help setting up their Google account or GCP project right here, immediately read and follow **`.agents/skills/gcp-project-setup/SKILL.md`**, then return to this skill.
 
    - **Shared Operator Settings** *(used by anyone operating workers in this org)*:
-     | Setting | What it does |
+     | Setting | Description |
      | :--- | :--- |
-     | `SCL_CF_DOMAIN` | Root Cloudflare domain where private worker URLs live (e.g. `mytunnels.fyi` → `<worker>.mytunnels.fyi`) |
-     | `SCL_CF_ACCESS_CLIENT_ID` | Cloudflare Zero Trust Service Token **Client ID** that unlocks your private tunnel URLs |
-     | `SCL_CF_ACCESS_CLIENT_SECRET` | Matching Cloudflare Zero Trust Service Token **Client Secret** |
+     | `SCL_CF_DOMAIN` | Bare Cloudflare domain (e.g. `mytunnels.fyi`) under which private worker/tunnel subdomains are routed (`<worker>.mytunnels.fyi`). Must be an active zone protected by a wildcard Cloudflare Access self-hosted app (`*.<domain>`). |
+     | `SCL_CF_ACCESS_CLIENT_ID` | Client ID (ends in `.access`) of a Cloudflare Zero Trust Service Token (`Zero Trust → Access → Service Auth → Service Tokens`). Must be included in a **Service Auth (`non_identity`)** policy on the `*.<SCL_CF_DOMAIN>` Access app — an `Allow` policy is not sufficient. Sent via `CF-Access-Client-Id`. |
+     | `SCL_CF_ACCESS_CLIENT_SECRET` | Matching Client Secret (prefixed `cfast_`) for `SCL_CF_ACCESS_CLIENT_ID`, sent via `CF-Access-Client-Secret`. Shown only once at creation/rotation; distinct from a Cloudflare API token. |
 
    - **Admin Orchestrator Settings** *(needed to spin up new workers; operate-only teammates can skip)*:
-     | Setting | What it does |
+     | Setting | Description |
      | :--- | :--- |
-     | `SCL_RAILWAY_API_TOKEN` | Railway Account/Workspace API token so the orchestrator can create & deploy isolated worker containers |
-     | `SCL_CF_API_TOKEN` | Cloudflare API token (`Tunnel: Edit` + `DNS: Edit`) to auto-create private tunnels and DNS records |
-     | `SCL_CF_ACCOUNT_ID` | Your Cloudflare Account ID (owns the tunnels) |
-     | `SCL_CF_ZONE_ID` | Your Cloudflare Zone ID for `SCL_CF_DOMAIN` (owns the DNS records) |
-     | `SCL_CLAUDE_CODE_OAUTH_TOKEN` | Headless Claude Code token (`claude setup-token`) so workers run Claude Code under this org's subscription |
-     | `SCL_MCP_BASE_SECRET` | Master secret used to derive unique per-worker auth tokens — **press Enter in the wizard to auto-generate** |
+     | `SCL_RAILWAY_API_TOKEN` | Railway Account/Workspace API token so the orchestrator can create & deploy isolated worker containers. |
+     | `SCL_CF_API_TOKEN` | Scoped Cloudflare API Token (User or Account-owned) with two policy blocks: (1) **Account** → **Cloudflare One Connectors: Write** (or **Cloudflare One Connector: cloudflared: Write** / **Cloudflare Tunnel: Edit** — *not* `Argo Tunnel (Legacy)`); (2) **Specified Domains (`SCL_CF_DOMAIN`)** → **DNS & Zones → DNS: Edit** (*not* `Zone DNS Settings` or `Account DNS Settings`). Shown only once at creation. |
+     | `SCL_CF_ACCOUNT_ID` | 32-character Cloudflare Account ID owning the tunnels and Zero Trust Access config (visible in `dash.cloudflare.com/<account_id>` or on the domain's Overview page). |
+     | `SCL_CF_ZONE_ID` | 32-character Cloudflare Zone ID for `SCL_CF_DOMAIN`, used to manage its DNS records (found on the domain's Overview page under **API**). |
+     | `SCL_CLAUDE_CODE_OAUTH_TOKEN` | Headless Claude Code token (`claude setup-token`) so workers run Claude Code under this org's subscription. |
+     | `SCL_MCP_BASE_SECRET` | Master secret used to derive unique per-worker auth tokens — **press Enter in the wizard to auto-generate**. |
 
    - **Interactive Help Offer (Always Include):**
      Tell the user clearly:

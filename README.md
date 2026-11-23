@@ -145,17 +145,17 @@ What `./scripts/cce-init.sh` does automatically during environment setup:
 #### A. Shared Cloud Environment (`Settings > Codex Cloud > Environments`)
 | Variable | Type | Value / Notes |
 | :--- | :--- | :--- |
-| `SCL_CF_DOMAIN` | `Environment variable` | Root Cloudflare zone (e.g., `mytunnels.fyi` — no `*.` prefix) |
-| `SCL_CF_ACCESS_CLIENT_ID` | `Environment variable` | Cloudflare Access Service Token Client ID |
-| `SCL_CF_ACCESS_CLIENT_SECRET` | `Network secret` *(or `Environment variable`)* | Cloudflare Access Service Token Secret (Allowed domains: `*.mytunnels.fyi`) |
+| `SCL_CF_DOMAIN` | `Environment variable` | Bare Cloudflare domain (e.g., `mytunnels.fyi`, no `*.` prefix) where private worker/tunnel subdomains are routed (`<worker>.mytunnels.fyi`); must be an active zone protected by a wildcard Cloudflare Access self-hosted app (`*.<domain>`) |
+| `SCL_CF_ACCESS_CLIENT_ID` | `Environment variable` | Cloudflare Zero Trust Service Token Client ID (ends in `.access`), included in a **Service Auth (`non_identity`)** policy on `*.<SCL_CF_DOMAIN>` (`Allow` alone is not sufficient) |
+| `SCL_CF_ACCESS_CLIENT_SECRET` | `Network secret` *(or `Environment variable`)* | Matching Service Token Client Secret (prefixed `cfast_`; distinct from a Cloudflare API token; Allowed domains: `*.mytunnels.fyi`) |
 | `ALLOWLIST_PROXY` | `Network secret` | Set value to `1`. Allowed domains: `api.cloudflare.com, backboard.railway.com, *.railway.com, *.railway.app, *.mytunnels.fyi` |
 
 #### B. Admin Personal Vault (`Settings > Codex Cloud > Personal vault`)
 Must be saved as **`Environment variables`** (never `Network secrets`, which inject `CODEX_NET_SECRET_...` proxy placeholders that break CLI tools):
 - `SCL_RAILWAY_API_TOKEN` — Railway Account/Workspace API token
-- `SCL_CF_API_TOKEN` — Cloudflare API token with **Account: Cloudflare Tunnel: Edit** and **Zone: DNS: Edit**
-- `SCL_CF_ACCOUNT_ID` — Cloudflare Account ID
-- `SCL_CF_ZONE_ID` — Cloudflare Zone ID for `SCL_CF_DOMAIN`
+- `SCL_CF_API_TOKEN` — Scoped Cloudflare API Token (User or Account-owned) with two policies: (1) Account → **Cloudflare One Connectors: Write** (or **Cloudflare One Connector: cloudflared: Write** / **Cloudflare Tunnel: Edit** — not `Argo Tunnel (Legacy)`); (2) Specified Domains (`SCL_CF_DOMAIN`) → **DNS & Zones → DNS: Edit** (not `Zone DNS Settings` or `Account DNS Settings`)
+- `SCL_CF_ACCOUNT_ID` — 32-character Cloudflare Account ID (`dash.cloudflare.com/<account_id>` or domain Overview page)
+- `SCL_CF_ZONE_ID` — 32-character Cloudflare Zone ID for `SCL_CF_DOMAIN` (domain Overview page under **API**)
 - `SCL_MCP_BASE_SECRET` — Master HMAC secret (`openssl rand -hex 32`)
 - `SCL_CLAUDE_CODE_OAUTH_TOKEN` — Headless Claude Code token (`claude setup-token`)
 

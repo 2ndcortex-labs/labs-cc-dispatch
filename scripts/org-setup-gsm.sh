@@ -156,10 +156,10 @@ case "${DO_SHARED}" in
     echo "[SKIP] Skipping cce-orchestrator-shared."
     ;;
   *)
-    CF_DOMAIN="$(prompt_plain "SCL_CF_DOMAIN (root Cloudflare domain, e.g. mytunnels.fyi)")"
+    CF_DOMAIN="$(prompt_plain "SCL_CF_DOMAIN (bare Cloudflare domain, e.g. mytunnels.fyi)")"
     CF_DOMAIN="$(printf '%s' "${CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's#^https?://##; s#^\*\.##; s#/*$##')"
-    CF_ACCESS_ID="$(prompt_plain "SCL_CF_ACCESS_CLIENT_ID")"
-    CF_ACCESS_SECRET="$(prompt_secret "SCL_CF_ACCESS_CLIENT_SECRET")"
+    CF_ACCESS_ID="$(prompt_plain "SCL_CF_ACCESS_CLIENT_ID (Service Token Client ID, ends in .access)")"
+    CF_ACCESS_SECRET="$(prompt_secret "SCL_CF_ACCESS_CLIENT_SECRET (Service Token Secret, prefixed cfast_)")"
 
     SHARED_PAYLOAD="$(printf 'SCL_CF_DOMAIN=%s\nSCL_CF_ACCESS_CLIENT_ID=%s\nSCL_CF_ACCESS_CLIENT_SECRET=%s' \
       "${CF_DOMAIN}" "${CF_ACCESS_ID}" "${CF_ACCESS_SECRET}")"
@@ -178,10 +178,10 @@ case "${DO_ADMIN}" in
     ;;
   *)
     VERIFY_MODE="bootstrap"
-    RAILWAY_TOK="$(prompt_secret "SCL_RAILWAY_API_TOKEN")"
-    CF_API_TOK="$(prompt_secret "SCL_CF_API_TOKEN")"
-    CF_ACCT_ID="$(prompt_plain "SCL_CF_ACCOUNT_ID")"
-    CF_ZONE_ID="$(prompt_plain "SCL_CF_ZONE_ID")"
+    RAILWAY_TOK="$(prompt_secret "SCL_RAILWAY_API_TOKEN (Account/Workspace token)")"
+    CF_API_TOK="$(prompt_secret "SCL_CF_API_TOKEN (Tunnel + DNS scoped API token)")"
+    CF_ACCT_ID="$(prompt_plain "SCL_CF_ACCOUNT_ID (32-char Cloudflare Account ID)")"
+    CF_ZONE_ID="$(prompt_plain "SCL_CF_ZONE_ID (32-char Cloudflare Zone ID)")"
     echo "  (Press Enter on SCL_MCP_BASE_SECRET to auto-generate a new 64-char hex secret)"
     MCP_BASE="$(prompt_secret "SCL_MCP_BASE_SECRET" "1")"
     if [ -z "${MCP_BASE}" ]; then

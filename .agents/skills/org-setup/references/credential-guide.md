@@ -11,51 +11,52 @@ Use this reference whenever an operator asks **"what is `<setting>`?"** or **"wh
 ---
 
 ## 2. Cloudflare Domain (`SCL_CF_DOMAIN`)
-- **What it is:** The root domain managed in Cloudflare under which each managed worker gets its own private subdomain (`https://<worker-slug>.<domain>`), e.g., `mytunnels.fyi`.
+- **What it is:** The bare Cloudflare domain (e.g., `mytunnels.fyi`) under which private worker/tunnel subdomains are routed (`<worker>.mytunnels.fyi`). Must be an active zone protected by a wildcard Cloudflare Access self-hosted app (`*.<domain>`).
 - **Where to find it:**
   1. Open https://dash.cloudflare.com and sign in to this organization's Cloudflare account.
-  2. In the left sidebar, open **Websites** (or **Account Home**) and pick the root domain you want to use for worker tunnels.
-  3. Copy just the bare root domain (no `https://`, no `*.`, no trailing slash)—for example: `mytunnels.fyi`.
+  2. In the left sidebar, open **Websites** (or **Account Home**) and pick the active domain you want to use for worker tunnels.
+  3. Enter just the bare domain (no `https://`, no `*.`, no trailing slash)—for example: `mytunnels.fyi`.
 
 ---
 
 ## 3. Cloudflare Account ID & Zone ID (`SCL_CF_ACCOUNT_ID`, `SCL_CF_ZONE_ID`)
-- **What they are:** Non-secret identifiers telling the orchestrator which Cloudflare account should own new tunnels (`Account ID`) and which DNS zone should receive `<worker-slug>.<domain>` CNAME records (`Zone ID`).
+- **What they are:**
+  - `SCL_CF_ACCOUNT_ID`: 32-character Cloudflare Account ID that owns the Cloudflare Tunnels and Zero Trust Access configuration.
+  - `SCL_CF_ZONE_ID`: 32-character Cloudflare Zone ID for `SCL_CF_DOMAIN`, used to manage its DNS records.
 - **Where to find them:**
   1. Open https://dash.cloudflare.com and click your domain (`SCL_CF_DOMAIN`).
-  2. On the domain's **Overview** page, scroll down the right-hand sidebar to the **API** section.
-  3. Copy both **Zone ID** (`SCL_CF_ZONE_ID`) and **Account ID** (`SCL_CF_ACCOUNT_ID`).
+  2. Note that your **Account ID** is also visible directly in the browser URL (`dash.cloudflare.com/<account_id>`).
+  3. On the domain's **Overview** page, scroll down the right-hand sidebar to the **API** section and copy both **Zone ID** (`SCL_CF_ZONE_ID`) and **Account ID** (`SCL_CF_ACCOUNT_ID`).
 
 ---
 
 ## 4. Cloudflare API Token (`SCL_CF_API_TOKEN`) — *Admin only*
-- **What it is:** Lets the orchestrator automatically create Cloudflare Tunnels (`rw-<worker-slug>`) and DNS CNAME records whenever you bootstrap a new worker.
+- **What it is:** Scoped Cloudflare API Token (User or Account-owned) used to create/manage Cloudflare Tunnels and DNS records. Distinct from your Cloudflare Access Service Token.
 - **How to create it:**
-  1. Open https://dash.cloudflare.com/profile/api-tokens.
-  2. Click **Create Token** → scroll down to **Create Custom Token** → **Get started**.
+  1. Open https://dash.cloudflare.com/profile/api-tokens (or **Manage Account → Account API Tokens** for an account-owned token).
+  2. Click **Create Token** → **Create Custom Token** → **Get started**.
   3. Give it a clear name like `orchestrator-tunnels-dns`.
-  4. Under **Permissions**, add two rows:
-     - **Account** → **Cloudflare Tunnel** → **Edit**
-     - **Zone** → **DNS** → **Edit**
-  5. Under **Account Resources**, select this organization's Cloudflare account.
-  6. Under **Zone Resources**, select **Include → Specific zone → `<your SCL_CF_DOMAIN>`**.
-  7. Click **Continue to summary** → **Create Token**, then copy the token (shown once) into your password manager.
+  4. Configure **two policy blocks** in the token builder:
+     - **Policy 1 (Account):** Target this organization's account → **Cloudflare One Connectors: Write** *(or **Cloudflare One Connector: cloudflared: Write** / **Cloudflare Tunnel: Edit** — **NOT** `Argo Tunnel (Legacy)`)*
+     - **Policy 2 (Specified Domains — `SCL_CF_DOMAIN`):** **DNS & Zones** → **DNS: Edit** *(**NOT** `Zone DNS Settings` or `Account DNS Settings`)*
+  5. Click **Continue to summary** → **Create Token**, then copy the token (displayed only once at creation) into your password manager.
 
 ---
 
 ## 5. Cloudflare Zero Trust Service Token (`SCL_CF_ACCESS_CLIENT_ID`, `SCL_CF_ACCESS_CLIENT_SECRET`)
-- **What they are:** A machine-to-machine keypair that lets your orchestrator pass through Cloudflare Zero Trust Access to reach private worker URLs (`https://<worker-slug>.<domain>`), while blocking everyone else on the internet.
+- **What they are:** A machine-to-machine keypair sent via `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers so the orchestrator can pass through Cloudflare Zero Trust Access to reach private worker URLs (`https://<worker>.<SCL_CF_DOMAIN>`). Distinct from a Cloudflare API token.
 - **How to create it:**
   1. Open Cloudflare Zero Trust at https://one.dash.cloudflare.com (select this organization's account).
   2. Go to **Access** → **Service Auth** → **Service Tokens** → click **Create Service Token**.
   3. Name it something like `orchestrator-workers` and pick a duration (e.g., 1 year).
   4. Click **Generate token** and save both:
-     - **Client ID** (`CF-Access-Client-Id`) → `SCL_CF_ACCESS_CLIENT_ID`
-     - **Client Secret** (`CF-Access-Client-Secret`) → `SCL_CF_ACCESS_CLIENT_SECRET` *(shown only once!)*
-  5. **Make sure an Access Application protects `*.<SCL_CF_DOMAIN>`:**
+     - **Client ID** (ends in `.access`) → `SCL_CF_ACCESS_CLIENT_ID`
+     - **Client Secret** (prefixed `cfast_`, displayed only once at creation/rotation and cannot be retrieved later) → `SCL_CF_ACCESS_CLIENT_SECRET`
+  5. **Protect `*.<SCL_CF_DOMAIN>` with a wildcard Self-Hosted Access Application:**
      - Go to **Access** → **Applications** → **Add an application** → **Self-hosted**.
      - Set subdomain to `*` and domain to `<SCL_CF_DOMAIN>`.
-     - Add a **Service Auth** policy allowing this Service Token (and optionally a second **Allow** policy for your team's emails so humans can open `/terminal` in their browser!).
+     - Add a **Service Auth (`non_identity`)** policy that includes this Service Token — **important: an `Allow` policy is NOT sufficient for Service Tokens!**
+     - *(Optionally add a separate **Allow** policy for your team's emails so humans can open `/terminal` in their browser.)*
 
 ---
 
