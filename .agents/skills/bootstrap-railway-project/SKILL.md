@@ -5,15 +5,20 @@ description: Provision a brand-new isolated Railway project (rw-<project-slug>),
 
 # Skill: Bootstrap Isolated Railway Project (`<project-slug>`)
 
-## 0. Directive 2 Pre-Note: `nexus-<project>` GitHub Repository URL & Per-Owner Auth
-Per `corhub` (`README.md` / `CLAUDE.md`), the Claude Code session launched inside `/workspace/corhub/nexus` runs its 8 launch checks on the first message and asks for the project's GitHub repository URL (`nexus-<project>`):
+## 0. Directive 2 Pre-Note: `<project-slug>`, `nexus-<project-slug>` GitHub Repo, & Per-Owner Auth
+Per `corhub` (`README.md` / `CLAUDE.md`), the Claude Code session launched inside `/workspace/corhub/nexus` runs its 8 launch checks on the first message and asks for the project's GitHub repository URL (`nexus-<project-slug>`):
 - **Repository Requirements (Enforced by `corhub`):**
   - The repository name **must begin with `nexus-`** (e.g., `nexus-<project-slug>`).
   - For a **new project**: default branch `main` holding **only `README.md`** (tick *"Add a README file"*, leave `.gitignore` and licence at None). **An empty repository is refused.**
   - For an **existing project**: default branch `main` already holding `CLAUDE.md`, `.gitignore`, `roadwork/`, and `docs/`.
 - **Interactive GitHub Auth (No Shared PAT in Codex Cloud):** Do not inject a GitHub PAT into `railway variables --set`. Inside the worker container, `gh` is pre-installed and credentials persist on `/workspace/.config`; the human authenticates interactively via `/workspace/corhub/bin/corhub-github-auth` in `/terminal` when prompted.
-- If the user already provided the `nexus-<project>` GitHub repository URL, export `NEXUS_GIT_REMOTE="<url>"` so it is persisted in `/tmp/cce-session-<project-slug>.env` for Step 4.
-- If the user has not provided it yet, do **not** block provisioning—start provisioning immediately and inform the user: *"While Railway builds `rw-<project-slug>` (60–120s), please have a `nexus-<project>` GitHub repository ready (tick 'Add a README file' only—no `.gitignore` or licence—since `corhub` refuses empty repos) and prepare a fine-grained GitHub PAT scoped to that repository (Contents: Read and write)."*
+- **Step 0a — Confirm `<project-slug>`:** If `<project-slug>` is not yet known, ask the user for it first (lowercase letters, numbers, and hyphens).
+- **Step 0b — Resolve `nexus-<project-slug>` Repo (Check GitHub Access First):**
+  - If the user already provided the `nexus-<project-slug>` GitHub repository URL, export `NEXUS_GIT_REMOTE="<url>"` so it is persisted in `/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env` for Step 4.
+  - Otherwise, check whether you have authenticated GitHub access in this environment (`gh auth status`, a connected GitHub MCP/tool, **or** `git credential fill` for `host=github.com` verified against `https://api.github.com/user` — never print tokens):
+    - **If GitHub access IS available:** Ask the user: *"Should I create a new GitHub repository called `nexus-<project-slug>` (private, initialized with only `README.md` on `main`) under `<login>`, or please provide the repo URL?"* If they choose creation, confirm the GitHub owner/org (if ambiguous), create it via `gh repo create <owner>/nexus-<project-slug> --private --add-readme` (or GitHub REST API `POST /user/repos` / `POST /orgs/<org>/repos` with `{"name":"nexus-<project-slug>","private":true,"auto_init":true}`, no `.gitignore`, no licence), and export `NEXUS_GIT_REMOTE="<created-url>"`. If creation fails with `403`, mention that the current GitHub token cannot create repositories and ask them to provide the repo URL.
+    - **If GitHub access is NOT available:** Explicitly inform the user that you are **unable to create a repository because you don't have GitHub access**, and ask: *"Please provide the repo URL for `nexus-<project-slug>` (a new repo holding only `README.md` on `main`—tick 'Add a README file', leave `.gitignore` and licence at None—or an existing `corhub` project)."*
+  - If the user tells you to start building while they create the repository manually, do **not** block provisioning—start provisioning immediately and remind them: *"While Railway builds `rw-<project-slug>` (60–120s), please create `nexus-<project-slug>` (tick 'Add a README file' only—no `.gitignore` or licence—since `corhub` refuses empty repos), share the URL, and prepare a fine-grained GitHub PAT scoped to that repository (Contents: Read and write)."*
 
 ## 1. Verify Admin Pre-Flight & Railway Auth
 Ensure the CLI path is active, load secrets (`SCL_*` from Google Secret Manager or shell env), and verify all admin secrets:

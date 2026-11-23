@@ -16,12 +16,12 @@ When this skill is invoked (or when a session starts without an explicit `<proje
 
 > **How would you like to proceed in this session?**
 > 1. **Operate an Existing Worker (`operate <worker-slug>`)** — Bind this Worker Orchestration Thread to an existing isolated Railway Claude Code container (`rw-<worker-slug>`) and interactively guide Claude Code, shell, or file tasks over its Cloudflare Tunnel. *(Use 1 separate chat thread per worker.)*
-> 2. **Bootstrap a New Isolated Worker (`bootstrap <worker-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<worker-slug>`), DNS CNAME, and standalone Railway container with its own persistent `/workspace` volume, then bind this Worker Orchestration Thread to it. *(Have a `nexus-<project>` GitHub repository URL ready for first-run initialization—either a new repo containing only `README.md` on `main`, or an existing corhub project.)*
+> 2. **Bootstrap a New Isolated Worker (`bootstrap <worker-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<worker-slug>`), DNS CNAME, and standalone Railway container with its own persistent `/workspace` volume, then bind this Worker Orchestration Thread to it. *(Requires a `nexus-<worker-slug>` GitHub repository for first-run initialization—either created for you if GitHub access is available, or provided via URL.)*
 > 3. **Fleet Discovery (`list`)** — *(Master Thread view)* Query Cloudflare and Railway to list all active `rw-<worker-slug>` workers in this organization and check their `/health` status before choosing one.
 >
 > *(Need to set up or rotate an organization's orchestration environment & Secret Manager? Run **`org-setup`** in your Master Thread.)*
 >
-> *Reply with **1**, **2**, or **3** (plus `<worker-slug>`, and the `nexus-<project>` GitHub repository URL if choosing **2**).*
+> *Reply with **1**, **2**, or **3** (plus `<worker-slug>` if choosing **1** or **2**).*
 
 *(If the user already provided their choice or `<project-slug>` in the same message that triggered this skill, skip the prompt and proceed directly to the matching option below.)*
 
@@ -50,9 +50,16 @@ Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or s
 
 ## Option 2: Bootstrap a New Isolated Project (`bootstrap <project-slug>`)
 
-1. If the user selected **Option 2** without naming `<project-slug>`, ask:
-   *"What `<project-slug>` (lowercase letters, numbers, and hyphens) should we use for the new Railway project, and what is the `nexus-<project>` GitHub repository URL (a new repo with only `README.md` on `main`, or an existing corhub project)?"*
-2. If the user provided `<project-slug>` without the `nexus-<project>` GitHub repository URL yet, remind them to create or share it (named `nexus-<project>`, initialized with **Add a README file** only—no `.gitignore`, no licence; empty repos are refused by `corhub`) while the Railway worker builds, then proceed immediately with **`.agents/skills/bootstrap-railway-project/SKILL.md`**:
+1. **Ask for `<project-slug>` first** (if not already provided):
+   *"What `<project-slug>` (lowercase letters, numbers, and hyphens) should we use for the new isolated Railway worker?"*
+2. **Resolve the `nexus-<project-slug>` GitHub repository** (if the user has not already supplied a repo URL):
+   First check whether you have authenticated GitHub access in this environment — check `gh auth status`, a connected GitHub MCP/tool, **or** `git credential fill` for `host=github.com` verified against `https://api.github.com/user` (never print tokens):
+   - **If you HAVE GitHub access:** Ask the user whether you should **create a new repository called `nexus-<project-slug>`** (private, initialized with **only `README.md`** on `main`—no `.gitignore`, no licence, since `corhub` refuses empty repos) under their GitHub account/org (`<login>`), **OR** ask them: *"Please provide the repo URL."*
+     - If they ask you to create it, confirm the target GitHub owner/org (if multiple exist) and create it via `gh repo create <owner>/nexus-<project-slug> --private --add-readme` (or via GitHub REST API `POST /user/repos` / `POST /orgs/<org>/repos` with `{"name":"nexus-<project-slug>","private":true,"auto_init":true}` using the `git credential fill` token), then export `NEXUS_GIT_REMOTE` with the created repository URL. If creation fails with `403` (insufficient token permissions), inform the user that you are unable to create a repo with the current GitHub token and ask them to provide the repo URL.
+   - **If you do NOT have GitHub access:** Explicitly tell the user that you are **unable to create a repository because you do not have GitHub access**, and ask:
+     *"Please provide the repo URL for `nexus-<project-slug>` (a new repo holding **only `README.md`** on `main`—tick 'Add a README file', leave `.gitignore` and licence at None—or an existing `corhub` project)."*
+   - *(If the user prefers to create the repo while Railway builds, do not block provisioning—proceed immediately and collect the URL before first-run `corhub` initialization.)*
+3. Proceed with **`.agents/skills/bootstrap-railway-project/SKILL.md`**:
    - Run `./scripts/cce-init.sh --mode bootstrap --skip-validate`.
    - Derive the bearer token (`./scripts/derive-token.sh <project-slug>`) and provision the Cloudflare Tunnel + DNS (`./scripts/provision-cf-tunnel.sh <project-slug>`).
    - Stage `templates/railway-worker/` in `mktemp -d`, create standalone Railway project `rw-<project-slug>`, attach `/workspace` volume, set variables, and deploy with `railway up --detach`.
