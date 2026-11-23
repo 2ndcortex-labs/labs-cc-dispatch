@@ -36,6 +36,14 @@ validate_org_name() {
   esac
 }
 
+trim_ws() {
+  local s="$1"
+  s="${s%$'\r'}"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "${s}"
+}
+
 prompt_plain() {
   local label="$1"
   local default_val="${2:-}"
@@ -46,6 +54,7 @@ prompt_plain() {
     printf "%s: " "${label}" >&2
   fi
   IFS= read -r reply
+  reply="$(trim_ws "${reply}")"
   if [ -z "${reply}" ]; then
     reply="${default_val}"
   fi
@@ -62,6 +71,7 @@ prompt_secret() {
     IFS= read -r reply
     stty echo 2>/dev/null || true
     printf "\n" >&2
+    reply="$(trim_ws "${reply}")"
     if [ -n "${reply}" ] || [ "${allow_empty}" = "1" ]; then
       printf '%s' "${reply}"
       return 0
