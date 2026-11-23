@@ -10,7 +10,11 @@ Use this reference whenever an operator asks **"what is `<setting>`?"** or **"wh
 
 ---
 
-## 2. Cloudflare Domain (`SCL_CF_DOMAIN`)
+## 2. Cloudflare Settings (`SCL_CF_*`) — Automated Helper First
+- **Preferred automated path:** If the **`cloudflare-private-tunnels-env`** skill is available in your session (e.g., `~/.gemini/config/skills/cloudflare-private-tunnels-env/SKILL.md`), use it first—it connects via the Cloudflare MCP plugin to audit your account/zones, create & attach the Zero Trust Service Token to a reusable `non_identity` policy on `*.<domain>`, and provision or validate `SCL_CF_API_TOKEN`.
+- **Manual fallback:** Use Sections 2a–5 below if `cloudflare-private-tunnels-env` or the Cloudflare MCP plugin is not installed.
+
+### 2a. Cloudflare Domain (`SCL_CF_DOMAIN`)
 - **What it is:** The bare Cloudflare domain (e.g., `mytunnels.fyi`) under which private worker/tunnel subdomains are routed (`<worker>.mytunnels.fyi`). Must be an active zone protected by a wildcard Cloudflare Access self-hosted app (`*.<domain>`).
 - **Where to find it:**
   1. Open https://dash.cloudflare.com and sign in to this organization's Cloudflare account.

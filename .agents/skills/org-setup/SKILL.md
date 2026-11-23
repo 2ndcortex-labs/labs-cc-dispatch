@@ -69,6 +69,10 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
      - Always explicitly include this callout: *"Don't have a Google Cloud vault (GCP Project with billing) set up yet? Start a separate session (or ask right here) to run **`gcp-project-setup`** (`.agents/skills/gcp-project-setup/SKILL.md`) for a step-by-step walkthrough before running the terminal command below."*
      - If the user asks for help setting up their Google account or GCP project right here, immediately read and follow **`.agents/skills/gcp-project-setup/SKILL.md`**, then return to this skill.
 
+   - **Helper Skill — Cloudflare Setup (`cloudflare-private-tunnels-env`):**
+     - Always explicitly include this callout: *"Need to set up, audit, or retrieve the 6 Cloudflare values (`SCL_CF_*`)? Run the **`cloudflare-private-tunnels-env`** skill (in this session or a separate one)—it uses the Cloudflare MCP plugin to inspect your account, create/attach your Zero Trust Service Token automatically, and guide you through `SCL_CF_API_TOKEN`."*
+     - If the user asks for help with the Cloudflare values right here, activate the **`cloudflare-private-tunnels-env`** skill if it is available in your skills list; otherwise fall back to `.agents/skills/org-setup/references/credential-guide.md`.
+
    - **Shared Operator Settings** *(used by anyone operating workers in this org)*:
      | Setting | Description |
      | :--- | :--- |
