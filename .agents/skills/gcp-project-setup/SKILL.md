@@ -22,12 +22,13 @@ Use this skill to walk an operator step-by-step through preparing the **Google a
 ## Opening Context (Plain Language)
 
 Start by setting clear, reassuring expectations (and clearing up the word "project" right away):
-- **One vault for this entire organization's orchestrator:** Even though Google Cloud calls its container a **"Project"**, you are only creating **one** Google Cloud Project for this organization's **orchestrator**—not one per app or repository. That single orchestrator will manage **many** isolated worker workspaces later.
-- **Complete isolation:** This Google Cloud vault belongs exclusively to this organization so its API tokens stay safely in **Google Cloud Secret Manager**, completely separate from any other organization.
+- **One vault for this organization's entire orchestration environment:** Even though Google Cloud calls its container a **"Project"**, you are only creating **one** Google Cloud Project for this organization—not one per app or repository.
+- **How threads use it:** Your **Master Thread** manages this organization's orchestration environment (secrets, org setup, fleet status), and later you'll open a **separate Worker Orchestration Thread** for each individual isolated Claude Code container on Railway (`1 Worker Thread = 1 isolated worker`). All of them read credentials safely from this single org vault.
+- **Complete isolation:** This Google Cloud vault belongs exclusively to this organization—no secrets, accounts, containers, or project data are ever shared with any other organization.
 - **Why billing is required & what it costs:** Google requires a billing account attached before Secret Manager can be turned on, **but** usage here is tiny—Google's free tier includes 6 active secret versions and 10,000 reads/month free, and above that it's roughly \$0.06/secret/month (pennies). We'll also include an optional 30-second step to set a \$5/month budget alert for peace of mind.
 
 Ask the operator:
-> **Which organization's orchestrator are we setting this up for, and do you already have a Google account (e.g. a Google Workspace email for this org) you want to use?**
+> **Which organization's orchestration environment are we setting this up for, and do you already have a Google account (e.g. a Google Workspace email for this org) you want to use?**
 
 ---
 

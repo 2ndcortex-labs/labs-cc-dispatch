@@ -50,13 +50,14 @@ echo "--- Existing org profiles ---"
 
 Present the following clearly to the user (substituting the real `<REPO_ROOT>` path from Step 1, and `<org-name>` if the user already gave one):
 
-1. **Context, Terminology & Security Boundary (Plain Language — No Jargon):**
-   Tell the user clearly and simply:
-   - **Quick terminology note (so "project" isn't confusing):**
-     - **Organization Orchestrator:** What we are setting up right now—**once per organization**—to manage **many** isolated app/work projects later.
-     - **Google Cloud Vault (GCP Project):** Google Cloud calls its billing/Secret Manager container a "Project." You only need **one** GCP Project for this entire organization's orchestrator (not one per app).
-     - **Managed Worker (`<worker-slug>`):** An individual isolated Claude Code workspace (e.g., `billing-api`) that this orchestrator will spin up on Railway later.
-   - **Complete isolation:** Each organization gets its own Google Cloud Secret Manager vault, Google sign-in, Railway account, and Cloudflare domain. No secrets, workspaces, containers, or project data are ever shared between organizations.
+1. **Context, Mental Model & Security Boundary (Plain Language — No Jargon):**
+   Tell the user clearly and simply how the pieces fit together (so the word "project" is never confusing):
+   - **How the system is organized (one org, two kinds of chat threads):**
+     - **Organization Orchestration Environment:** The one-time foundation we are setting up right now for this organization (its isolated Google Cloud Secret Manager vault, Google login, Railway account, Cloudflare domain, and Claude subscription).
+     - **Master Thread / Session *(what you're doing now)*:** The thread that manages the **Organization Orchestration Environment**—onboarding the org, setting up or rotating secrets, checking environment health, and viewing your fleet of workers.
+     - **Worker Orchestration Threads *(separate sessions, 1 thread = 1 worker)*:** Once the org environment is set up, you open a **separate chat thread** for each individual app or work effort. Each Worker Thread creates and interactively guides its own isolated Claude Code container on Railway (`<worker-slug>`).
+     - **Google Cloud Vault (GCP Project):** Google Cloud calls its billing/Secret Manager container a "Project." You only need **one** GCP Project for this entire organization's orchestration environment—it serves both the Master Thread and all of this org's Worker Threads (not one per app).
+   - **Complete isolation:** No secrets, workspaces, containers, or project data are ever shared between organizations—and every Managed Worker runs in its own isolated container with its own private disk.
    - **Secret safety:** To keep your keys out of chat history and off your hard drive, you'll enter them directly in your local Terminal with hidden input; the script sends them straight to this organization's Google Secret Manager.
    *(Do not dump internal implementation jargon like `corhub`, `namespaced sessions/MCP entries`, or `CLOUDSDK_ACTIVE_CONFIG_NAME` in this intro.)*
 

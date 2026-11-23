@@ -15,11 +15,13 @@ First check if multiple organization profiles are configured (`./scripts/org-pro
 When this skill is invoked (or when a session starts without an explicit `<project-slug>` command), **immediately ask the user which of the 3 operational workflows they want to run**:
 
 > **How would you like to proceed in this session?**
-> 1. **Operate an Existing Project (`operate <project-slug>`)** — Attach to an existing Railway worker (`rw-<project-slug>`) and run Claude Code, shell, or file tasks over its Cloudflare Tunnel.
-> 2. **Bootstrap a New Isolated Project (`bootstrap <project-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<project-slug>`), DNS CNAME, and standalone Railway project with a persistent `/workspace` volume. *(Have a `nexus-<project>` GitHub repository URL ready for first-run initialization—either a new repo containing only `README.md` on `main`, or an existing corhub project.)*
-> 3. **Fleet Discovery (`list`)** — Query Cloudflare and Railway to list all active `rw-<project-slug>` workers and check their `/health` status before choosing one.
+> 1. **Operate an Existing Worker (`operate <worker-slug>`)** — Bind this Worker Orchestration Thread to an existing isolated Railway Claude Code container (`rw-<worker-slug>`) and interactively guide Claude Code, shell, or file tasks over its Cloudflare Tunnel. *(Use 1 separate chat thread per worker.)*
+> 2. **Bootstrap a New Isolated Worker (`bootstrap <worker-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<worker-slug>`), DNS CNAME, and standalone Railway container with its own persistent `/workspace` volume, then bind this Worker Orchestration Thread to it. *(Have a `nexus-<project>` GitHub repository URL ready for first-run initialization—either a new repo containing only `README.md` on `main`, or an existing corhub project.)*
+> 3. **Fleet Discovery (`list`)** — *(Master Thread view)* Query Cloudflare and Railway to list all active `rw-<worker-slug>` workers in this organization and check their `/health` status before choosing one.
 >
-> *Reply with **1**, **2**, or **3** (plus `<project-slug>`, and the `nexus-<project>` GitHub repository URL if choosing **2**).*
+> *(Need to set up or rotate an organization's orchestration environment & Secret Manager? Run **`org-setup`** in your Master Thread.)*
+>
+> *Reply with **1**, **2**, or **3** (plus `<worker-slug>`, and the `nexus-<project>` GitHub repository URL if choosing **2**).*
 
 *(If the user already provided their choice or `<project-slug>` in the same message that triggered this skill, skip the prompt and proceed directly to the matching option below.)*
 
