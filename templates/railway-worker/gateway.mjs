@@ -162,8 +162,8 @@ function renderGitHubAuthPage(prefillRepo = '') {
   const slug = process.env.PROJECT_SLUG || 'claude-worker';
   const status = getGitHubStatusSummary();
   const statusBadge = status.connected
-    ? '<span class="badge ok">GitHub Connected</span>'
-    : '<span class="badge warn">Not Connected Yet</span>';
+    ? '<span id="status-badge" class="badge ok">GitHub Connected</span>'
+    : '<span id="status-badge" class="badge warn">Not Connected Yet</span>';
 
   return `<!doctype html>
 <html lang="en">
@@ -206,7 +206,7 @@ function renderGitHubAuthPage(prefillRepo = '') {
       <input id="repoUrl" name="repoUrl" type="url" autocomplete="off" value="${escapeHtml(prefillRepo)}" placeholder="Leave blank for primary nexus-${escapeHtml(slug)} login" />
       <div class="hint">Leave blank for the project's primary GitHub owner. Fill in only when adding a repo under a second owner.</div>
 
-      <button id="submit-btn" type="submit">Connect GitHub</button>
+      <button id="submit-btn" type="submit">Save GitHub Token</button>
     </form>
     <div id="result" role="status"></div>
   </main>
@@ -215,6 +215,7 @@ function renderGitHubAuthPage(prefillRepo = '') {
     const tokenEl = document.getElementById('token');
     const repoEl = document.getElementById('repoUrl');
     const btn = document.getElementById('submit-btn');
+    const badgeEl = document.getElementById('status-badge');
     const resultEl = document.getElementById('result');
 
     form.addEventListener('submit', async (e) => {
@@ -224,9 +225,9 @@ function renderGitHubAuthPage(prefillRepo = '') {
       if (!token) return;
 
       btn.disabled = true;
-      btn.textContent = 'Connecting...';
+      btn.textContent = 'Verifying & Saving Token...';
       resultEl.className = '';
-      resultEl.style.display = 'none';
+      resultEl.textContent = '';
       tokenEl.value = '';
 
       try {
@@ -238,17 +239,21 @@ function renderGitHubAuthPage(prefillRepo = '') {
         const data = await res.json().catch(() => ({ error: 'Unexpected server response' }));
         if (res.ok && data.ok) {
           resultEl.className = 'ok';
-          resultEl.textContent = data.message || 'Connected! Return to your session and say: done';
+          resultEl.textContent = '✓ ' + (data.message || 'Token saved and verified! Return to your session and say: done');
+          if (badgeEl) {
+            badgeEl.className = 'badge ok';
+            badgeEl.textContent = 'GitHub Connected';
+          }
         } else {
           resultEl.className = 'err';
-          resultEl.textContent = data.error || 'GitHub authentication failed.';
+          resultEl.textContent = '✕ ' + (data.error || 'GitHub authentication failed.');
         }
       } catch (err) {
         resultEl.className = 'err';
-        resultEl.textContent = 'Request failed: ' + (err && err.message ? err.message : err);
+        resultEl.textContent = '✕ Request failed: ' + (err && err.message ? err.message : err);
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Connect GitHub';
+        btn.textContent = 'Save GitHub Token';
       }
     });
   </script>

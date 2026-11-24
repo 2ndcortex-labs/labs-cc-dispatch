@@ -590,6 +590,9 @@ try {
   const html = await pageRes.text();
   assert.ok(html.includes('demo-worker — GitHub Auth'));
   assert.ok(html.includes('type="password"'));
+  assert.ok(html.includes('Save GitHub Token'));
+  assert.ok(html.includes('id="status-badge"'));
+  assert.ok(!html.includes("resultEl.style.display = 'none'"));
   assert.ok(html.includes('https://github.com/acme/app'));
 
   // Missing X-Requested-With: fetch must be blocked (CSRF guard)

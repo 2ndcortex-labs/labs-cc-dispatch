@@ -83,8 +83,8 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
         - Click **Generate token** and copy the `github_pat_...` token *(never paste it into chat)*.
      2. **Connect it via the worker's web page:**
         - Open **`https://${WORKER_HOST}/github-auth`** in your browser (Cloudflare Access will authenticate you).
-        - Paste the token into the masked **GitHub Fine-Grained Token** box, leave **Repository URL** blank, and click **Connect GitHub**.
-        - Wait for the green **"Connected!"** message.
+        - Paste the token into the masked **GitHub Fine-Grained Token** box, leave **Repository URL** blank, and click **Save GitHub Token**.
+        - Wait for the badge to turn **GitHub Connected** and the green confirmation banner to appear.
      3. **Come back here and say `done`** — then send `done` to Claude Code via `./scripts/send-and-wait.sh "${PROJECT_SLUG}" "done"` so initialization continues automatically.
 
      **Case B — Target or private Reference repo under the SAME GitHub owner:**
@@ -92,7 +92,7 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
 
      **Case C — Target or private Reference repo under a DIFFERENT GitHub owner:**
      1. Guide the user to create a fine-grained token at https://github.com/settings/personal-access-tokens/new with **Resource owner** set to `<other-owner>`, **Repository access** limited to `<other-owner>/<repo>`, and **Contents** set to **Read and write** (for a Target Repo) or **Read-only** (for a Reference Repo).
-     2. Give them the **pre-filled link**: **`https://${WORKER_HOST}/github-auth?repo=<plain-repo-url>`** — they paste the token into the masked box, click **Connect GitHub**, and say `done`.
+     2. Give them the **pre-filled link**: **`https://${WORKER_HOST}/github-auth?repo=<plain-repo-url>`** — they paste the token into the masked box, click **Save GitHub Token**, wait for the green confirmation banner, and say `done`.
 
      *(Optional CLI fallback: the user can still open `https://${WORKER_HOST}/terminal`, press `Ctrl-b c`, and run `/workspace/corhub/bin/corhub-github-auth` if they prefer a terminal.)*
    - **Target & Reference Repos:** After `nexus/` initializes, `corhub` notes the `"Terse bullets"` output style and prompts to add a **Target Repository** (`/corhub-target-repo-setup`, which also runs `git push --dry-run` to verify write access) and any **Reference Repositories** (`/corhub-reference-repo-setup`, read-only clones under `/workspace/reference/`).
