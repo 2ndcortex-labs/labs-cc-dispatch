@@ -60,9 +60,19 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
 - `/workspace/.config/claude/` — Persistent `CLAUDE_CONFIG_DIR` (`0700`) storing interactive Claude Code OAuth credentials (`.credentials.json`), session history, and observational `settings.json` hooks across redeploys—enabling Claude Code Remote Control (`/remote-control`).
 - `/workspace/.corhub-instance-report.txt` — Verification report generated on first container boot.
 
-**First-Attach Check, Persistent Claude Login, & Launch Command:**
-1. Inspect `/workspace/.corhub-instance-report.txt` via `/files` MCP to confirm all 7 Directive 2 checks passed (including machine settings and `gh` CLI availability).
-2. **One-time Persistent Claude Code Login (Default — Remote Control Ready):**
+**Pre-Launch Readiness (Before First Run of Claude Code) & Launch Command:**
+1. **Verify Directive 2 layout:** Inspect `/workspace/.corhub-instance-report.txt` via `/files` MCP to confirm all 7 Directive 2 checks passed (including machine settings and `gh` CLI availability).
+2. **Pre-Launch GitHub Project FGT Check (`GET /github-auth/status` — Prior to Launching Claude!):**
+   - Check whether primary GitHub auth is already connected on the worker before launching Claude:
+
+         curl -fsSL "${WORKER_URL}/github-auth/status" \
+           -H "CF-Access-Client-Id: ${SCL_CF_ACCESS_CLIENT_ID}" \
+           -H "CF-Access-Client-Secret: ${SCL_CF_ACCESS_CLIENT_SECRET}" \
+           -H "Authorization: Bearer ${WORKER_TOKEN}"
+
+   - If `"connected": false` (either `ghLoggedIn` or `gitHookedUp` is false), **complete Case A below right now BEFORE launching `claude`** (first resolving `NEXUS_GIT_REMOTE` if not already known).
+   - **Why this is 100% consistent with `corhub`:** `/github-auth` writes strictly to `/workspace/.config/` (`gh auth login --with-token`, `corhub-github-auth --hookup`, and `git ls-remote`) without touching `/workspace/corhub/`, `/workspace/corhub/nexus/`, or `.nexus-git/`. As long as the token is scoped **only** to `<owner>/nexus-<project-slug>` (`Contents: Read and write`, with an expiry — never adding Target Repos during stand-up), `corhub`'s Launch Checks L1–L8 and Initialization Step 1(b) pass cleanly on the first run with zero credential halt.
+3. **One-time Persistent Claude Code Login (Default — Remote Control Ready):**
    - Workers default to persistent interactive Claude OAuth (`CLAUDE_CONFIG_DIR=/workspace/.config/claude`) rather than `CLAUDE_CODE_OAUTH_TOKEN`, so credentials survive redeploys and **`/remote-control`** works from the Claude mobile app or `claude.ai/code`.
    - Before launching Claude Code (or if Claude prompts to sign in), check if `/workspace/.config/claude/.credentials.json` exists via `/files` MCP (or see if Claude asks for login in `/tmux`). If not signed in yet, guide the user:
      1. Open **`https://${WORKER_HOST}/terminal`** in your browser.
@@ -70,19 +80,19 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
      3. Open the printed OAuth URL in your browser, approve sign-in, copy the one-time verification code, and paste it back into `/terminal`.
      4. Return here and say **`done`** (the login is now persisted in `/workspace/.config/claude/` across future restarts and redeploys).
    - *(Optional Remote Control: Once Claude Code is running interactively in `claude-work`, the user can run `/remote-control` (or `/rc`) in `/terminal` or via the orchestrator to mirror the live session to their phone or `claude.ai/code`.)*
-3. Always launch Claude Code inside the `claude-work` tmux session from `/workspace/corhub/nexus` using the exact command:
+4. **Launch Claude Code** inside the `claude-work` tmux session from `/workspace/corhub/nexus` using the exact command:
 
        cd /workspace/corhub/nexus && claude
 
-4. **First-Run Project Initialization, GitHub Auth, & Repo Setup:**
+5. **First-Run `corhub` Initialization & Ongoing GitHub Repo Access:**
    - Send any first message to Claude Code to trigger `corhub`'s 8 launch checks (L1–L8).
-   - **Project repository URL (`nexus-<project-slug>`):** Supply `NEXUS_GIT_REMOTE` if already collected during bootstrap; otherwise check whether you have authenticated GitHub access (`gh auth status`, a connected GitHub MCP/tool, or `git credential fill` for `host=github.com` verified against `https://api.github.com/user`): if available, ask whether to create a new `nexus-<project-slug>` repo (with only `README.md` on `main`—verify `default_branch == "main"` after creation, and remind the user they will still need a fine-grained PAT scoped to it in `/terminal`) or have them provide the repo URL; if unavailable, explicitly note that you are unable to create a repo due to no GitHub access and ask them to provide the `nexus-<project-slug>` repo URL (a new repo holding **only `README.md`** on `main`—empty repos are refused—or an existing initialized `nexus-` project).
+   - **Project repository URL (`nexus-<project-slug>`):** When `corhub` reaches Initialization Step 1(a), supply `NEXUS_GIT_REMOTE` (already verified via `/github-auth` in Step 2 above, so Initialization Step 1(b) passes immediately and I1(c)–I5 run straight through!). If `NEXUS_GIT_REMOTE` was not yet collected, check GitHub access (`gh auth status`, connected GitHub MCP/tool, or `git credential fill` verified against `https://api.github.com/user`) to offer creating a new `nexus-<project-slug>` repo (only `README.md` on `main`) or ask the user for the URL.
    - **Interactive GitHub Auth (NEVER paste tokens into chat or Claude Code — use the `/github-auth` browser page!):**
-     Whenever `corhub` halts at credential check (first-run `nexus-<project-slug>` login, or later when adding a private repo under another GitHub owner), guide the user step-by-step using the worker's password-masked **`/github-auth`** web page (no terminal window or `Ctrl-b c` needed!):
+     Use the worker's password-masked **`/github-auth`** web page during Step 2 pre-launch stand-up (Case A), whenever a token expires/needs re-scoping, or later when `corhub` adds Target or Reference Repos (Cases B & C):
 
-     **Case A — Granting worker `<project-slug>` primary access to `<owner>/nexus-<project-slug>` (first-run initialization):**
+     **Case A — Granting worker `<project-slug>` primary access to `<owner>/nexus-<project-slug>` (Pre-Launch Stand-Up or Recovery):**
      Give the user these exact steps (filling in real `<owner>`, `<project-slug>`, and the pre-filled link):
-     1. **Create a Fine-Grained GitHub Token scoped ONLY to `<owner>/nexus-<project-slug>`:**
+     1. **Create a Fine-Grained GitHub Token scoped ONLY to `<owner>/nexus-<project-slug>`** *(per `corhub`'s Credentials rule, do not add Target Repos yet—they are added later via `/corhub-target-repo-setup`)*:
         - Open https://github.com/settings/personal-access-tokens/new
         - **Token name:** `corhub-nexus-<project-slug>`
         - **Resource owner:** `<owner>` (e.g. `2ndcortex-labs`)
@@ -94,7 +104,7 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
         - Open **`https://${WORKER_HOST}/github-auth?mode=primary&purpose=nexus&repo=https://github.com/<owner>/nexus-<project-slug>`** in your browser (Cloudflare Access will verify your login).
         - Confirm the page shows **Worker: `<project-slug>`** and **Repo: `<owner>/nexus-<project-slug>`**, paste the token into the masked **GitHub Fine-Grained Token** box, and click **Grant `<project-slug>` access to `<owner>/nexus-<project-slug>`**.
         - Wait for the green banner confirming **`Worker '<project-slug>' now has verified access to <owner>/nexus-<project-slug>`**.
-     3. **Come back here and say `done`** — then send `done` to Claude Code via `./scripts/send-and-wait.sh "${PROJECT_SLUG}" "done"` so initialization continues automatically.
+     3. **Come back here and say `done`** — re-verify `GET ${WORKER_URL}/github-auth/status` returns `"connected": true`, then launch Claude (if during pre-launch stand-up) or send `done` via `./scripts/send-and-wait.sh "${PROJECT_SLUG}" "done"` (if recovering a running session).
 
      **Case B — Granting `<project-slug>` access to a Target or private Reference repo under the SAME GitHub owner:**
      - Tell the user to open their existing fine-grained token on GitHub (**Settings → Developer settings → Personal access tokens → Fine-grained tokens → Edit**), add `<owner>/<repo>` under **Repository access**, and save. **No re-entry on `/github-auth` is needed**—just say `done`!

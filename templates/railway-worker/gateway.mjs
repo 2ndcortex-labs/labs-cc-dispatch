@@ -834,6 +834,7 @@ export function isAuthorized(req) {
   const pathname = new URL(url || '/', 'http://127.0.0.1').pathname;
   const cfBrowserPaths = new Set([
     '/github-auth',
+    '/github-auth/status',
     '/control',
     '/orchestration/status',
     '/orchestration/pause',
@@ -899,6 +900,12 @@ export const server = http.createServer((req, res) => {
   }
   if (req.method === 'POST' && urlObj.pathname === '/orchestration/expect-prompt') {
     return handleExpectPrompt(req, res);
+  }
+  if (req.method === 'GET' && urlObj.pathname === '/github-auth/status') {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const status = getGitHubStatusSummary();
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, worker: slug, ...status }));
   }
   if (req.method === 'GET' && urlObj.pathname === '/github-auth') {
     const prefillRepo = urlObj.searchParams.get('repo') || '';

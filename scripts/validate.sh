@@ -594,6 +594,18 @@ try {
   // Unauthenticated GET must return 401
   const unauth = await fetch(`${base}/github-auth`);
   assert.equal(unauth.status, 401);
+  const unauthStatus = await fetch(`${base}/github-auth/status`);
+  assert.equal(unauthStatus.status, 401);
+
+  // Pre-login /github-auth/status reports connected: false
+  const preStatusRes = await fetch(`${base}/github-auth/status`, {
+    headers: { Authorization: 'Bearer test-secret-token-12345' },
+  });
+  assert.equal(preStatusRes.status, 200);
+  const preStatus = await preStatusRes.json();
+  assert.equal(preStatus.ok, true);
+  assert.equal(preStatus.worker, 'demo-worker');
+  assert.equal(preStatus.connected, false);
 
   // Authenticated via Cloudflare Access JWT returns granular worker + repo heading & button
   const pageRes = await fetch(`${base}/github-auth?mode=primary&purpose=nexus&repo=${encodeURIComponent('https://github.com/acme/nexus-demo-worker')}`, {
@@ -629,6 +641,16 @@ try {
   assert.equal(primaryBody.repo, 'acme/nexus-demo-worker');
   assert.ok(primaryBody.message.includes("Worker 'demo-worker' now has verified access to acme/nexus-demo-worker"));
   assert.equal(fs.readFileSync(ghLog, 'utf8').trim(), 'github_pat_good_123');
+
+  // Post-login /github-auth/status reports connected: true (ghLoggedIn + gitHookedUp)
+  const postStatusRes = await fetch(`${base}/github-auth/status`, {
+    headers: { Authorization: 'Bearer test-secret-token-12345' },
+  });
+  assert.equal(postStatusRes.status, 200);
+  const postStatus = await postStatusRes.json();
+  assert.equal(postStatus.connected, true);
+  assert.equal(postStatus.ghLoggedIn, true);
+  assert.equal(postStatus.gitHookedUp, true);
 
   // Different-owner repo login succeeds and verifies ls-remote
   const ownerRes = await fetch(`${base}/github-auth`, {
