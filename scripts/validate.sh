@@ -48,7 +48,8 @@ bash -n \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh
 
-echo "4. Checking Node.js syntax on gateway.mjs, claude-hook.mjs, and gsm-fetch.mjs..."
+echo "4. Checking Node.js syntax on orchestration-control.mjs, gateway.mjs, claude-hook.mjs, and gsm-fetch.mjs..."
+node --check templates/railway-worker/orchestration-control.mjs
 node --check templates/railway-worker/gateway.mjs
 node --check templates/railway-worker/claude-hook.mjs
 node --check scripts/gsm-fetch.mjs
@@ -276,6 +277,8 @@ const transcriptFile = path.join(tmpDir, 'transcript.jsonl');
 
 process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
 process.env.CLAUDE_STATE_FILE = stateFile;
+process.env.ORCHESTRATION_LOCK_FILE = path.join(tmpDir, 'orchestration-lock.json');
+process.env.AG_TICKET_FILE = path.join(tmpDir, 'ag-tickets.json');
 
 const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 const { server } = await import('./templates/railway-worker/gateway.mjs');
@@ -384,6 +387,8 @@ const sessionFile = `/tmp/cce-session-unit-test-sw-demo-sw.env`;
 
 process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
 process.env.CLAUDE_STATE_FILE = stateFile;
+process.env.ORCHESTRATION_LOCK_FILE = path.join(tmpDir, 'orchestration-lock.json');
+process.env.AG_TICKET_FILE = path.join(tmpDir, 'ag-tickets.json');
 
 const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 
@@ -662,13 +667,17 @@ CLAUDE_CONFIG_DIR="${TMP_CLAUDE_CFG}" bash -c '
   eval "$(awk "/^configure_claude_hooks\(\)/{f=1} f{print} f && /^NODE_EOF$/{seen=1} seen && /^}$/{exit}" templates/railway-worker/entrypoint.sh)"
   configure_claude_hooks
 '
-python3 - "${TMP_CLAUDE_CFG}/settings.json" << 'PY_EOF'
-import json, sys
-with open(sys.argv[1], "r", encoding="utf-8") as fh:
+python3 - "${TMP_CLAUDE_CFG}" << 'PY_EOF'
+import json, os, sys
+cfg_dir = sys.argv[1]
+with open(os.path.join(cfg_dir, "settings.json"), "r", encoding="utf-8") as fh:
     cfg = json.load(fh)
 assert cfg.get("theme") == "dark", "existing settings in CLAUDE_CONFIG_DIR must be preserved"
 for ev in ("UserPromptSubmit", "Stop", "PermissionRequest", "Notification"):
     assert ev in cfg.get("hooks", {}), f"missing hook {ev}"
+for skill in ("cc-orchestration-barge", "cc-orchestration-resume"):
+    p = os.path.join(cfg_dir, "skills", skill, "SKILL.md")
+    assert os.path.isfile(p), f"missing user-level skill {p}"
 PY_EOF
 rm -rf "${TMP_CLAUDE_CFG}"
 
@@ -695,5 +704,190 @@ SCL_CLAUDE_CODE_OAUTH_TOKEN="" \
   ./scripts/cce-init.sh --mode bootstrap --skip-validate >/dev/null
 rm -rf "${TMP_BOOTSTRAP_HOME}"
 echo "Persistent Claude auth default tests passed!"
+
+echo "15. Testing Auto-Barge, /cc-orchestration-barge & /resume, /control web toggle, and 423 tmux write lock..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'barge-test-'));
+const stateFile = path.join(tmpDir, 'claude-state.json');
+const lockFile = path.join(tmpDir, 'orchestration-lock.json');
+const ticketFile = path.join(tmpDir, 'ag-tickets.json');
+const sessionFile = `/tmp/cce-session-unit-test-barge-demo-barge.env`;
+
+process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
+process.env.PROJECT_SLUG = 'demo-barge';
+process.env.CLAUDE_STATE_FILE = stateFile;
+process.env.ORCHESTRATION_LOCK_FILE = lockFile;
+process.env.AG_TICKET_FILE = ticketFile;
+
+let tmuxWriteCount = 0;
+let tmuxReadCount = 0;
+
+// Mock tmux-mcp backend to verify read-only passes while paused & writes are blocked
+const mockTmux = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    const rpc = JSON.parse(body || '{}');
+    if (rpc.method === 'tools/call' && rpc.params?.name === 'capture-pane') {
+      tmuxReadCount += 1;
+    } else if (rpc.method === 'tools/call') {
+      tmuxWriteCount += 1;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id ?? 1, result: { ok: true } }));
+  });
+});
+
+await new Promise((r) => mockTmux.listen(0, '127.0.0.1', r));
+process.env.TMUX_MCP_PORT = String(mockTmux.address().port);
+
+const { processHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
+const { server } = await import('./templates/railway-worker/gateway.mjs');
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const bearerHeaders = { Authorization: 'Bearer test-secret-token-12345', 'Content-Type': 'application/json' };
+const cfHeaders = { 'Cf-Access-Jwt-Assertion': 'fake-jwt' };
+
+try {
+  // 1. Register AG prompt ticket via /orchestration/expect-prompt -> consumes cleanly, NO barge-in
+  const expRes = await fetch(`${base}/orchestration/expect-prompt`, {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: JSON.stringify({ prompt: 'Run launch checks   now' }),
+  });
+  assert.equal(expRes.status, 200);
+
+  const agTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Run launch checks now' });
+  assert.equal(agTurn.state.state, 'working');
+  assert.equal(agTurn.state.orchestrationPaused, false);
+  assert.equal(agTurn.hookOutput, null);
+
+  // 2. Unticketed human prompt (e.g. from phone Remote Control) -> AUTO-BARGE + one-time chat notice
+  const bargeTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Hey Claude stop and check billing' });
+  assert.equal(bargeTurn.state.state, 'paused_by_human');
+  assert.equal(bargeTurn.state.orchestrationPaused, true);
+  assert.equal(bargeTurn.state.pausedReason, 'auto-barge');
+  assert.ok(bargeTurn.hookOutput, 'first auto-barge transition must emit hook notice');
+  assert.ok(bargeTurn.hookOutput.systemMessage.includes('AG orchestration suspended'));
+  assert.ok(bargeTurn.hookOutput.hookSpecificOutput.additionalContext.includes('/cc-orchestration-resume'));
+
+  // 3. Follow-up human message while already paused -> stays paused, NO repeated banner spam
+  const followUp = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Also inspect invoice.ts' });
+  assert.equal(followUp.state.state, 'paused_by_human');
+  assert.equal(followUp.state.orchestrationPaused, true);
+  assert.equal(followUp.hookOutput, null);
+
+  // 4. Hard gate on gateway.mjs while paused:
+  //    a) /orchestration/expect-prompt returns 423 Locked
+  const lockedExp = await fetch(`${base}/orchestration/expect-prompt`, {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: JSON.stringify({ prompt: 'AG trying to intrude' }),
+  });
+  assert.equal(lockedExp.status, 423);
+
+  //    b) /tmux mutating call (execute-command) returns 423 Locked and never hits backend
+  const blockedWrite = await fetch(`${base}/tmux/message`, {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'execute-command', arguments: { paneId: '%0', command: 'echo hi' } } }),
+  });
+  assert.equal(blockedWrite.status, 423);
+  const blockedWriteJson = await blockedWrite.json();
+  assert.equal(blockedWriteJson.id, 7);
+  assert.ok(blockedWriteJson.error.message.includes('ORCHESTRATION_PAUSED'));
+  assert.equal(tmuxWriteCount, 0);
+
+  //    c) /tmux read-only call (capture-pane) is STILL allowed while paused
+  const allowedRead = await fetch(`${base}/tmux/message`, {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'capture-pane', arguments: { paneId: '%0' } } }),
+  });
+  assert.equal(allowedRead.status, 200);
+  assert.equal(tmuxReadCount, 1);
+
+  //    d) send-and-wait.sh exits 42 cleanly without touching tmux
+  fs.writeFileSync(
+    sessionFile,
+    `export WORKER_URL="${base}"\nexport WORKER_TOKEN="test-secret-token-12345"\n`,
+    { mode: 0o600 }
+  );
+  const swResult = await new Promise((resolve) => {
+    const child = spawn('./scripts/send-and-wait.sh', ['--org', 'unit-test-barge', 'demo-barge', 'Hello while paused', '--max-wait', '5'], {
+      env: { ...process.env, SCL_ORG: 'unit-test-barge', SCL_CF_ACCESS_CLIENT_ID: 'cid', SCL_CF_ACCESS_CLIENT_SECRET: 'csec' },
+    });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('close', (code) => resolve({ code, out }));
+  });
+  assert.equal(swResult.code, 42);
+  const swParsed = JSON.parse(swResult.out);
+  assert.equal(swParsed.state, 'paused_by_human');
+  assert.equal(tmuxWriteCount, 0);
+
+  // 5. Async /claude-state/wait?mode=resume wakes up immediately on /cc-orchestration-resume
+  const resumeWait = fetch(`${base}/claude-state/wait?mode=resume&timeout=5`, {
+    headers: { Authorization: 'Bearer test-secret-token-12345' },
+  }).then((r) => r.json());
+  setTimeout(() => {
+    const resTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-orchestration-resume' });
+    assert.equal(resTurn.state.orchestrationPaused, false);
+    assert.ok(resTurn.hookOutput.systemMessage.includes('AG orchestration resumed'));
+  }, 150);
+  const resumed = await resumeWait;
+  assert.equal(resumed.timedOut, false);
+  assert.equal(resumed.orchestrationPaused, false);
+
+  // 6. /control web page + CSRF guard + /orchestration/pause & /resume
+  const ctrlRes = await fetch(`${base}/control`, { headers: cfHeaders });
+  assert.equal(ctrlRes.status, 200);
+  const ctrlHtml = await ctrlRes.text();
+  assert.ok(ctrlHtml.includes('Orchestration Control — demo-barge'));
+  assert.ok(ctrlHtml.includes('Suspend AG Orchestration on demo-barge'));
+
+  const csrfFail = await fetch(`${base}/orchestration/pause`, { method: 'POST', headers: cfHeaders });
+  assert.equal(csrfFail.status, 403);
+
+  const webPause = await fetch(`${base}/orchestration/pause`, {
+    method: 'POST',
+    headers: { ...cfHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ source: 'web-control' }),
+  });
+  assert.equal(webPause.status, 200);
+  const webPauseJson = await webPause.json();
+  assert.equal(webPauseJson.paused, true);
+  assert.equal(webPauseJson.state, 'paused_by_human');
+
+  const webResume = await fetch(`${base}/orchestration/resume`, {
+    method: 'POST',
+    headers: { ...cfHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ source: 'web-control' }),
+  });
+  assert.equal(webResume.status, 200);
+  const webResumeJson = await webResume.json();
+  assert.equal(webResumeJson.paused, false);
+
+  // 7. Explicit /cc-orchestration-barge with inline instruction
+  const explicitBarge = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-orchestration-barge check auth.ts' });
+  assert.equal(explicitBarge.state.orchestrationPaused, true);
+  assert.equal(explicitBarge.state.pausedReason, 'slash-command');
+  assert.ok(explicitBarge.hookOutput.hookSpecificOutput.additionalContext.includes('addressing the user'));
+
+  console.log('Auto-Barge, /cc-orchestration-barge & /resume, /control, and 423 lock tests passed!');
+} finally {
+  server.close();
+  mockTmux.close();
+  fs.rmSync(sessionFile, { force: true });
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

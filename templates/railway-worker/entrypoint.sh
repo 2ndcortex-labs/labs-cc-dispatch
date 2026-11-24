@@ -165,6 +165,36 @@ cfg.hooks = {
 
 fs.writeFileSync(settingsFile, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
 NODE_EOF
+
+  # Install user-level orchestration barge/resume slash-command skills in ${CLAUDE_CONFIG_DIR}/skills/
+  # (strictly outside /workspace/corhub/ so corhub's git worktree stays clean).
+  mkdir -p "${config_dir}/skills/cc-orchestration-barge" "${config_dir}/skills/cc-orchestration-resume"
+
+  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-orchestration-barge/SKILL.md"
+---
+name: cc-orchestration-barge
+description: Suspend Antigravity orchestration so you can steer this Claude Code session manually (from Remote Control or /terminal) without interference.
+---
+
+The UserPromptSubmit hook has ALREADY activated the Antigravity orchestration suspension lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
+
+- If the user passed only `/cc-orchestration-barge` with no extra instructions, reply concisely with ONLY:
+  `⏸ AG orchestration suspended — send /cc-orchestration-resume to hand control back.`
+- If the user included an instruction after `/cc-orchestration-barge`, start your reply with that exact one-line banner and then handle their request normally.
+SKILL_EOF
+
+  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-orchestration-resume/SKILL.md"
+---
+name: cc-orchestration-resume
+description: Resume Antigravity orchestration after a manual barge-in session.
+---
+
+The UserPromptSubmit hook has ALREADY cleared the Antigravity orchestration suspension lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
+
+- If the user passed only `/cc-orchestration-resume`, reply concisely with ONLY:
+  `▶ AG orchestration resumed — Antigravity can now control this session again.`
+- If the user included a note after `/cc-orchestration-resume`, start your reply with that exact one-line banner and acknowledge their note briefly.
+SKILL_EOF
 }
 
 configure_claude_hooks

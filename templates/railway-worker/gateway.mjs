@@ -5,41 +5,62 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import {
+  getClaudeStateFile,
+  getOrchestrationLockFile,
+  readMergedClaudeState,
+  readOrchestrationLock,
+  registerAgPromptTicket,
+  setOrchestrationPaused,
+} from './orchestration-control.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST || '127.0.0.1';
 const EXPECTED_TOKEN = process.env.MCP_BEARER_TOKEN || '';
 
-function getClaudeStateFile() {
-  return process.env.CLAUDE_STATE_FILE || '/tmp/claude-state.json';
-}
+const TMUX_READ_ONLY_METHODS = new Set([
+  'initialize',
+  'notifications/initialized',
+  'ping',
+  'tools/list',
+  'resources/list',
+  'resources/read',
+  'prompts/list',
+]);
+
+const TMUX_READ_ONLY_TOOLS = new Set([
+  'list-sessions',
+  'find-session',
+  'list-windows',
+  'list-panes',
+  'capture-pane',
+  'get-command-result',
+]);
 
 export function readClaudeState(stateFile = getClaudeStateFile()) {
-  try {
-    const raw = fs.readFileSync(stateFile, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      return { state: 'unknown', seq: 0, ...parsed };
-    }
-  } catch {
-    // Missing or unreadable state file before first hook event
-  }
-  return { state: 'unknown', seq: 0 };
+  return readMergedClaudeState(stateFile, getOrchestrationLockFile());
 }
 
-function isClaudeReadyForInput(st, afterSeq) {
+function isClaudeReadyForInput(st, afterSeq, mode = 'turn') {
+  if (mode === 'resume') {
+    return st.orchestrationPaused === false;
+  }
+  if (st.orchestrationPaused === true) {
+    return true;
+  }
   return Number(st.seq || 0) > afterSeq && st.state !== 'working';
 }
 
 function handleClaudeStateWait(req, res, urlObj) {
   const afterSeq = Number.parseInt(urlObj.searchParams.get('afterSeq') || '0', 10) || 0;
+  const mode = urlObj.searchParams.get('mode') === 'resume' ? 'resume' : 'turn';
   const rawTimeout = Number.parseInt(urlObj.searchParams.get('timeout') || '45', 10);
   // Cap at 55s so long-polls never hit Cloudflare's 100s proxy idle timeout
   const timeoutSec = Math.min(Math.max(Number.isFinite(rawTimeout) ? rawTimeout : 45, 1), 55);
   const stateFile = getClaudeStateFile();
 
   const initial = readClaudeState(stateFile);
-  if (isClaudeReadyForInput(initial, afterSeq)) {
+  if (isClaudeReadyForInput(initial, afterSeq, mode)) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ...initial, timedOut: false }));
   }
@@ -76,7 +97,7 @@ function handleClaudeStateWait(req, res, urlObj) {
 
   const checkNow = () => {
     const cur = readClaudeState(stateFile);
-    if (isClaudeReadyForInput(cur, afterSeq)) {
+    if (isClaudeReadyForInput(cur, afterSeq, mode)) {
       finish(cur, false);
     }
   };
@@ -482,6 +503,309 @@ function handleGitHubAuthPost(req, res) {
   });
 }
 
+function readJsonBody(req, res, maxBytes, onJson) {
+  let body = '';
+  let aborted = false;
+  req.setEncoding('utf8');
+  req.on('data', (chunk) => {
+    body += chunk;
+    if (body.length > maxBytes) {
+      aborted = true;
+      res.writeHead(413, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+      req.destroy();
+    }
+  });
+  req.on('end', () => {
+    if (aborted) return;
+    let parsed = {};
+    if (body.trim()) {
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'Invalid JSON body' }));
+        return;
+      }
+    }
+    onJson(parsed);
+  });
+}
+
+function renderControlPage() {
+  const slug = process.env.PROJECT_SLUG || 'claude-worker';
+  const st = readClaudeState();
+  const paused = Boolean(st.orchestrationPaused);
+  const activity = st.claudeActivity || st.state || 'unknown';
+  const badgeClass = paused ? 'badge warn' : 'badge ok';
+  const badgeText = paused ? 'Paused by Human (Barge-In Active)' : 'AG Orchestration Active';
+  const btnClass = paused ? 'btn-resume' : 'btn-pause';
+  const btnText = paused
+    ? `Resume AG Orchestration on ${slug}`
+    : `Suspend AG Orchestration on ${slug}`;
+  const detailLine = paused
+    ? `Suspended${st.pausedReason ? ` (${st.pausedReason})` : ''}${st.pausedAt ? ` since ${st.pausedAt}` : ''}. AG writes to /tmux are locked until resumed.`
+    : `AG can drive this worker normally. Any direct human prompt (Remote Control or /terminal) automatically suspends AG until resumed.`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(slug)} — Orchestration Control</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0d1117; color: #e6edf3; margin: 0; padding: 32px 16px; display: flex; justify-content: center; }
+    .card { width: 100%; max-width: 540px; background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 24px 28px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+    h1 { font-size: 19px; margin: 0 0 10px; line-height: 1.35; }
+    .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .badge { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
+    .badge.ok { background: #1f6feb33; color: #58a6ff; border: 1px solid #1f6feb; }
+    .badge.warn { background: #d2992233; color: #e3b341; border: 1px solid #d29922; }
+    .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; }
+    p { font-size: 14px; line-height: 1.5; color: #9da7b3; }
+    code { background: #21262d; padding: 2px 6px; border-radius: 5px; font-size: 12.5px; color: #e6edf3; }
+    .actions { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+    button { width: 100%; padding: 12px 16px; border-radius: 8px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; color: #fff; }
+    button.btn-pause { background: #b62324; }
+    button.btn-pause:hover { background: #da3633; }
+    button.btn-resume { background: #238636; }
+    button.btn-resume:hover { background: #2ea043; }
+    button.btn-secondary { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; }
+    button.btn-secondary:hover { background: #30363d; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    #result { margin-top: 16px; padding: 12px 14px; border-radius: 8px; font-size: 14px; display: none; white-space: pre-wrap; }
+    #result.ok { display: block; background: #23863626; border: 1px solid #2ea043; color: #7ee787; }
+    #result.warn { display: block; background: #d2992226; border: 1px solid #d29922; color: #e3b341; }
+    #result.err { display: block; background: #da363326; border: 1px solid #f85149; color: #ff7b72; }
+    .links { margin-top: 18px; padding-top: 14px; border-top: 1px solid #21262d; display: flex; gap: 16px; font-size: 13px; }
+    a { color: #58a6ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Orchestration Control — ${escapeHtml(slug)}</h1>
+    <div class="meta">
+      <span class="pill">Worker: ${escapeHtml(slug)}</span>
+      <span id="activity-pill" class="pill">Claude: ${escapeHtml(activity)}</span>
+      <span id="status-badge" class="${badgeClass}">${escapeHtml(badgeText)}</span>
+    </div>
+    <p id="detail-line">${escapeHtml(detailLine)}</p>
+    <p>In Claude Remote Control or <code>/terminal</code>, you can also send <code>/cc-orchestration-barge</code> or <code>/cc-orchestration-resume</code> directly in chat.</p>
+    <div class="actions">
+      <button id="toggle-btn" class="${btnClass}" data-paused="${paused ? '1' : '0'}">${escapeHtml(btnText)}</button>
+      <button id="refresh-btn" class="btn-secondary" type="button">Refresh Live Status</button>
+    </div>
+    <div id="result" role="status"></div>
+    <div class="links">
+      <a href="/terminal">Open Web Terminal</a>
+      <a href="/github-auth">GitHub Repo Access</a>
+    </div>
+  </main>
+  <script>
+    const slug = ${JSON.stringify(slug)};
+    const toggleBtn = document.getElementById('toggle-btn');
+    const refreshBtn = document.getElementById('refresh-btn');
+    const badgeEl = document.getElementById('status-badge');
+    const activityEl = document.getElementById('activity-pill');
+    const detailEl = document.getElementById('detail-line');
+    const resultEl = document.getElementById('result');
+
+    function applyState(st) {
+      const paused = Boolean(st.orchestrationPaused ?? st.paused);
+      const activity = st.claudeActivity || st.state || 'unknown';
+      toggleBtn.dataset.paused = paused ? '1' : '0';
+      toggleBtn.className = paused ? 'btn-resume' : 'btn-pause';
+      toggleBtn.textContent = paused
+        ? 'Resume AG Orchestration on ' + slug
+        : 'Suspend AG Orchestration on ' + slug;
+      badgeEl.className = paused ? 'badge warn' : 'badge ok';
+      badgeEl.textContent = paused ? 'Paused by Human (Barge-In Active)' : 'AG Orchestration Active';
+      activityEl.textContent = 'Claude: ' + activity;
+      detailEl.textContent = paused
+        ? 'Suspended' + (st.pausedReason ? ' (' + st.pausedReason + ')' : '') + (st.pausedAt ? ' since ' + st.pausedAt : '') + '. AG writes to /tmux are locked until resumed.'
+        : 'AG can drive this worker normally. Any direct human prompt (Remote Control or /terminal) automatically suspends AG until resumed.';
+    }
+
+    toggleBtn.addEventListener('click', async () => {
+      const currentlyPaused = toggleBtn.dataset.paused === '1';
+      const endpoint = currentlyPaused ? '/orchestration/resume' : '/orchestration/pause';
+      toggleBtn.disabled = true;
+      resultEl.className = '';
+      resultEl.textContent = '';
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+          body: JSON.stringify({ source: 'web-control' }),
+        });
+        const data = await res.json().catch(() => ({ error: 'Unexpected server response' }));
+        if (res.ok && data.ok) {
+          applyState(data);
+          resultEl.className = data.paused ? 'warn' : 'ok';
+          resultEl.textContent = (data.paused ? '⏸ ' : '▶ ') + (data.message || 'Updated.');
+        } else {
+          resultEl.className = 'err';
+          resultEl.textContent = '✕ ' + (data.error || 'Request failed.');
+        }
+      } catch (err) {
+        resultEl.className = 'err';
+        resultEl.textContent = '✕ Request failed: ' + (err && err.message ? err.message : err);
+      } finally {
+        toggleBtn.disabled = false;
+      }
+    });
+
+    refreshBtn.addEventListener('click', async () => {
+      refreshBtn.disabled = true;
+      try {
+        const res = await fetch('/orchestration/status', { headers: { 'X-Requested-With': 'fetch' } });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          applyState(data);
+        }
+      } finally {
+        refreshBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>`;
+}
+
+function handleOrchestrationToggle(req, res, paused) {
+  if (!isValidToken(req) && (req.headers['x-requested-with'] || '').toLowerCase() !== 'fetch') {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Missing X-Requested-With: fetch header' }));
+  }
+
+  readJsonBody(req, res, 4096, (parsed) => {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const reason = typeof parsed.reason === 'string' && parsed.reason.trim()
+      ? parsed.reason.trim()
+      : (paused ? 'manual-control' : '');
+    const source = typeof parsed.source === 'string' && parsed.source.trim()
+      ? parsed.source.trim()
+      : (isValidToken(req) ? 'api' : 'web-control');
+    const result = setOrchestrationPaused(paused, { reason, source, syncState: true });
+    const merged = readClaudeState();
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      ok: true,
+      worker: slug,
+      paused: result.lock.paused,
+      orchestrationPaused: result.lock.paused,
+      pausedAt: result.lock.pausedAt,
+      pausedReason: result.lock.pausedReason,
+      resumedAt: result.lock.resumedAt,
+      state: merged.state,
+      claudeActivity: merged.claudeActivity,
+      seq: merged.seq,
+      message: paused
+        ? `AG orchestration suspended on worker '${slug}'. AG /tmux writes are now blocked until resumed.`
+        : `AG orchestration resumed on worker '${slug}'. Antigravity can now control this session again.`,
+    }));
+  });
+}
+
+function handleExpectPrompt(req, res) {
+  if (!isValidToken(req)) {
+    res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Unauthorized (Bearer token required)' }));
+  }
+
+  const slug = process.env.PROJECT_SLUG || 'claude-worker';
+  const lock = readOrchestrationLock();
+  if (lock.paused) {
+    const merged = readClaudeState();
+    res.writeHead(423, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({
+      ok: false,
+      error: 'ORCHESTRATION_PAUSED',
+      worker: slug,
+      state: 'paused_by_human',
+      orchestrationPaused: true,
+      pausedAt: lock.pausedAt,
+      pausedReason: lock.pausedReason,
+      seq: merged.seq,
+      message: `Orchestration is suspended on worker '${slug}' (human barge-in active${lock.pausedReason ? `: ${lock.pausedReason}` : ''}). Wait for /cc-orchestration-resume or resume via /control.`,
+    }));
+  }
+
+  readJsonBody(req, res, 65536, (parsed) => {
+    const promptText = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
+    if (!promptText) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: 'prompt is required' }));
+    }
+    const ttlMs = Number.isFinite(Number(parsed.ttlMs)) ? Number(parsed.ttlMs) : undefined;
+    const ticket = registerAgPromptTicket(promptText, { ttlMs });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ ok: true, worker: slug, ...ticket }));
+  });
+}
+
+function isTmuxReadOnlyJsonRpc(bodyText) {
+  try {
+    const parsed = JSON.parse(bodyText);
+    if (!parsed || typeof parsed !== 'object') return { allowed: false, id: null };
+    const id = parsed.id ?? null;
+    if (TMUX_READ_ONLY_METHODS.has(parsed.method)) {
+      return { allowed: true, id };
+    }
+    if (parsed.method === 'tools/call' && TMUX_READ_ONLY_TOOLS.has(parsed.params?.name)) {
+      return { allowed: true, id };
+    }
+    return { allowed: false, id };
+  } catch {
+    return { allowed: false, id: null };
+  }
+}
+
+function proxyRequest(req, res, target, bufferedBody = null) {
+  const headers = { ...req.headers };
+  if (bufferedBody !== null) {
+    headers['content-length'] = String(Buffer.byteLength(bufferedBody));
+    delete headers['transfer-encoding'];
+  }
+
+  const proxyReq = http.request(
+    {
+      hostname: '127.0.0.1',
+      port: target.port,
+      path: target.path,
+      method: req.method,
+      headers,
+    },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+      proxyRes.pipe(res, { end: true });
+    }
+  );
+
+  proxyReq.on('error', (err) => {
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err.message }));
+    } else {
+      res.end();
+    }
+  });
+
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      proxyReq.destroy();
+    }
+  });
+
+  if (bufferedBody !== null) {
+    proxyReq.end(bufferedBody);
+  } else {
+    req.pipe(proxyReq, { end: true });
+  }
+}
+
 export function isValidToken(req) {
   if (!EXPECTED_TOKEN) return false;
   const auth = req.headers['authorization'] || '';
@@ -498,7 +822,15 @@ export function isValidToken(req) {
 export function isAuthorized(req) {
   if (isValidToken(req)) return true;
   const url = req.url || '';
-  if ((url.startsWith('/terminal') || url === '/github-auth' || url.startsWith('/github-auth?')) && req.headers['cf-access-jwt-assertion']) {
+  const pathname = new URL(url || '/', 'http://127.0.0.1').pathname;
+  const cfBrowserPaths = new Set([
+    '/github-auth',
+    '/control',
+    '/orchestration/status',
+    '/orchestration/pause',
+    '/orchestration/resume',
+  ]);
+  if ((url.startsWith('/terminal') || cfBrowserPaths.has(pathname)) && req.headers['cf-access-jwt-assertion']) {
     return true;
   }
   return false;
@@ -536,6 +868,29 @@ export const server = http.createServer((req, res) => {
   if (req.method === 'GET' && urlObj.pathname === '/claude-state/wait') {
     return handleClaudeStateWait(req, res, urlObj);
   }
+  if (req.method === 'GET' && urlObj.pathname === '/control') {
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Frame-Options': 'DENY',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(renderControlPage());
+  }
+  if (req.method === 'GET' && urlObj.pathname === '/orchestration/status') {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, worker: slug, ...readClaudeState() }));
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/orchestration/pause') {
+    return handleOrchestrationToggle(req, res, true);
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/orchestration/resume') {
+    return handleOrchestrationToggle(req, res, false);
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/orchestration/expect-prompt') {
+    return handleExpectPrompt(req, res);
+  }
   if (req.method === 'GET' && urlObj.pathname === '/github-auth') {
     const prefillRepo = urlObj.searchParams.get('repo') || '';
     const rawMode = urlObj.searchParams.get('mode') || '';
@@ -555,39 +910,49 @@ export const server = http.createServer((req, res) => {
   const target = resolveTarget(req.url);
   if (!target) {
     res.writeHead(404, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ error: 'Use /tmux, /files, /terminal, /claude-state, or /github-auth' }));
+    return res.end(JSON.stringify({ error: 'Use /tmux, /files, /terminal, /claude-state, /control, or /github-auth' }));
   }
 
-  const proxyReq = http.request(
-    {
-      hostname: '127.0.0.1',
-      port: target.port,
-      path: target.path,
-      method: req.method,
-      headers: req.headers,
-    },
-    (proxyRes) => {
-      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-      proxyRes.pipe(res, { end: true });
-    }
-  );
+  // Hard barge-in gate: block mutating /tmux MCP writes while human barge-in is active
+  const tmuxPort = Number(process.env.TMUX_MCP_PORT || 8001);
+  if (target.port === tmuxPort && req.method === 'POST' && readOrchestrationLock().paused) {
+    const chunks = [];
+    let totalBytes = 0;
+    let aborted = false;
+    req.on('data', (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > 1048576) {
+        aborted = true;
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Payload too large' }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      const bodyBuf = Buffer.concat(chunks);
+      const check = isTmuxReadOnlyJsonRpc(bodyBuf.toString('utf8'));
+      if (!check.allowed) {
+        const slug = process.env.PROJECT_SLUG || 'claude-worker';
+        const lock = readOrchestrationLock();
+        res.writeHead(423, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: check.id,
+          error: {
+            code: -32001,
+            message: `ORCHESTRATION_PAUSED: Human barge-in is active on worker '${slug}'${lock.pausedReason ? ` (${lock.pausedReason})` : ''}${lock.pausedAt ? ` since ${lock.pausedAt}` : ''}. Read-only inspection is allowed; wait for /cc-orchestration-resume or resume via /control.`,
+          },
+        }));
+      }
+      return proxyRequest(req, res, target, bodyBuf);
+    });
+    return;
+  }
 
-  proxyReq.on('error', (err) => {
-    if (!res.headersSent) {
-      res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: err.message }));
-    } else {
-      res.end();
-    }
-  });
-
-  res.on('close', () => {
-    if (!res.writableEnded) {
-      proxyReq.destroy();
-    }
-  });
-
-  req.pipe(proxyReq, { end: true });
+  return proxyRequest(req, res, target);
 });
 
 server.on('upgrade', (req, socket, head) => {

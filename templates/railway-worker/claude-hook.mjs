@@ -1,41 +1,39 @@
 #!/usr/bin/env node
 /**
- * Observational Claude Code lifecycle hook handler for isolated Railway workers.
+ * Claude Code lifecycle hook handler for isolated Railway workers.
  * Installed outside /workspace/corhub/ (referenced from ${CLAUDE_CONFIG_DIR}/settings.json,
  * default /workspace/.config/claude/settings.json).
  *
- * Reads hook event JSON from stdin and atomically writes /tmp/claude-state.json so
- * gateway.mjs can serve deterministic GET /claude-state and GET /claude-state/wait.
+ * Responsibilities:
+ *  1. Atomically updates /tmp/claude-state.json so gateway.mjs serves deterministic
+ *     GET /claude-state and GET /claude-state/wait.
+ *  2. Handles /cc-orchestration-barge, /cc-orchestration-resume, and automatic
+ *     human barge-in detection on UserPromptSubmit (via single-use AG prompt tickets)
+ *     so human Remote Control / terminal prompts suspend AG orchestration cleanly.
  *
- * Always exits 0 and prints nothing to stdout so it never blocks or alters Claude Code.
+ * Always exits 0. Prints JSON hook output to stdout ONLY when announcing a
+ * barge-in / resume transition.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  consumeAgPromptTicket,
+  getAgTicketFile,
+  getClaudeStateFile,
+  getOrchestrationLockFile,
+  parseOrchestrationSlashCommand,
+  readOrchestrationLock,
+  readRawClaudeState,
+  setOrchestrationPaused,
+  writeAtomicJson,
+} from './orchestration-control.mjs';
 
-export const DEFAULT_STATE_FILE = process.env.CLAUDE_STATE_FILE || '/tmp/claude-state.json';
+export const DEFAULT_STATE_FILE = getClaudeStateFile();
 const MAX_MESSAGE_CHARS = 16384;
 
-function readExistingState(stateFile) {
-  try {
-    const raw = fs.readFileSync(stateFile, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      return parsed;
-    }
-  } catch {
-    // Missing or unreadable state file on first boot
-  }
-  return { state: 'unknown', seq: 0 };
-}
-
-function writeAtomicJson(filePath, obj) {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(obj, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(tmpPath, filePath);
-}
+const BARGE_BANNER = '⏸ AG orchestration suspended — send /cc-orchestration-resume to hand control back.';
+const RESUME_BANNER = '▶ AG orchestration resumed — Antigravity can now control this session again.';
 
 function extractTextFromContent(content) {
   if (typeof content === 'string') return content;
@@ -105,30 +103,96 @@ function summarizeToolInput(toolInput) {
   }
 }
 
-export function handleHookPayload(payload, stateFile = DEFAULT_STATE_FILE) {
-  const prev = readExistingState(stateFile);
+function buildHookNotice(systemMessage, additionalContext) {
+  return {
+    systemMessage,
+    hookSpecificOutput: {
+      hookEventName: 'UserPromptSubmit',
+      additionalContext,
+    },
+  };
+}
+
+export function processHookPayload(payload, options = {}) {
+  const stateFile = options.stateFile || getClaudeStateFile();
+  const lockFile = options.lockFile || getOrchestrationLockFile();
+  const ticketFile = options.ticketFile || getAgTicketFile();
+  const autoBargeEnabled = options.autoBarge ?? (process.env.ORCHESTRATION_AUTO_BARGE !== '0');
+
+  const prev = readRawClaudeState(stateFile);
   const event = payload?.hook_event_name || '';
 
   if (event === 'Notification') {
     const ntype = payload?.notification_type || '';
     if (ntype === 'idle_prompt') {
       // Ignore delayed idle reminder so it does not trigger a duplicate wakeup after Stop
-      return prev;
+      return { state: prev, hookOutput: null };
     }
   }
 
-  let nextState = prev.state || 'unknown';
+  let claudeActivity = prev.claudeActivity || (prev.state === 'paused_by_human' ? 'idle' : prev.state || 'unknown');
   let lastMessage = prev.lastMessage || '';
   let promptMessage = '';
   let toolName = '';
   let toolInputSummary = '';
+  let hookOutput = null;
 
   switch (event) {
-    case 'UserPromptSubmit':
-      nextState = 'working';
+    case 'UserPromptSubmit': {
+      claudeActivity = 'working';
+      const promptText = typeof payload?.prompt === 'string' ? payload.prompt.trim() : '';
+      if (promptText) {
+        const slash = parseOrchestrationSlashCommand(promptText);
+        if (slash?.command === 'barge') {
+          setOrchestrationPaused(true, {
+            reason: 'slash-command',
+            source: '/cc-orchestration-barge',
+            syncState: false,
+            lockFile,
+          });
+          promptMessage = 'AG orchestration suspended (/cc-orchestration-barge)';
+          hookOutput = buildHookNotice(
+            BARGE_BANNER,
+            slash.remainder
+              ? `Antigravity orchestration lock is ALREADY active (set by the hook; do not run shell commands to toggle it). Begin your reply with this exact single line before addressing the user's request: "${BARGE_BANNER}"`
+              : `Antigravity orchestration lock is ALREADY active (set by the hook; do not run shell commands). Reply concisely with ONLY this line: "${BARGE_BANNER}"`
+          );
+        } else if (slash?.command === 'resume') {
+          setOrchestrationPaused(false, {
+            source: '/cc-orchestration-resume',
+            syncState: false,
+            lockFile,
+          });
+          promptMessage = 'AG orchestration resumed (/cc-orchestration-resume)';
+          hookOutput = buildHookNotice(
+            RESUME_BANNER,
+            slash.remainder
+              ? `Antigravity orchestration lock has ALREADY been cleared (by the hook; do not run shell commands to toggle it). Begin your reply with this exact single line before addressing the user's note: "${RESUME_BANNER}"`
+              : `Antigravity orchestration lock has ALREADY been cleared (by the hook; do not run shell commands). Reply concisely with ONLY this line: "${RESUME_BANNER}"`
+          );
+        } else if (autoBargeEnabled) {
+          const matchedTicket = consumeAgPromptTicket(promptText, ticketFile);
+          if (!matchedTicket) {
+            const res = setOrchestrationPaused(true, {
+              reason: 'auto-barge',
+              source: 'human-prompt',
+              syncState: false,
+              lockFile,
+            });
+            promptMessage = 'AG orchestration suspended (human auto-barge)';
+            if (res.changed) {
+              hookOutput = buildHookNotice(
+                BARGE_BANNER,
+                `Notice: Antigravity orchestration was just auto-suspended because the human barged in directly. The lock is ALREADY active (do not run shell commands to pause it). Begin your reply with this exact single line on its own line before answering the user: "${BARGE_BANNER}"`
+              );
+            }
+          }
+        }
+      }
       break;
+    }
     case 'Stop':
-      nextState = 'idle';
+      claudeActivity = 'idle';
       if (typeof payload?.last_assistant_message === 'string' && payload.last_assistant_message.trim()) {
         lastMessage = payload.last_assistant_message.slice(0, MAX_MESSAGE_CHARS);
       } else {
@@ -137,21 +201,25 @@ export function handleHookPayload(payload, stateFile = DEFAULT_STATE_FILE) {
       }
       break;
     case 'PermissionRequest':
-      nextState = 'waiting_permission';
+      claudeActivity = 'waiting_permission';
       toolName = String(payload?.tool_name || '');
       toolInputSummary = summarizeToolInput(payload?.tool_input);
       promptMessage = toolName ? `Permission requested for ${toolName}` : 'Permission requested';
       break;
     case 'Notification':
-      nextState = 'waiting_input';
+      claudeActivity = 'waiting_input';
       promptMessage = String(payload?.message || 'Claude Code is waiting for input');
       break;
     default:
-      return prev;
+      return { state: prev, hookOutput: null };
   }
 
+  const lock = readOrchestrationLock(lockFile);
+  const effectiveState = lock.paused ? 'paused_by_human' : claudeActivity;
+
   const next = {
-    state: nextState,
+    state: effectiveState,
+    claudeActivity,
     seq: Number(prev.seq || 0) + 1,
     event,
     sessionId: payload?.session_id || prev.sessionId || '',
@@ -161,10 +229,19 @@ export function handleHookPayload(payload, stateFile = DEFAULT_STATE_FILE) {
     promptMessage,
     toolName,
     toolInputSummary,
+    orchestrationPaused: lock.paused,
+    pausedAt: lock.pausedAt,
+    pausedReason: lock.pausedReason,
+    pausedSource: lock.pausedSource,
+    resumedAt: lock.resumedAt,
   };
 
   writeAtomicJson(stateFile, next);
-  return next;
+  return { state: next, hookOutput };
+}
+
+export function handleHookPayload(payload, stateFile = getClaudeStateFile()) {
+  return processHookPayload(payload, { stateFile }).state;
 }
 
 async function main() {
@@ -175,12 +252,15 @@ async function main() {
   }
   if (!raw.trim()) return;
   const payload = JSON.parse(raw);
-  handleHookPayload(payload, DEFAULT_STATE_FILE);
+  const { hookOutput } = processHookPayload(payload);
+  if (hookOutput) {
+    process.stdout.write(`${JSON.stringify(hookOutput)}\n`);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   main().catch(() => {
-    // Never fail or print to stdout from an observational hook
+    // Never fail from a Claude Code lifecycle hook
     process.exit(0);
   });
 }

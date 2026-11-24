@@ -22,6 +22,7 @@
 #
 # Exit codes:
 #   0   - Prompt sent AND Claude reached idle / waiting_permission / waiting_input
+#   42  - Human barge-in active (paused_by_human / orchestrationPaused: true) — do NOT send more prompts; wait for resume
 #   124 - Prompt WAS sent, but wait timed out after --max-wait (do NOT re-send; inspect pane or run wait-for-claude.sh)
 #   1   - Auth / network / MCP error
 set -euo pipefail
@@ -389,7 +390,33 @@ async function sendPromptViaMcp(mcp, toolMap, paneId) {
 async function main() {
   // 1. Capture current sequence number BEFORE sending to avoid fast-finish races
   const beforeState = await fetchJson(`${workerUrl}/claude-state`);
+  if (beforeState.state === 'paused_by_human' || beforeState.orchestrationPaused === true) {
+    console.log(JSON.stringify({ ...beforeState, promptSent: false }, null, 2));
+    process.exit(42);
+  }
   const beforeSeq = Number(beforeState.seq || 0);
+
+  // 1b. Register a single-use AG prompt ticket so UserPromptSubmit knows this prompt
+  //     came from AG (not a human Remote Control barge-in). Also enforces hard 423 lock.
+  const expectRes = await fetch(`${workerUrl}/orchestration/expect-prompt`, {
+    method: 'POST',
+    headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: promptText }),
+  });
+  if (expectRes.status === 423) {
+    const lockedBody = await expectRes.json().catch(() => ({
+      ok: false,
+      error: 'ORCHESTRATION_PAUSED',
+      state: 'paused_by_human',
+      orchestrationPaused: true,
+    }));
+    console.log(JSON.stringify({ ...lockedBody, promptSent: false }, null, 2));
+    process.exit(42);
+  }
+  if (!expectRes.ok && expectRes.status !== 404) {
+    const errText = await expectRes.text().catch(() => '');
+    throw new Error(`HTTP ${expectRes.status} from ${workerUrl}/orchestration/expect-prompt: ${errText}`);
+  }
 
   // 2. Connect once to /tmux MCP, resolve paneId, and send prompt in rawMode
   const mcp = new SseMcpClient(`${workerUrl}/tmux/sse`);
@@ -404,7 +431,7 @@ async function main() {
     mcp.close();
   }
 
-  // 3. Long-poll /claude-state/wait until Claude reaches idle / waiting_permission / waiting_input
+  // 3. Long-poll /claude-state/wait until Claude reaches idle / waiting_permission / waiting_input / paused_by_human
   const deadline = Date.now() + maxWaitSec * 1000;
   let lastState = { state: 'working', seq: beforeSeq, paneId, timedOut: true };
 
@@ -421,6 +448,9 @@ async function main() {
     lastState = res;
     if (res.timedOut === false) {
       console.log(JSON.stringify({ ...res, paneId }, null, 2));
+      if (res.state === 'paused_by_human' || res.orchestrationPaused === true) {
+        process.exit(42);
+      }
       return;
     }
   }

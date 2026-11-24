@@ -147,9 +147,14 @@ Every worker container installs non-blocking Claude Code lifecycle hooks in `/wo
    *(For prompts with quotes or special characters, pipe via `--stdin`. Multiline newlines are collapsed to spaces by default so tmux does not submit prematurely; pass `--keep-newlines` only if needed.)*
    - **When `state` is `"idle"` (`Stop` hook, exit `0`):** `lastMessage` contains Claude Code's clean final reply directly from its transcript—read it and decide your next prompt!
    - **When `state` is `"waiting_permission"` or `"waiting_input"` (`PermissionRequest` / `Notification` hook, exit `0`):** Capture the `claude-work` tmux pane via `/tmux` MCP to view the exact interactive dialog (e.g., folder permission or question) and either respond or notify the human.
+   - **When exit code is `42` (`state: "paused_by_human"` / `orchestrationPaused: true`) or `/tmux` returns `423 Locked`:** **STOP sending prompts immediately!** The human barged in (via Claude Remote Control, `/terminal`, `/cc-orchestration-barge`, or `https://${WORKER_HOST}/control`).
+     - **Never call `POST /orchestration/resume` on your own** or try to bypass the lock.
+     - Report concisely to the user: *"⏸ Orchestration on `<project-slug>` is suspended (human barge-in active). Standing by — send `/cc-orchestration-resume` in Claude, click Resume on `https://${WORKER_HOST}/control`, or let me know when to continue."*
+     - Read-only inspection (`capture-pane`, `/files`, `GET /claude-state`) remains allowed while paused. If the user asks you to wait automatically for them to finish, run `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --wait-for-resume --max-wait 300`.
    - **If exit code is `124` (timeout):** The prompt **was already sent**—do **not** re-run `send-and-wait.sh` (that would double-send). Instead, capture the tmux pane or resume waiting with `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --after-seq <seq>`.
 
-*(Fine-grained control: `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state` and `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --after-seq <N>` remain available whenever you send input manually via `/tmux`.)*
+*(Fine-grained control: `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state`, `--after-seq <N>`, and `--wait-for-resume` remain available whenever you send input manually or pause for a human barge-in.)*
 
-## 6. Human Web Terminal (`/terminal`)
-Share `https://${WORKER_HOST}/terminal` when the user wants to view or type in the live `claude-work` tmux session in their browser.
+## 6. Human Web Terminal (`/terminal`) & Orchestration Control (`/control`)
+- Share **`https://${WORKER_HOST}/terminal`** when the user wants to view or type in the live `claude-work` tmux session in their browser.
+- Share **`https://${WORKER_HOST}/control`** when the user wants a one-tap mobile/browser toggle to suspend or resume AG orchestration (even while Claude is mid-turn). Direct prompts sent from Claude Remote Control or `/terminal` also trigger **Auto-Barge** automatically (announcing `⏸ AG orchestration suspended` in chat), and the user can send `/cc-orchestration-barge` or `/cc-orchestration-resume` directly in Claude chat.
