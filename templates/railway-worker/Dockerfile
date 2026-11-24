@@ -36,8 +36,9 @@ RUN npm install -g \
 
 WORKDIR /app
 COPY gateway.mjs /app/gateway.mjs
+COPY claude-hook.mjs /app/claude-hook.mjs
 COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh /app/claude-hook.mjs
 
 RUN mkdir -p /workspace
 WORKDIR /workspace

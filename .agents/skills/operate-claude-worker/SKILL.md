@@ -97,5 +97,23 @@ Register the worker's `/tmux` and `/files` endpoints in `~/.gemini/config/mcp_co
 
 *(Run without `--write` to preview the JSON snippet first.)*
 
-## 5. Human Web Terminal (`/terminal`)
+## 5. Event-Driven Turn Loop (Knowing When Claude Code Finishes or Needs Input)
+Every worker container installs non-blocking Claude Code lifecycle hooks in `/root/.claude/settings.json` (outside `/workspace/corhub/`, so `corhub` stays clean) and exposes authenticated `GET /claude-state` and `GET /claude-state/wait` endpoints on `gateway.mjs`.
+
+**Recommended interactive loop (zero polling turns, instant wakeup):**
+1. **First-launch note:** Right after starting `cd /workspace/corhub/nexus && claude`, wait ~5 seconds and capture the tmux pane once to clear any one-time startup/trust dialog before hooks take over.
+2. **Before sending each prompt, read the current sequence number (`seq`):**
+
+       BEFORE_SEQ="$(./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state | jq -r '.seq')"
+
+3. **Send the prompt into `claude-work` via `/tmux` MCP.**
+4. **Wait deterministically for Claude Code to finish or ask for input:**
+
+       ./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --after-seq "${BEFORE_SEQ}" --max-wait 300
+
+   - **When `state` is `"idle"` (`Stop` hook):** `lastMessage` contains Claude Code's clean final reply directly from its transcript—read it and decide your next prompt!
+   - **When `state` is `"waiting_permission"` or `"waiting_input"` (`PermissionRequest` / `Notification` hook):** Capture the `claude-work` tmux pane via `/tmux` MCP to view the exact interactive dialog (e.g., folder permission or question) and either respond or notify the human.
+   - **If exit code is `124` (timeout):** Capture the `claude-work` tmux pane to inspect Claude's live screen.
+
+## 6. Human Web Terminal (`/terminal`)
 Share `https://${WORKER_HOST}/terminal` when the user wants to view or type in the live `claude-work` tmux session in their browser.

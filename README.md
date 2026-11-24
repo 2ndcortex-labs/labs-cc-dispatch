@@ -36,7 +36,8 @@ Each `<project-slug>` worker container runs `entrypoint.sh`, which launches four
 
 | Public Tunnel Path | Internal Target | Service | Authentication Required |
 | :--- | :--- | :--- | :--- |
-| `https://<slug>.<SCL_CF_DOMAIN>/health` | `127.0.0.1:8080` | `gateway.mjs` health check | Cloudflare Access Service Token |
+| `https://<slug>.<SCL_CF_DOMAIN>/health` | `127.0.0.1:8080` | `gateway.mjs` health check (`{"ok":true,"status":"ok"}`) | Cloudflare Access Service Token |
+| `https://<slug>.<SCL_CF_DOMAIN>/claude-state` | `127.0.0.1:8080` | `gateway.mjs` event-driven state & long-poll (`/claude-state/wait`) fed by user-level Claude Code hooks | CF Access + `Authorization: Bearer <PROJECT_TOKEN>` |
 | `https://<slug>.<SCL_CF_DOMAIN>/tmux` | `127.0.0.1:8001` | Supergateway + `tmux-mcp` (`claude-work` session) | CF Access + `Authorization: Bearer <PROJECT_TOKEN>` |
 | `https://<slug>.<SCL_CF_DOMAIN>/files` | `127.0.0.1:8002` | Supergateway + `@modelcontextprotocol/server-filesystem` (`/workspace`) | CF Access + `Authorization: Bearer <PROJECT_TOKEN>` |
 | `https://<slug>.<SCL_CF_DOMAIN>/terminal` | `127.0.0.1:7681` | `ttyd` live browser terminal (`claude-work` session) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
@@ -178,5 +179,6 @@ Must be saved as **`Environment variables`** (never `Network secrets`, which inj
 - `scripts/mcp-call.sh <project-slug> <tmux|files> <method> [json]` — Single-shot MCP JSON-RPC client over SSE.
 - `scripts/mcp-bridge.sh <project-slug> <tmux|files>` — Zero-secret Stdio-to-SSE bridge for Antigravity / Gemini CLI native MCP (`mcp_config.json`).
 - `scripts/mcp-config.sh <project-slug> [--write]` — Prints or merges zero-secret `mcpServers` entries into `~/.gemini/config/mcp_config.json`.
+- `scripts/wait-for-claude.sh [--org <org>] <project-slug> [--state | --after-seq <N> --max-wait <sec>]` — Event-driven long-poll waiter that wakes up the instant Claude Code finishes a turn (`idle`) or pauses for permission/input (`waiting_permission` / `waiting_input`).
 - `scripts/validate.sh` — Offline CI and local smoke test suite for scripts, env loader, MCP config generator, and `gateway.mjs`.
 - `templates/railway-worker/` — Dockerfile, `gateway.mjs`, and `entrypoint.sh` deployed to each isolated Railway worker project.

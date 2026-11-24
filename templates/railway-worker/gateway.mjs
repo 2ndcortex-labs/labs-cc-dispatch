@@ -1,10 +1,112 @@
 import http from 'node:http';
 import net from 'node:net';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST || '127.0.0.1';
 const EXPECTED_TOKEN = process.env.MCP_BEARER_TOKEN || '';
+
+function getClaudeStateFile() {
+  return process.env.CLAUDE_STATE_FILE || '/tmp/claude-state.json';
+}
+
+export function readClaudeState(stateFile = getClaudeStateFile()) {
+  try {
+    const raw = fs.readFileSync(stateFile, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return { state: 'unknown', seq: 0, ...parsed };
+    }
+  } catch {
+    // Missing or unreadable state file before first hook event
+  }
+  return { state: 'unknown', seq: 0 };
+}
+
+function isClaudeReadyForInput(st, afterSeq) {
+  return Number(st.seq || 0) > afterSeq && st.state !== 'working';
+}
+
+function handleClaudeStateWait(req, res, urlObj) {
+  const afterSeq = Number.parseInt(urlObj.searchParams.get('afterSeq') || '0', 10) || 0;
+  const rawTimeout = Number.parseInt(urlObj.searchParams.get('timeout') || '45', 10);
+  // Cap at 55s so long-polls never hit Cloudflare's 100s proxy idle timeout
+  const timeoutSec = Math.min(Math.max(Number.isFinite(rawTimeout) ? rawTimeout : 45, 1), 55);
+  const stateFile = getClaudeStateFile();
+
+  const initial = readClaudeState(stateFile);
+  if (isClaudeReadyForInput(initial, afterSeq)) {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ...initial, timedOut: false }));
+  }
+
+  let finished = false;
+  let watcher = null;
+  let pollInterval = null;
+  let timeoutTimer = null;
+
+  const cleanup = () => {
+    if (watcher) {
+      try { watcher.close(); } catch { /* ignore */ }
+      watcher = null;
+    }
+    if (pollInterval) {
+      clearInterval(pollInterval);
+      pollInterval = null;
+    }
+    if (timeoutTimer) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = null;
+    }
+  };
+
+  const finish = (st, timedOut) => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    if (!res.headersSent) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ...st, timedOut }));
+    }
+  };
+
+  const checkNow = () => {
+    const cur = readClaudeState(stateFile);
+    if (isClaudeReadyForInput(cur, afterSeq)) {
+      finish(cur, false);
+    }
+  };
+
+  const dir = path.dirname(stateFile);
+  const base = path.basename(stateFile);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    watcher = fs.watch(dir, (_eventType, filename) => {
+      if (!filename || filename === base) {
+        checkNow();
+      }
+    });
+    watcher.on('error', () => {
+      // Fallback pollInterval remains active
+    });
+  } catch {
+    // Fallback pollInterval remains active
+  }
+
+  pollInterval = setInterval(checkNow, 500);
+  timeoutTimer = setTimeout(() => {
+    finish(readClaudeState(stateFile), true);
+  }, timeoutSec * 1000);
+
+  res.on('close', () => {
+    if (!finished) {
+      finished = true;
+      cleanup();
+    }
+  });
+}
 
 export function isValidToken(req) {
   if (!EXPECTED_TOKEN) return false;
@@ -51,10 +153,19 @@ export const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ error: 'Unauthorized' }));
   }
 
+  const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+  if (req.method === 'GET' && urlObj.pathname === '/claude-state') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(readClaudeState()));
+  }
+  if (req.method === 'GET' && urlObj.pathname === '/claude-state/wait') {
+    return handleClaudeStateWait(req, res, urlObj);
+  }
+
   const target = resolveTarget(req.url);
   if (!target) {
     res.writeHead(404, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ error: 'Use /tmux, /files, or /terminal' }));
+    return res.end(JSON.stringify({ error: 'Use /tmux, /files, /terminal, or /claude-state' }));
   }
 
   const proxyReq = http.request(

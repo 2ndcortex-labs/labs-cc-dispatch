@@ -20,8 +20,10 @@ for script in \
   scripts/mcp-call.sh \
   scripts/mcp-bridge.sh \
   scripts/mcp-config.sh \
+  scripts/wait-for-claude.sh \
   scripts/validate.sh \
-  templates/railway-worker/entrypoint.sh; do
+  templates/railway-worker/entrypoint.sh \
+  templates/railway-worker/claude-hook.mjs; do
   if [ ! -x "${script}" ]; then
     echo "ERROR: ${script} is not executable. Run: chmod +x ${script} && git update-index --chmod=+x ${script}" >&2
     exit 1
@@ -40,11 +42,13 @@ bash -n \
   scripts/mcp-call.sh \
   scripts/mcp-bridge.sh \
   scripts/mcp-config.sh \
+  scripts/wait-for-claude.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh
 
-echo "4. Checking Node.js syntax on gateway.mjs and gsm-fetch.mjs..."
+echo "4. Checking Node.js syntax on gateway.mjs, claude-hook.mjs, and gsm-fetch.mjs..."
 node --check templates/railway-worker/gateway.mjs
+node --check templates/railway-worker/claude-hook.mjs
 node --check scripts/gsm-fetch.mjs
 
 echo "5. Running gateway.mjs unit & routing smoke tests..."
@@ -256,5 +260,111 @@ assert servers["rw-beta-billing-tmux"]["args"] == ["--org", "beta", "billing", "
 assert servers["rw-acme-billing-tmux"]["env"]["SCL_ORG"] == "acme"
 assert servers["rw-beta-billing-tmux"]["env"]["SCL_ORG"] == "beta"
 PY_EOF
+
+echo "11. Testing Claude Code hook handler (claude-hook.mjs) and gateway /claude-state long-poll..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hook-test-'));
+const stateFile = path.join(tmpDir, 'claude-state.json');
+const transcriptFile = path.join(tmpDir, 'transcript.jsonl');
+
+process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
+process.env.CLAUDE_STATE_FILE = stateFile;
+
+const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
+const { server } = await import('./templates/railway-worker/gateway.mjs');
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+const base = `http://127.0.0.1:${port}`;
+const authHeaders = { Authorization: 'Bearer test-secret-token-12345' };
+
+try {
+  // Unauthenticated /claude-state must be rejected
+  const unauth = await fetch(`${base}/claude-state`);
+  assert.equal(unauth.status, 401);
+
+  // Initial missing file returns unknown / seq 0
+  const initRes = await fetch(`${base}/claude-state`, { headers: authHeaders });
+  assert.equal(initRes.status, 200);
+  const initState = await initRes.json();
+  assert.equal(initState.state, 'unknown');
+  assert.equal(initState.seq, 0);
+
+  // 1. UserPromptSubmit -> working (seq 1)
+  const s1 = handleHookPayload({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: '/workspace/corhub/nexus' }, stateFile);
+  assert.equal(s1.state, 'working');
+  assert.equal(s1.seq, 1);
+
+  // 2. PermissionRequest -> waiting_permission (seq 2)
+  const s2 = handleHookPayload({
+    hook_event_name: 'PermissionRequest',
+    session_id: 's1',
+    tool_name: 'Bash',
+    tool_input: { command: 'git status' },
+  }, stateFile);
+  assert.equal(s2.state, 'waiting_permission');
+  assert.equal(s2.seq, 2);
+  assert.equal(s2.toolName, 'Bash');
+
+  // 3. Stop -> idle (seq 3) and extracts clean last assistant reply from JSONL transcript
+  fs.writeFileSync(
+    transcriptFile,
+    [
+      JSON.stringify({ message: { role: 'user', content: 'Hello' } }),
+      JSON.stringify({ message: { role: 'assistant', content: [{ type: 'text', text: 'All 8 launch checks passed.' }] } }),
+    ].join('\n') + '\n'
+  );
+  const s3 = handleHookPayload({
+    hook_event_name: 'Stop',
+    session_id: 's1',
+    transcript_path: transcriptFile,
+  }, stateFile);
+  assert.equal(s3.state, 'idle');
+  assert.equal(s3.seq, 3);
+  assert.equal(s3.lastMessage, 'All 8 launch checks passed.');
+
+  // 4. Notification(idle_prompt) must be ignored (no duplicate wakeup)
+  const sIgnored = handleHookPayload({
+    hook_event_name: 'Notification',
+    notification_type: 'idle_prompt',
+    message: 'Claude is waiting',
+  }, stateFile);
+  assert.equal(sIgnored.seq, 3);
+
+  // 5. Fast-finish race test: wait with afterSeq=1 returns immediately because seq=3 & idle
+  const fastRes = await fetch(`${base}/claude-state/wait?afterSeq=1&timeout=5`, { headers: authHeaders });
+  assert.equal(fastRes.status, 200);
+  const fastBody = await fastRes.json();
+  assert.equal(fastBody.timedOut, false);
+  assert.equal(fastBody.seq, 3);
+  assert.equal(fastBody.lastMessage, 'All 8 launch checks passed.');
+
+  // 6. Real-time async long-poll wakeup: start wait(afterSeq=3), fire Stop 150ms later
+  const waitPromise = fetch(`${base}/claude-state/wait?afterSeq=3&timeout=5`, { headers: authHeaders }).then((r) => r.json());
+  setTimeout(() => {
+    handleHookPayload({ hook_event_name: 'UserPromptSubmit', session_id: 's1' }, stateFile);
+    handleHookPayload({
+      hook_event_name: 'Stop',
+      session_id: 's1',
+      last_assistant_message: 'Next turn complete!',
+    }, stateFile);
+  }, 150);
+
+  const asyncBody = await waitPromise;
+  assert.equal(asyncBody.timedOut, false);
+  assert.equal(asyncBody.state, 'idle');
+  assert.equal(asyncBody.seq, 5);
+  assert.equal(asyncBody.lastMessage, 'Next turn complete!');
+  console.log('Claude hook & /claude-state/wait long-poll tests passed!');
+} finally {
+  server.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

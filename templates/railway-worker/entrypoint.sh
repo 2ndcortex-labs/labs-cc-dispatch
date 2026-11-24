@@ -130,6 +130,42 @@ setup_corhub_instance() {
 setup_corhub_instance
 
 # ---------------------------------------------------------------------------
+# 1b. Configure User-Level Claude Code Observational Hooks (/root/.claude/settings.json)
+#     Strictly outside /workspace/corhub/ so corhub's git worktree stays clean.
+# ---------------------------------------------------------------------------
+configure_claude_hooks() {
+  local settings_file="${HOME}/.claude/settings.json"
+  mkdir -p "${HOME}/.claude"
+  node - "${settings_file}" << 'NODE_EOF'
+const fs = require('node:fs');
+const settingsFile = process.argv[2];
+
+let cfg = {};
+if (fs.existsSync(settingsFile)) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+    if (parsed && typeof parsed === 'object') cfg = parsed;
+  } catch {
+    cfg = {};
+  }
+}
+
+const hookEntry = [{ hooks: [{ type: 'command', command: 'node /app/claude-hook.mjs' }] }];
+cfg.hooks = {
+  ...(cfg.hooks && typeof cfg.hooks === 'object' ? cfg.hooks : {}),
+  UserPromptSubmit: hookEntry,
+  Stop: hookEntry,
+  PermissionRequest: hookEntry,
+  Notification: hookEntry,
+};
+
+fs.writeFileSync(settingsFile, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
+NODE_EOF
+}
+
+configure_claude_hooks
+
+# ---------------------------------------------------------------------------
 # 2. Ensure Persistent Tmux Session (claude-work) Rooted at <root>/corhub/nexus
 # ---------------------------------------------------------------------------
 LAUNCH_DIR="${WORKSPACE_DIR}/corhub/nexus"
