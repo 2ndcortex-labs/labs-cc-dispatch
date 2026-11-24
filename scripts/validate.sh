@@ -689,7 +689,7 @@ grep -q '^ENV CLAUDE_CONFIG_DIR=/workspace/\.config/claude$' templates/railway-w
 
 TMP_CLAUDE_CFG="$(mktemp -d)"
 printf '{"theme":"dark"}\n' > "${TMP_CLAUDE_CFG}/settings.json"
-CLAUDE_CONFIG_DIR="${TMP_CLAUDE_CFG}" bash -c '
+CLAUDE_CONFIG_DIR="${TMP_CLAUDE_CFG}" CLAUDE_CODE_OAUTH_TOKEN="" bash -c '
   eval "$(awk "/^configure_claude_hooks\(\)/{f=1} f{print} f && /^NODE_EOF$/{seen=1} seen && /^}$/{exit}" templates/railway-worker/entrypoint.sh)"
   configure_claude_hooks
 '
@@ -699,6 +699,7 @@ cfg_dir = sys.argv[1]
 with open(os.path.join(cfg_dir, "settings.json"), "r", encoding="utf-8") as fh:
     cfg = json.load(fh)
 assert cfg.get("theme") == "dark", "existing settings in CLAUDE_CONFIG_DIR must be preserved"
+assert cfg.get("remoteControlAtStartup") is True, "remoteControlAtStartup must default to true in persistent interactive mode"
 for ev in ("UserPromptSubmit", "Stop", "PermissionRequest", "Notification"):
     assert ev in cfg.get("hooks", {}), f"missing hook {ev}"
 for skill in ("cc-orchestration-barge", "cc-orchestration-resume"):
@@ -1008,21 +1009,42 @@ try {
   const ctrlHtml = await ctrlRes.text();
   assert.ok(ctrlHtml.includes('claude --resume sess_restart_42'));
 
-  // 4. After restart: cc-launch auto-resumes `claude --resume sess_restart_42`
-  const resumed = spawnSync('./templates/railway-worker/cc-launch', [], {
-    encoding: 'utf8',
-    env: { ...process.env, WORKSPACE_DIR: workspaceDir, CLAUDE_CONFIG_DIR: configDir, CLAUDE_LAST_SESSION_FILE: lastSessionFile, CLAUDE_BIN: mockClaude },
-  });
-  assert.equal(resumed.status, 0);
-  assert.equal(resumed.stdout.trim(), `${realNexusDir}|--resume sess_restart_42`);
+  // 4. After restart (before .credentials.json): cc-launch resumes without --remote-control so unauthenticated login never fails
+  const baseEnv = {
+    ...process.env,
+    WORKSPACE_DIR: workspaceDir,
+    CLAUDE_CONFIG_DIR: configDir,
+    CLAUDE_LAST_SESSION_FILE: lastSessionFile,
+    CLAUDE_BIN: mockClaude,
+    CLAUDE_CODE_OAUTH_TOKEN: '',
+  };
+  const resumedNoCreds = spawnSync('./templates/railway-worker/cc-launch', [], { encoding: 'utf8', env: baseEnv });
+  assert.equal(resumedNoCreds.status, 0);
+  assert.equal(resumedNoCreds.stdout.trim(), `${realNexusDir}|--resume sess_restart_42`);
 
-  // 5. Explicit `cc-launch --fresh` starts a brand-new session even when last-session.json exists
-  const explicitFresh = spawnSync('./templates/railway-worker/cc-launch', ['--fresh'], {
+  // 5. Once persistent interactive OAuth (.credentials.json) exists: cc-launch enables --remote-control by default + --resume
+  fs.writeFileSync(path.join(configDir, '.credentials.json'), '{"claudeAiOauth":{}}\n', { mode: 0o600 });
+  const resumedWithRc = spawnSync('./templates/railway-worker/cc-launch', [], { encoding: 'utf8', env: baseEnv });
+  assert.equal(resumedWithRc.status, 0);
+  assert.equal(resumedWithRc.stdout.trim(), `${realNexusDir}|--remote-control --resume sess_restart_42`);
+
+  // 6. --no-rc opt-out omits --remote-control
+  const resumedNoRc = spawnSync('./templates/railway-worker/cc-launch', ['--no-rc'], { encoding: 'utf8', env: baseEnv });
+  assert.equal(resumedNoRc.status, 0);
+  assert.equal(resumedNoRc.stdout.trim(), `${realNexusDir}|--resume sess_restart_42`);
+
+  // 7. Headless CLAUDE_CODE_OAUTH_TOKEN automatically omits --remote-control
+  const headlessResume = spawnSync('./templates/railway-worker/cc-launch', [], {
     encoding: 'utf8',
-    env: { ...process.env, WORKSPACE_DIR: workspaceDir, CLAUDE_CONFIG_DIR: configDir, CLAUDE_LAST_SESSION_FILE: lastSessionFile, CLAUDE_BIN: mockClaude },
+    env: { ...baseEnv, CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-dummy' },
   });
+  assert.equal(headlessResume.status, 0);
+  assert.equal(headlessResume.stdout.trim(), `${realNexusDir}|--resume sess_restart_42`);
+
+  // 8. Explicit `cc-launch --fresh` starts a brand-new session with --remote-control
+  const explicitFresh = spawnSync('./templates/railway-worker/cc-launch', ['--fresh'], { encoding: 'utf8', env: baseEnv });
   assert.equal(explicitFresh.status, 0);
-  assert.equal(explicitFresh.stdout.trim(), `${realNexusDir}|`);
+  assert.equal(explicitFresh.stdout.trim(), `${realNexusDir}|--remote-control`);
 
   console.log('Persistent lastSessionId & cc-launch --resume tests passed!');
 } finally {

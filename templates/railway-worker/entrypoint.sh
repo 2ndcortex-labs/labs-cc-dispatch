@@ -163,6 +163,15 @@ cfg.hooks = {
   Notification: hookEntry,
 };
 
+// Default remoteControlAtStartup: true in persistent interactive auth mode (respects explicit false)
+if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+  cfg.remoteControlAtStartup = false;
+} else if (process.env.CLAUDE_REMOTE_CONTROL === '0') {
+  cfg.remoteControlAtStartup = false;
+} else if (cfg.remoteControlAtStartup === undefined) {
+  cfg.remoteControlAtStartup = true;
+}
+
 fs.writeFileSync(settingsFile, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
 NODE_EOF
 

@@ -80,14 +80,15 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
      3. Open the printed OAuth URL in your browser, approve sign-in, copy the one-time verification code, and paste it back into `/terminal`.
      4. Return here and say **`done`** (the login is now persisted in `/workspace/.config/claude/` across future restarts and redeploys).
    - *(Optional Remote Control: Once Claude Code is running interactively in `claude-work`, the user can run `/remote-control` (or `/rc`) in `/terminal` or via the orchestrator to mirror the live session to their phone or `claude.ai/code`.)*
-4. **Launch or Resume Claude Code (`cc-launch` — Handles Restarts & `--resume` Automatically):**
-   - Always launch from `/workspace/corhub/nexus` (required by `corhub` L2). The worker ships `/usr/local/bin/cc-launch`, which checks `/workspace/.config/claude/last-session.json`:
+4. **Launch or Resume Claude Code (`cc-launch` — Auto-Resumes & Auto-Enables `--remote-control`):**
+   - Always launch from `/workspace/corhub/nexus` (required by `corhub` L2). The worker ships `/usr/local/bin/cc-launch` and defaults `"remoteControlAtStartup": true` in `/workspace/.config/claude/settings.json`:
      - **Normal launch / restart recovery (Default):** Run **`cc-launch`** inside the `claude-work` tmux session.
-       - On a **brand-new worker** (no `lastSessionId`), it runs `cd /workspace/corhub/nexus && claude`.
-       - After a **container restart, Railway redeploy, or `corhub` restart-only stop** (I5 existing project, L4 R2 pull, L7 `nexus/CLAUDE.md` changed), it automatically runs `cd /workspace/corhub/nexus && claude --resume <lastSessionId>` (never bare `claude --resume`, which opens a TUI picker menu!).
+       - Automatically passes **`--remote-control`** whenever persistent OAuth credentials exist (`CLAUDE_CONFIG_DIR/.credentials.json`) and `CLAUDE_CODE_OAUTH_TOKEN` is unset (pass `cc-launch --no-rc` to opt out).
+       - On a **brand-new worker** (no `lastSessionId`), it runs `claude --remote-control` from `/workspace/corhub/nexus`.
+       - After a **container restart, Railway redeploy, or `corhub` restart-only stop** (I5 existing project, L4 R2 pull, L7 `nexus/CLAUDE.md` changed), it automatically runs `claude --remote-control --resume <lastSessionId>` (never bare `claude --resume`, which opens a TUI picker menu!), bringing **both** the session and Remote Control back online automatically.
        - You can also inspect `lastSessionId` directly from `GET ${WORKER_URL}/claude-state` (or `GET ${WORKER_URL}/orchestration/status`).
-     - **Explicit fresh session (clean slate):** Only if the user asks for a brand-new conversation, run **`cc-launch --fresh`** (equivalent to `cd /workspace/corhub/nexus && claude`).
-   - **After any `--resume` launch:** Send a first message immediately (e.g. `"Resumed after restart — please run launch checks L1–L8 and report status."`) because `corhub` requires L1–L8 to re-run in full on every `--resume` launch. *(Also remind the user that if they were using Remote Control on their phone, a container restart drops the link until `/remote-control` is toggled back on.)*
+     - **Explicit fresh session (clean slate):** Only if the user asks for a brand-new conversation, run **`cc-launch --fresh`**.
+   - **After any `--resume` launch:** Send a first message immediately (e.g. `"Resumed after restart — please run launch checks L1–L8 and report status."`) because `corhub` requires L1–L8 to re-run in full on every `--resume` launch.
 
 5. **First-Run `corhub` Initialization & Ongoing GitHub Repo Access:**
    - Send any first message to Claude Code to trigger `corhub`'s 8 launch checks (L1–L8).

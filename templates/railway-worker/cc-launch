@@ -3,9 +3,10 @@
 # Always launches from ${WORKSPACE_DIR}/corhub/nexus (required by corhub L2).
 #
 # Usage:
-#   cc-launch             Resume lastSessionId from ${CLAUDE_CONFIG_DIR}/last-session.json if present, else fresh claude
-#   cc-launch --fresh     Start a brand-new Claude Code session (ignores last-session.json)
-#   cc-launch --id <id>   Resume a specific Claude Code session ID
+#   cc-launch               Auto-resume lastSessionId (if present) with --remote-control enabled by default
+#   cc-launch --fresh       Start a brand-new Claude Code session (ignores last-session.json)
+#   cc-launch --id <id>     Resume a specific Claude Code session ID
+#   cc-launch --no-rc       Launch without --remote-control (or set CLAUDE_REMOTE_CONTROL=0)
 set -euo pipefail
 
 WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"
@@ -16,6 +17,10 @@ CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 
 MODE="auto"
 EXPLICIT_ID=""
+USE_RC=1
+if [ "${CLAUDE_REMOTE_CONTROL:-1}" = "0" ]; then
+  USE_RC=0
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -28,13 +33,21 @@ while [ $# -gt 0 ]; do
       EXPLICIT_ID="${2:?Missing session ID for $1}"
       shift 2
       ;;
+    --no-rc|--no-remote-control)
+      USE_RC=0
+      shift
+      ;;
+    --rc|--remote-control)
+      USE_RC=1
+      shift
+      ;;
     -h|--help)
-      echo "Usage: cc-launch [--fresh | --id <session-id>]"
+      echo "Usage: cc-launch [--fresh | --id <session-id>] [--no-rc]"
       exit 0
       ;;
     *)
       echo "ERROR: Unknown option: $1" >&2
-      echo "Usage: cc-launch [--fresh | --id <session-id>]" >&2
+      echo "Usage: cc-launch [--fresh | --id <session-id>] [--no-rc]" >&2
       exit 2
       ;;
   esac
@@ -64,20 +77,29 @@ try {
 NODE_EOF
 }
 
-if [ "${MODE}" = "fresh" ]; then
+ARGS=()
+
+# Enable --remote-control by default when interactive OAuth credentials exist and headless token is unset
+if [ "${USE_RC}" -eq 1 ] && [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -f "${CLAUDE_CONFIG_DIR}/.credentials.json" ]; then
+  ARGS+=(--remote-control)
+fi
+
+if [ "${MODE}" != "fresh" ]; then
+  SESSION_ID=""
+  if [ "${MODE}" = "id" ]; then
+    SESSION_ID="${EXPLICIT_ID}"
+  else
+    SESSION_ID="$(read_last_session_id)"
+  fi
+
+  if [ -n "${SESSION_ID}" ]; then
+    echo "[cc-launch] Resuming persistent Claude Code session: ${SESSION_ID}" >&2
+    ARGS+=(--resume "${SESSION_ID}")
+  fi
+fi
+
+if [ ${#ARGS[@]} -gt 0 ]; then
+  exec "${CLAUDE_BIN}" "${ARGS[@]}"
+else
   exec "${CLAUDE_BIN}"
 fi
-
-SESSION_ID=""
-if [ "${MODE}" = "id" ]; then
-  SESSION_ID="${EXPLICIT_ID}"
-else
-  SESSION_ID="$(read_last_session_id)"
-fi
-
-if [ -n "${SESSION_ID}" ]; then
-  echo "[cc-launch] Resuming persistent Claude Code session: ${SESSION_ID}" >&2
-  exec "${CLAUDE_BIN}" --resume "${SESSION_ID}"
-fi
-
-exec "${CLAUDE_BIN}"
