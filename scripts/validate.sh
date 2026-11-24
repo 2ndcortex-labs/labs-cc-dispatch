@@ -21,6 +21,7 @@ for script in \
   scripts/mcp-bridge.sh \
   scripts/mcp-config.sh \
   scripts/wait-for-claude.sh \
+  scripts/send-and-wait.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
   templates/railway-worker/claude-hook.mjs; do
@@ -43,6 +44,7 @@ bash -n \
   scripts/mcp-bridge.sh \
   scripts/mcp-config.sh \
   scripts/wait-for-claude.sh \
+  scripts/send-and-wait.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh
 
@@ -363,6 +365,136 @@ try {
   console.log('Claude hook & /claude-state/wait long-poll tests passed!');
 } finally {
   server.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
+
+echo "12. Testing send-and-wait.sh single-step send + event-driven wait end-to-end..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'send-wait-test-'));
+const stateFile = path.join(tmpDir, 'claude-state.json');
+const sessionFile = `/tmp/cce-session-unit-test-sw-demo-sw.env`;
+
+process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
+process.env.CLAUDE_STATE_FILE = stateFile;
+
+const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
+
+let sseRes = null;
+let capturedCommand = null;
+
+// Mock supergateway + tmux-mcp server
+const mockTmux = http.createServer((req, res) => {
+  if (req.method === 'GET' && req.url === '/tmux/sse') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+    sseRes = res;
+    res.write('event: endpoint\ndata: /tmux/message?sessionId=s1\n\n');
+    return;
+  }
+  if (req.method === 'POST' && req.url.startsWith('/tmux/message')) {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      res.writeHead(202).end();
+      const msg = JSON.parse(body);
+      if (msg.id === undefined) return; // notification
+      let result = {};
+      if (msg.method === 'initialize') {
+        result = { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'mock-tmux', version: '1.0' } };
+      } else if (msg.method === 'tools/list') {
+        result = {
+          tools: [
+            { name: 'list-sessions', inputSchema: { type: 'object', properties: {} } },
+            { name: 'list-windows', inputSchema: { type: 'object', properties: { sessionId: { type: 'string' } } } },
+            { name: 'list-panes', inputSchema: { type: 'object', properties: { windowId: { type: 'string' } } } },
+            { name: 'execute-command', inputSchema: { type: 'object', properties: { paneId: { type: 'string' }, command: { type: 'string' }, rawMode: { type: 'boolean' }, noEnter: { type: 'boolean' } } } },
+          ],
+        };
+      } else if (msg.method === 'tools/call') {
+        const { name, arguments: args } = msg.params;
+        if (name === 'list-sessions') {
+          result = { content: [{ type: 'text', text: JSON.stringify([{ id: '$0', name: 'claude-work' }]) }] };
+        } else if (name === 'list-windows') {
+          result = { content: [{ type: 'text', text: JSON.stringify([{ id: '@0', name: 'main' }]) }] };
+        } else if (name === 'list-panes') {
+          result = { content: [{ type: 'text', text: JSON.stringify([{ id: '%0', active: true }]) }] };
+        } else if (name === 'execute-command') {
+          capturedCommand = args;
+          result = { content: [{ type: 'text', text: 'sent' }] };
+          // Simulate Claude Code processing then firing Stop hook 100ms later
+          setTimeout(() => {
+            handleHookPayload({ hook_event_name: 'UserPromptSubmit', session_id: 's1' }, stateFile);
+            handleHookPayload({
+              hook_event_name: 'Stop',
+              session_id: 's1',
+              last_assistant_message: 'Tests green!',
+            }, stateFile);
+          }, 100);
+        }
+      }
+      if (sseRes) {
+        sseRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })}\n\n`);
+      }
+    });
+    return;
+  }
+  res.writeHead(404).end();
+});
+
+await new Promise((r) => mockTmux.listen(0, '127.0.0.1', r));
+process.env.TMUX_MCP_PORT = String(mockTmux.address().port);
+
+const { server } = await import('./templates/railway-worker/gateway.mjs');
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const gwPort = server.address().port;
+
+fs.writeFileSync(
+  sessionFile,
+  `export WORKER_URL="http://127.0.0.1:${gwPort}"\nexport WORKER_TOKEN="test-secret-token-12345"\n`
+);
+
+try {
+  const { code, stdout, stderr } = await new Promise((resolve) => {
+    const child = spawn('./scripts/send-and-wait.sh', ['--org', 'unit-test-sw', 'demo-sw', 'run the\ntest suite', '--max-wait', '10'], {
+      env: { ...process.env, SCL_CF_ACCESS_CLIENT_ID: 'cid', SCL_CF_ACCESS_CLIENT_SECRET: 'csec' },
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('close', (c) => resolve({ code: c, stdout: out, stderr: err }));
+  });
+
+  assert.equal(code, 0, `send-and-wait.sh exited ${code}: ${stderr}`);
+  assert.deepEqual(capturedCommand, {
+    paneId: '%0',
+    command: 'run the test suite',
+    rawMode: true,
+    noEnter: false,
+  });
+  const parsed = JSON.parse(stdout);
+  assert.equal(parsed.state, 'idle');
+  assert.equal(parsed.seq, 2);
+  assert.equal(parsed.paneId, '%0');
+  assert.equal(parsed.lastMessage, 'Tests green!');
+  assert.equal(parsed.timedOut, false);
+  console.log('send-and-wait.sh end-to-end test passed!');
+} finally {
+  if (sseRes) sseRes.end();
+  server.close();
+  mockTmux.close();
+  fs.rmSync(sessionFile, { force: true });
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 NODE_EOF

@@ -86,9 +86,9 @@ Use `./scripts/mcp-call.sh` to list or call MCP tools on the worker over SSE/JSO
 
       ./scripts/mcp-call.sh "${PROJECT_SLUG}" files tools/call '{"name":"read_file","arguments":{"path":"/workspace/.corhub-instance-report.txt"}}'
 
-- **Call a tool on `/tmux` (e.g., launch Claude or run a command in `claude-work`):**
+- **Call a tool on `/tmux` (e.g., launch Claude or run a shell command in pane `%0`):**
 
-      ./scripts/mcp-call.sh "${PROJECT_SLUG}" tmux tools/call '{"name":"execute-command","arguments":{"sessionId":"claude-work","command":"cd /workspace/corhub/nexus && claude"}}'
+      ./scripts/mcp-call.sh "${PROJECT_SLUG}" tmux tools/call '{"name":"execute-command","arguments":{"paneId":"%0","command":"cd /workspace/corhub/nexus && claude","rawMode":true}}'
 
 ### Option B: Native MCP Servers in Antigravity / Gemini CLI (Zero Secrets on Disk)
 Register the worker's `/tmux` and `/files` endpoints in `~/.gemini/config/mcp_config.json` via `scripts/mcp-bridge.sh` (which loads `SCL_*` live from Google Secret Manager or shell env and derives the bearer token in memory):
@@ -100,20 +100,18 @@ Register the worker's `/tmux` and `/files` endpoints in `~/.gemini/config/mcp_co
 ## 5. Event-Driven Turn Loop (Knowing When Claude Code Finishes or Needs Input)
 Every worker container installs non-blocking Claude Code lifecycle hooks in `/root/.claude/settings.json` (outside `/workspace/corhub/`, so `corhub` stays clean) and exposes authenticated `GET /claude-state` and `GET /claude-state/wait` endpoints on `gateway.mjs`.
 
-**Recommended interactive loop (zero polling turns, instant wakeup):**
-1. **First-launch note:** Right after starting `cd /workspace/corhub/nexus && claude`, wait ~5 seconds and capture the tmux pane once to clear any one-time startup/trust dialog before hooks take over.
-2. **Before sending each prompt, read the current sequence number (`seq`):**
+**Recommended single-step interactive loop (1 agent call per turn, zero polling):**
+1. **First-launch note:** Right after launching `cd /workspace/corhub/nexus && claude`, wait ~5 seconds and capture the tmux pane once to clear any one-time startup/trust dialog before hooks take over.
+2. **Send a prompt AND wait for Claude's reply in one step:**
 
-       BEFORE_SEQ="$(./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state | jq -r '.seq')"
+       ./scripts/send-and-wait.sh "${PROJECT_SLUG}" "Your next prompt for Claude Code" --max-wait 300
 
-3. **Send the prompt into `claude-work` via `/tmux` MCP.**
-4. **Wait deterministically for Claude Code to finish or ask for input:**
+   *(For prompts with quotes or special characters, pipe via `--stdin`. Multiline newlines are collapsed to spaces by default so tmux does not submit prematurely; pass `--keep-newlines` only if needed.)*
+   - **When `state` is `"idle"` (`Stop` hook, exit `0`):** `lastMessage` contains Claude Code's clean final reply directly from its transcript—read it and decide your next prompt!
+   - **When `state` is `"waiting_permission"` or `"waiting_input"` (`PermissionRequest` / `Notification` hook, exit `0`):** Capture the `claude-work` tmux pane via `/tmux` MCP to view the exact interactive dialog (e.g., folder permission or question) and either respond or notify the human.
+   - **If exit code is `124` (timeout):** The prompt **was already sent**—do **not** re-run `send-and-wait.sh` (that would double-send). Instead, capture the tmux pane or resume waiting with `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --after-seq <seq>`.
 
-       ./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --after-seq "${BEFORE_SEQ}" --max-wait 300
-
-   - **When `state` is `"idle"` (`Stop` hook):** `lastMessage` contains Claude Code's clean final reply directly from its transcript—read it and decide your next prompt!
-   - **When `state` is `"waiting_permission"` or `"waiting_input"` (`PermissionRequest` / `Notification` hook):** Capture the `claude-work` tmux pane via `/tmux` MCP to view the exact interactive dialog (e.g., folder permission or question) and either respond or notify the human.
-   - **If exit code is `124` (timeout):** Capture the `claude-work` tmux pane to inspect Claude's live screen.
+*(Fine-grained control: `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state` and `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --after-seq <N>` remain available whenever you send input manually via `/tmux`.)*
 
 ## 6. Human Web Terminal (`/terminal`)
 Share `https://${WORKER_HOST}/terminal` when the user wants to view or type in the live `claude-work` tmux session in their browser.

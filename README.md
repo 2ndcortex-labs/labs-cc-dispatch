@@ -180,5 +180,6 @@ Must be saved as **`Environment variables`** (never `Network secrets`, which inj
 - `scripts/mcp-bridge.sh <project-slug> <tmux|files>` — Zero-secret Stdio-to-SSE bridge for Antigravity / Gemini CLI native MCP (`mcp_config.json`).
 - `scripts/mcp-config.sh <project-slug> [--write]` — Prints or merges zero-secret `mcpServers` entries into `~/.gemini/config/mcp_config.json`.
 - `scripts/wait-for-claude.sh [--org <org>] <project-slug> [--state | --after-seq <N> --max-wait <sec>]` — Event-driven long-poll waiter that wakes up the instant Claude Code finishes a turn (`idle`) or pauses for permission/input (`waiting_permission` / `waiting_input`).
+- `scripts/send-and-wait.sh [--org <org>] <project-slug> "<prompt>" [--max-wait <sec>]` — Single-step helper that captures `seq`, sends a prompt to Claude Code in `rawMode` via `/tmux` MCP, and long-polls `/claude-state/wait` until Claude replies (cuts 3 agent turns to 1).
 - `scripts/validate.sh` — Offline CI and local smoke test suite for scripts, env loader, MCP config generator, and `gateway.mjs`.
 - `templates/railway-worker/` — Dockerfile, `gateway.mjs`, and `entrypoint.sh` deployed to each isolated Railway worker project.
