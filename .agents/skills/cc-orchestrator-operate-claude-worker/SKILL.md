@@ -68,7 +68,33 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
 3. **First-Run Project Initialization, GitHub Auth, & Repo Setup:**
    - Send any first message to Claude Code to trigger `corhub`'s 8 launch checks (L1–L8).
    - **Project repository URL (`nexus-<project-slug>`):** Supply `NEXUS_GIT_REMOTE` if already collected during bootstrap; otherwise check whether you have authenticated GitHub access (`gh auth status`, a connected GitHub MCP/tool, or `git credential fill` for `host=github.com` verified against `https://api.github.com/user`): if available, ask whether to create a new `nexus-<project-slug>` repo (with only `README.md` on `main`—verify `default_branch == "main"` after creation, and remind the user they will still need a fine-grained PAT scoped to it in `/terminal`) or have them provide the repo URL; if unavailable, explicitly note that you are unable to create a repo due to no GitHub access and ask them to provide the `nexus-<project-slug>` repo URL (a new repo holding **only `README.md`** on `main`—empty repos are refused—or an existing initialized `nexus-` project).
-   - **Interactive GitHub Auth (NEVER paste tokens into chat or Claude Code):** When `corhub` prompts for GitHub login (or later for a private repo under a different GitHub owner), direct the human to `https://${WORKER_HOST}/terminal`, have them open a second tmux window (`Ctrl-b c`) outside Claude Code, run the exact command Claude printed (`/workspace/corhub/bin/corhub-github-auth` for the project owner, or `/workspace/corhub/bin/corhub-github-auth <plain-repo-url>` for another owner), paste their fine-grained PAT unseen, switch back (`Ctrl-b p` or `Ctrl-b 0`), and reply `done`.
+   - **Interactive GitHub Auth (NEVER paste tokens into chat or Claude Code — use the `/github-auth` browser page!):**
+     Whenever `corhub` halts at credential check (first-run `nexus-<project-slug>` login, or later when adding a private repo under another GitHub owner), guide the user step-by-step using the worker's password-masked **`/github-auth`** web page (no terminal window or `Ctrl-b c` needed!):
+
+     **Case A — Primary `nexus-<project-slug>` login (first-run initialization):**
+     Give the user these exact steps (filling in real `<owner>`, `<project-slug>`, and `https://${WORKER_HOST}/github-auth`):
+     1. **Create a Fine-Grained GitHub Token:**
+        - Open https://github.com/settings/personal-access-tokens/new
+        - **Token name:** `corhub-nexus-<project-slug>`
+        - **Resource owner:** `<owner>` (e.g. `2ndcortex-labs`)
+        - **Expiration:** Pick an expiry (e.g. 90 days)
+        - **Repository access:** Choose **Only select repositories** → select **`<owner>/nexus-<project-slug>`**
+        - **Repository permissions:** Set **Contents** → **Read and write** *(Metadata: Read-only is auto-selected)*
+        - Click **Generate token** and copy the `github_pat_...` token *(never paste it into chat)*.
+     2. **Connect it via the worker's web page:**
+        - Open **`https://${WORKER_HOST}/github-auth`** in your browser (Cloudflare Access will authenticate you).
+        - Paste the token into the masked **GitHub Fine-Grained Token** box, leave **Repository URL** blank, and click **Connect GitHub**.
+        - Wait for the green **"Connected!"** message.
+     3. **Come back here and say `done`** — then send `done` to Claude Code via `./scripts/send-and-wait.sh "${PROJECT_SLUG}" "done"` so initialization continues automatically.
+
+     **Case B — Target or private Reference repo under the SAME GitHub owner:**
+     - Tell the user to open their existing fine-grained token on GitHub (**Settings → Developer settings → Personal access tokens → Fine-grained tokens → Edit**), add the new repo under **Repository access**, and save. **No re-entry on `/github-auth` is needed**—just say `done`!
+
+     **Case C — Target or private Reference repo under a DIFFERENT GitHub owner:**
+     1. Guide the user to create a fine-grained token at https://github.com/settings/personal-access-tokens/new with **Resource owner** set to `<other-owner>`, **Repository access** limited to `<other-owner>/<repo>`, and **Contents** set to **Read and write** (for a Target Repo) or **Read-only** (for a Reference Repo).
+     2. Give them the **pre-filled link**: **`https://${WORKER_HOST}/github-auth?repo=<plain-repo-url>`** — they paste the token into the masked box, click **Connect GitHub**, and say `done`.
+
+     *(Optional CLI fallback: the user can still open `https://${WORKER_HOST}/terminal`, press `Ctrl-b c`, and run `/workspace/corhub/bin/corhub-github-auth` if they prefer a terminal.)*
    - **Target & Reference Repos:** After `nexus/` initializes, `corhub` notes the `"Terse bullets"` output style and prompts to add a **Target Repository** (`/corhub-target-repo-setup`, which also runs `git push --dry-run` to verify write access) and any **Reference Repositories** (`/corhub-reference-repo-setup`, read-only clones under `/workspace/reference/`).
    - **Out-of-folder permissions:** Claude Code will ask permission the first time the session reaches a folder outside `nexus/` (such as a target or reference repo), which the operator/human approves.
 

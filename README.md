@@ -40,7 +40,8 @@ Each `<project-slug>` worker container runs `entrypoint.sh`, which launches four
 | `https://<slug>.<SCL_CF_DOMAIN>/claude-state` | `127.0.0.1:8080` | `gateway.mjs` event-driven state & long-poll (`/claude-state/wait`) fed by user-level Claude Code hooks | CF Access + `Authorization: Bearer <PROJECT_TOKEN>` |
 | `https://<slug>.<SCL_CF_DOMAIN>/tmux` | `127.0.0.1:8001` | Supergateway + `tmux-mcp` (`claude-work` session) | CF Access + `Authorization: Bearer <PROJECT_TOKEN>` |
 | `https://<slug>.<SCL_CF_DOMAIN>/files` | `127.0.0.1:8002` | Supergateway + `@modelcontextprotocol/server-filesystem` (`/workspace`) | CF Access + `Authorization: Bearer <PROJECT_TOKEN>` |
-| `https://<slug>.<SCL_CF_DOMAIN>/terminal` | `127.0.0.1:7681` | `ttyd` live browser terminal (`claude-work` session) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
+| `https://<slug>.<SCL_CF_DOMAIN>/terminal` | `127.0.0.1:7681` | `ttyd` live browser terminal (`claude-work` session, tab titled `<slug>`) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
+| `https://<slug>.<SCL_CF_DOMAIN>/github-auth` | `127.0.0.1:8080` | `gateway.mjs` password-masked GitHub Fine-Grained PAT form (`GET`/`POST`, supports `?repo=<url>` for extra owners) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
 
 *Note: `railway domain` is never used. The container has no public Railway URL; all traffic enters exclusively through the Cloudflare Tunnel.*
 

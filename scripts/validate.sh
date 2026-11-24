@@ -499,4 +499,144 @@ try {
 }
 NODE_EOF
 
+echo "13. Testing gateway.mjs /github-auth web form, CSRF guard, and token handoff..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-auth-test-'));
+const mockBinDir = path.join(tmpDir, 'bin');
+const xdgDir = path.join(tmpDir, 'xdg');
+fs.mkdirSync(mockBinDir, { recursive: true });
+fs.mkdirSync(path.join(xdgDir, 'corhub'), { recursive: true });
+
+const ghLog = path.join(tmpDir, 'gh-stdin.txt');
+const credLog = path.join(tmpDir, 'cred-store.txt');
+
+const mockGh = path.join(mockBinDir, 'gh');
+fs.writeFileSync(
+  mockGh,
+  `#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
+  cat > "${ghLog}"
+  grep -q "^github_pat_good" "${ghLog}"
+  exit $?
+fi
+if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
+  [ -f "${ghLog}" ]
+  exit $?
+fi
+exit 0
+`,
+  { mode: 0o755 }
+);
+
+const mockCorhubAuth = path.join(mockBinDir, 'corhub-github-auth');
+fs.writeFileSync(mockCorhubAuth, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+const mockCredHelper = path.join(xdgDir, 'corhub', 'corhub-git-credential');
+fs.writeFileSync(
+  mockCredHelper,
+  `#!/bin/sh
+if [ "$1" = "store" ]; then
+  cat > "${credLog}"
+  exit 0
+fi
+if [ "$1" = "erase" ]; then
+  rm -f "${credLog}"
+  exit 0
+fi
+exit 0
+`,
+  { mode: 0o755 }
+);
+
+const mockGit = path.join(mockBinDir, 'git');
+fs.writeFileSync(
+  mockGit,
+  `#!/bin/sh
+if [ "$1" = "ls-remote" ]; then
+  grep -q "password=github_pat_owner_ok" "${credLog}" 2>/dev/null
+  exit $?
+fi
+exit 0
+`,
+  { mode: 0o755 }
+);
+
+process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
+process.env.PROJECT_SLUG = 'demo-worker';
+process.env.XDG_CONFIG_HOME = xdgDir;
+process.env.GH_BIN = mockGh;
+process.env.GIT_BIN = mockGit;
+process.env.CORHUB_AUTH_SCRIPT = mockCorhubAuth;
+
+const { server } = await import('./templates/railway-worker/gateway.mjs');
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+try {
+  // Unauthenticated GET must return 401
+  const unauth = await fetch(`${base}/github-auth`);
+  assert.equal(unauth.status, 401);
+
+  // Authenticated via Cloudflare Access JWT returns password-masked HTML with escaped repo prefill
+  const pageRes = await fetch(`${base}/github-auth?repo=${encodeURIComponent('https://github.com/acme/app')}`, {
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' },
+  });
+  assert.equal(pageRes.status, 200);
+  const html = await pageRes.text();
+  assert.ok(html.includes('demo-worker — GitHub Auth'));
+  assert.ok(html.includes('type="password"'));
+  assert.ok(html.includes('https://github.com/acme/app'));
+
+  // Missing X-Requested-With: fetch must be blocked (CSRF guard)
+  const csrfRes = await fetch(`${base}/github-auth`, {
+    method: 'POST',
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'github_pat_good_123' }),
+  });
+  assert.equal(csrfRes.status, 403);
+
+  // Primary login succeeds and pipes token to gh stdin
+  const primaryRes = await fetch(`${base}/github-auth`, {
+    method: 'POST',
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ token: 'github_pat_good_123', repoUrl: '' }),
+  });
+  assert.equal(primaryRes.status, 200);
+  const primaryBody = await primaryRes.json();
+  assert.equal(primaryBody.ok, true);
+  assert.equal(primaryBody.mode, 'primary');
+  assert.equal(fs.readFileSync(ghLog, 'utf8').trim(), 'github_pat_good_123');
+
+  // Different-owner repo login succeeds and verifies ls-remote
+  const ownerRes = await fetch(`${base}/github-auth`, {
+    method: 'POST',
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ token: 'github_pat_owner_ok', repoUrl: 'https://github.com/other-org/app.git' }),
+  });
+  assert.equal(ownerRes.status, 200);
+  const ownerBody = await ownerRes.json();
+  assert.equal(ownerBody.ok, true);
+  assert.equal(ownerBody.owner, 'other-org');
+
+  // Different-owner bad token is erased and returns 422
+  const badOwnerRes = await fetch(`${base}/github-auth`, {
+    method: 'POST',
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ token: 'github_pat_bad', repoUrl: 'https://github.com/other-org/app' }),
+  });
+  assert.equal(badOwnerRes.status, 422);
+  assert.equal(fs.existsSync(credLog), false);
+
+  console.log('/github-auth web form & token handoff tests passed!');
+} finally {
+  server.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
+
 echo "VALIDATION PASSED SUCCESSFULLY."
