@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Smart launcher for Claude Code inside an isolated Railway worker.
+# Always launches from ${WORKSPACE_DIR}/corhub/nexus (required by corhub L2).
+#
+# Usage:
+#   cc-launch             Resume lastSessionId from ${CLAUDE_CONFIG_DIR}/last-session.json if present, else fresh claude
+#   cc-launch --fresh     Start a brand-new Claude Code session (ignores last-session.json)
+#   cc-launch --id <id>   Resume a specific Claude Code session ID
+set -euo pipefail
+
+WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"
+XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${WORKSPACE_DIR}/.config}"
+CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-${XDG_CONFIG_HOME}/claude}"
+LAST_SESSION_FILE="${CLAUDE_LAST_SESSION_FILE:-${CLAUDE_CONFIG_DIR}/last-session.json}"
+CLAUDE_BIN="${CLAUDE_BIN:-claude}"
+
+MODE="auto"
+EXPLICIT_ID=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fresh|--new)
+      MODE="fresh"
+      shift
+      ;;
+    --id|--resume)
+      MODE="id"
+      EXPLICIT_ID="${2:?Missing session ID for $1}"
+      shift 2
+      ;;
+    -h|--help)
+      echo "Usage: cc-launch [--fresh | --id <session-id>]"
+      exit 0
+      ;;
+    *)
+      echo "ERROR: Unknown option: $1" >&2
+      echo "Usage: cc-launch [--fresh | --id <session-id>]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+LAUNCH_DIR="${WORKSPACE_DIR}/corhub/nexus"
+if [ ! -d "${LAUNCH_DIR}" ]; then
+  echo "ERROR: Expected corhub launch directory not found: ${LAUNCH_DIR}" >&2
+  exit 1
+fi
+cd "${LAUNCH_DIR}"
+
+read_last_session_id() {
+  if [ ! -f "${LAST_SESSION_FILE}" ]; then
+    return 0
+  fi
+  node - "${LAST_SESSION_FILE}" << 'NODE_EOF' 2>/dev/null || true
+const fs = require('node:fs');
+try {
+  const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  if (data && typeof data.sessionId === 'string' && /^[A-Za-z0-9._-]+$/.test(data.sessionId.trim())) {
+    process.stdout.write(data.sessionId.trim());
+  }
+} catch {
+  // Ignore invalid or missing file
+}
+NODE_EOF
+}
+
+if [ "${MODE}" = "fresh" ]; then
+  exec "${CLAUDE_BIN}"
+fi
+
+SESSION_ID=""
+if [ "${MODE}" = "id" ]; then
+  SESSION_ID="${EXPLICIT_ID}"
+else
+  SESSION_ID="$(read_last_session_id)"
+fi
+
+if [ -n "${SESSION_ID}" ]; then
+  echo "[cc-launch] Resuming persistent Claude Code session: ${SESSION_ID}" >&2
+  exec "${CLAUDE_BIN}" --resume "${SESSION_ID}"
+fi
+
+exec "${CLAUDE_BIN}"

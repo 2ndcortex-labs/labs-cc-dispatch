@@ -21,12 +21,15 @@ import {
   consumeAgPromptTicket,
   getAgTicketFile,
   getClaudeStateFile,
+  getLastSessionFile,
   getOrchestrationLockFile,
   parseOrchestrationSlashCommand,
+  readLastSession,
   readOrchestrationLock,
   readRawClaudeState,
   setOrchestrationPaused,
   writeAtomicJson,
+  writeLastSession,
 } from './orchestration-control.mjs';
 
 export const DEFAULT_STATE_FILE = getClaudeStateFile();
@@ -117,6 +120,7 @@ export function processHookPayload(payload, options = {}) {
   const stateFile = options.stateFile || getClaudeStateFile();
   const lockFile = options.lockFile || getOrchestrationLockFile();
   const ticketFile = options.ticketFile || getAgTicketFile();
+  const lastSessionFile = options.lastSessionFile || getLastSessionFile();
   const autoBargeEnabled = options.autoBarge ?? (process.env.ORCHESTRATION_AUTO_BARGE !== '0');
 
   const prev = readRawClaudeState(stateFile);
@@ -216,15 +220,23 @@ export function processHookPayload(payload, options = {}) {
 
   const lock = readOrchestrationLock(lockFile);
   const effectiveState = lock.paused ? 'paused_by_human' : claudeActivity;
+  const nowIso = new Date().toISOString();
+  const resolvedSessionId = payload?.session_id || prev.sessionId || '';
+  const resolvedCwd = payload?.cwd || prev.cwd || '';
+  if (resolvedSessionId) {
+    writeLastSession({ sessionId: resolvedSessionId, cwd: resolvedCwd, updatedAt: nowIso }, lastSessionFile);
+  }
+  const persistedSession = readLastSession(lastSessionFile);
 
   const next = {
     state: effectiveState,
     claudeActivity,
     seq: Number(prev.seq || 0) + 1,
     event,
-    sessionId: payload?.session_id || prev.sessionId || '',
-    cwd: payload?.cwd || prev.cwd || '',
-    updatedAt: new Date().toISOString(),
+    sessionId: resolvedSessionId,
+    lastSessionId: resolvedSessionId || persistedSession.sessionId || '',
+    cwd: resolvedCwd,
+    updatedAt: nowIso,
     lastMessage,
     promptMessage,
     toolName,

@@ -39,7 +39,8 @@ COPY orchestration-control.mjs /app/orchestration-control.mjs
 COPY gateway.mjs /app/gateway.mjs
 COPY claude-hook.mjs /app/claude-hook.mjs
 COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh /app/claude-hook.mjs
+COPY cc-launch /usr/local/bin/cc-launch
+RUN chmod +x /app/entrypoint.sh /app/claude-hook.mjs /usr/local/bin/cc-launch
 
 RUN mkdir -p /workspace
 WORKDIR /workspace

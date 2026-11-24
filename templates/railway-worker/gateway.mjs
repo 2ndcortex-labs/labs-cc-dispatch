@@ -543,9 +543,14 @@ function renderControlPage() {
   const btnText = paused
     ? `Resume AG Orchestration on ${slug}`
     : `Suspend AG Orchestration on ${slug}`;
+  const lastSessionId = st.lastSessionId || '';
+  const sessionPillText = lastSessionId ? `Session: ${lastSessionId.slice(0, 12)}` : 'Session: none yet';
   const detailLine = paused
     ? `Suspended${st.pausedReason ? ` (${st.pausedReason})` : ''}${st.pausedAt ? ` since ${st.pausedAt}` : ''}. AG writes to /tmux are locked until resumed.`
     : `AG can drive this worker normally. Any direct human prompt (Remote Control or /terminal) automatically suspends AG until resumed.`;
+  const resumeHintHtml = lastSessionId
+    ? `After a restart, run <code>cc-launch</code> (auto-resumes <code>claude --resume ${escapeHtml(lastSessionId)}</code>) or <code>cc-launch --fresh</code> for a new session.`
+    : `Run <code>cc-launch</code> in <code>/terminal</code> to start Claude Code (automatically resumes the last session after future restarts).`;
 
   return `<!doctype html>
 <html lang="en">
@@ -589,10 +594,12 @@ function renderControlPage() {
     <div class="meta">
       <span class="pill">Worker: ${escapeHtml(slug)}</span>
       <span id="activity-pill" class="pill">Claude: ${escapeHtml(activity)}</span>
+      <span id="session-pill" class="pill">${escapeHtml(sessionPillText)}</span>
       <span id="status-badge" class="${badgeClass}">${escapeHtml(badgeText)}</span>
     </div>
     <p id="detail-line">${escapeHtml(detailLine)}</p>
     <p>In Claude Remote Control or <code>/terminal</code>, you can also send <code>/cc-orchestration-barge</code> or <code>/cc-orchestration-resume</code> directly in chat.</p>
+    <p id="resume-hint">${resumeHintHtml}</p>
     <div class="actions">
       <button id="toggle-btn" class="${btnClass}" data-paused="${paused ? '1' : '0'}">${escapeHtml(btnText)}</button>
       <button id="refresh-btn" class="btn-secondary" type="button">Refresh Live Status</button>
@@ -609,12 +616,14 @@ function renderControlPage() {
     const refreshBtn = document.getElementById('refresh-btn');
     const badgeEl = document.getElementById('status-badge');
     const activityEl = document.getElementById('activity-pill');
+    const sessionEl = document.getElementById('session-pill');
     const detailEl = document.getElementById('detail-line');
     const resultEl = document.getElementById('result');
 
     function applyState(st) {
       const paused = Boolean(st.orchestrationPaused ?? st.paused);
       const activity = st.claudeActivity || st.state || 'unknown';
+      const sid = st.lastSessionId || '';
       toggleBtn.dataset.paused = paused ? '1' : '0';
       toggleBtn.className = paused ? 'btn-resume' : 'btn-pause';
       toggleBtn.textContent = paused
@@ -623,6 +632,9 @@ function renderControlPage() {
       badgeEl.className = paused ? 'badge warn' : 'badge ok';
       badgeEl.textContent = paused ? 'Paused by Human (Barge-In Active)' : 'AG Orchestration Active';
       activityEl.textContent = 'Claude: ' + activity;
+      if (sessionEl) {
+        sessionEl.textContent = sid ? 'Session: ' + sid.slice(0, 12) : 'Session: none yet';
+      }
       detailEl.textContent = paused
         ? 'Suspended' + (st.pausedReason ? ' (' + st.pausedReason + ')' : '') + (st.pausedAt ? ' since ' + st.pausedAt : '') + '. AG writes to /tmux are locked until resumed.'
         : 'AG can drive this worker normally. Any direct human prompt (Remote Control or /terminal) automatically suspends AG until resumed.';

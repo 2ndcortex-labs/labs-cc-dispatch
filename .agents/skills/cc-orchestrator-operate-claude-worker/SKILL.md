@@ -57,7 +57,7 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
 - `/workspace/<target-repo>/` — Sibling target repositories added via `/corhub-target-repo-setup` (repositories this project works on).
 - `/workspace/reference/<ref-repo>/` — Read-only shallow clones added via `/corhub-reference-repo-setup`.
 - `/workspace/.config/` — Persistent `XDG_CONFIG_HOME` + `GIT_CONFIG_GLOBAL` (`0700`) storing `gh` auth and `corhub-git-credential` per-owner tokens across container restarts.
-- `/workspace/.config/claude/` — Persistent `CLAUDE_CONFIG_DIR` (`0700`) storing interactive Claude Code OAuth credentials (`.credentials.json`), session history, and observational `settings.json` hooks across redeploys—enabling Claude Code Remote Control (`/remote-control`).
+- `/workspace/.config/claude/` — Persistent `CLAUDE_CONFIG_DIR` (`0700`) storing interactive Claude Code OAuth credentials (`.credentials.json`), session transcripts, `last-session.json` (persisted `lastSessionId` for `--resume` across restarts), `orchestration-lock.json`, user-level barge/resume skills, and observational `settings.json` hooks across redeploys—enabling Claude Code Remote Control (`/remote-control`).
 - `/workspace/.corhub-instance-report.txt` — Verification report generated on first container boot.
 
 **Pre-Launch Readiness (Before First Run of Claude Code) & Launch Command:**
@@ -80,9 +80,14 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
      3. Open the printed OAuth URL in your browser, approve sign-in, copy the one-time verification code, and paste it back into `/terminal`.
      4. Return here and say **`done`** (the login is now persisted in `/workspace/.config/claude/` across future restarts and redeploys).
    - *(Optional Remote Control: Once Claude Code is running interactively in `claude-work`, the user can run `/remote-control` (or `/rc`) in `/terminal` or via the orchestrator to mirror the live session to their phone or `claude.ai/code`.)*
-4. **Launch Claude Code** inside the `claude-work` tmux session from `/workspace/corhub/nexus` using the exact command:
-
-       cd /workspace/corhub/nexus && claude
+4. **Launch or Resume Claude Code (`cc-launch` — Handles Restarts & `--resume` Automatically):**
+   - Always launch from `/workspace/corhub/nexus` (required by `corhub` L2). The worker ships `/usr/local/bin/cc-launch`, which checks `/workspace/.config/claude/last-session.json`:
+     - **Normal launch / restart recovery (Default):** Run **`cc-launch`** inside the `claude-work` tmux session.
+       - On a **brand-new worker** (no `lastSessionId`), it runs `cd /workspace/corhub/nexus && claude`.
+       - After a **container restart, Railway redeploy, or `corhub` restart-only stop** (I5 existing project, L4 R2 pull, L7 `nexus/CLAUDE.md` changed), it automatically runs `cd /workspace/corhub/nexus && claude --resume <lastSessionId>` (never bare `claude --resume`, which opens a TUI picker menu!).
+       - You can also inspect `lastSessionId` directly from `GET ${WORKER_URL}/claude-state` (or `GET ${WORKER_URL}/orchestration/status`).
+     - **Explicit fresh session (clean slate):** Only if the user asks for a brand-new conversation, run **`cc-launch --fresh`** (equivalent to `cd /workspace/corhub/nexus && claude`).
+   - **After any `--resume` launch:** Send a first message immediately (e.g. `"Resumed after restart — please run launch checks L1–L8 and report status."`) because `corhub` requires L1–L8 to re-run in full on every `--resume` launch. *(Also remind the user that if they were using Remote Control on their phone, a container restart drops the link until `/remote-control` is toggled back on.)*
 
 5. **First-Run `corhub` Initialization & Ongoing GitHub Repo Access:**
    - Send any first message to Claude Code to trigger `corhub`'s 8 launch checks (L1–L8).
@@ -134,9 +139,9 @@ Use `./scripts/mcp-call.sh` to list or call MCP tools on the worker over SSE/JSO
 
       ./scripts/mcp-call.sh "${PROJECT_SLUG}" files tools/call '{"name":"read_file","arguments":{"path":"/workspace/.corhub-instance-report.txt"}}'
 
-- **Call a tool on `/tmux` (e.g., launch Claude or run a shell command in pane `%0`):**
+- **Call a tool on `/tmux` (e.g., launch/auto-resume Claude or run a shell command in pane `%0`):**
 
-      ./scripts/mcp-call.sh "${PROJECT_SLUG}" tmux tools/call '{"name":"execute-command","arguments":{"paneId":"%0","command":"cd /workspace/corhub/nexus && claude","rawMode":true}}'
+      ./scripts/mcp-call.sh "${PROJECT_SLUG}" tmux tools/call '{"name":"execute-command","arguments":{"paneId":"%0","command":"cc-launch","rawMode":true}}'
 
 ### Option B: Native MCP Servers in Antigravity / Gemini CLI (Zero Secrets on Disk)
 Register the worker's `/tmux` and `/files` endpoints in `~/.gemini/config/mcp_config.json` via `scripts/mcp-bridge.sh` (which loads `SCL_*` live from Google Secret Manager or shell env and derives the bearer token in memory):

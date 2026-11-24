@@ -24,6 +24,7 @@ for script in \
   scripts/send-and-wait.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
+  templates/railway-worker/cc-launch \
   templates/railway-worker/claude-hook.mjs; do
   if [ ! -x "${script}" ]; then
     echo "ERROR: ${script} is not executable. Run: chmod +x ${script} && git update-index --chmod=+x ${script}" >&2
@@ -46,7 +47,8 @@ bash -n \
   scripts/wait-for-claude.sh \
   scripts/send-and-wait.sh \
   scripts/validate.sh \
-  templates/railway-worker/entrypoint.sh
+  templates/railway-worker/entrypoint.sh \
+  templates/railway-worker/cc-launch
 
 echo "4. Checking Node.js syntax on orchestration-control.mjs, gateway.mjs, claude-hook.mjs, and gsm-fetch.mjs..."
 node --check templates/railway-worker/orchestration-control.mjs
@@ -279,6 +281,7 @@ process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
 process.env.CLAUDE_STATE_FILE = stateFile;
 process.env.ORCHESTRATION_LOCK_FILE = path.join(tmpDir, 'orchestration-lock.json');
 process.env.AG_TICKET_FILE = path.join(tmpDir, 'ag-tickets.json');
+process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
 
 const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 const { server } = await import('./templates/railway-worker/gateway.mjs');
@@ -389,6 +392,7 @@ process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
 process.env.CLAUDE_STATE_FILE = stateFile;
 process.env.ORCHESTRATION_LOCK_FILE = path.join(tmpDir, 'orchestration-lock.json');
 process.env.AG_TICKET_FILE = path.join(tmpDir, 'ag-tickets.json');
+process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
 
 const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 
@@ -747,6 +751,7 @@ process.env.PROJECT_SLUG = 'demo-barge';
 process.env.CLAUDE_STATE_FILE = stateFile;
 process.env.ORCHESTRATION_LOCK_FILE = lockFile;
 process.env.AG_TICKET_FILE = ticketFile;
+process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
 
 let tmuxWriteCount = 0;
 let tmuxReadCount = 0;
@@ -930,6 +935,98 @@ try {
   server.close();
   mockTmux.close();
   fs.rmSync(sessionFile, { force: true });
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
+
+echo "16. Testing persistent lastSessionId across restarts and cc-launch --resume helper..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-test-'));
+const workspaceDir = path.join(tmpDir, 'workspace');
+const nexusDir = path.join(workspaceDir, 'corhub', 'nexus');
+const configDir = path.join(workspaceDir, '.config', 'claude');
+const stateFile = path.join(tmpDir, 'claude-state.json');
+const lockFile = path.join(configDir, 'orchestration-lock.json');
+const lastSessionFile = path.join(configDir, 'last-session.json');
+const mockClaude = path.join(tmpDir, 'mock-claude');
+
+fs.mkdirSync(nexusDir, { recursive: true });
+fs.mkdirSync(configDir, { recursive: true });
+fs.writeFileSync(
+  mockClaude,
+  '#!/bin/sh\nprintf "%s|%s\\n" "$(pwd -P)" "$*"\n',
+  { mode: 0o755 }
+);
+
+process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
+process.env.PROJECT_SLUG = 'demo-resume';
+process.env.CLAUDE_STATE_FILE = stateFile;
+process.env.ORCHESTRATION_LOCK_FILE = lockFile;
+process.env.CLAUDE_LAST_SESSION_FILE = lastSessionFile;
+
+const { processHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
+const { server } = await import('./templates/railway-worker/gateway.mjs');
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const realNexusDir = fs.realpathSync(nexusDir);
+
+try {
+  // 1. Brand-new worker (no last-session.json): cc-launch starts plain `claude` in corhub/nexus
+  const freshBoot = spawnSync('./templates/railway-worker/cc-launch', [], {
+    encoding: 'utf8',
+    env: { ...process.env, WORKSPACE_DIR: workspaceDir, CLAUDE_CONFIG_DIR: configDir, CLAUDE_LAST_SESSION_FILE: lastSessionFile, CLAUDE_BIN: mockClaude },
+  });
+  assert.equal(freshBoot.status, 0);
+  assert.equal(freshBoot.stdout.trim(), `${realNexusDir}|`);
+
+  // 2. Hook records session_id persistently in last-session.json
+  const turn = processHookPayload({ hook_event_name: 'Stop', session_id: 'sess_restart_42', cwd: nexusDir, last_assistant_message: 'Ready.' });
+  assert.equal(turn.state.lastSessionId, 'sess_restart_42');
+  assert.equal(fs.existsSync(lastSessionFile), true);
+
+  // 3. Simulate container restart by deleting ephemeral /tmp/claude-state.json
+  fs.rmSync(stateFile, { force: true });
+
+  const stRes = await fetch(`${base}/claude-state`, {
+    headers: { Authorization: 'Bearer test-secret-token-12345' },
+  });
+  assert.equal(stRes.status, 200);
+  const st = await stRes.json();
+  assert.equal(st.state, 'unknown');
+  assert.equal(st.lastSessionId, 'sess_restart_42');
+
+  const ctrlRes = await fetch(`${base}/control`, {
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' },
+  });
+  assert.equal(ctrlRes.status, 200);
+  const ctrlHtml = await ctrlRes.text();
+  assert.ok(ctrlHtml.includes('claude --resume sess_restart_42'));
+
+  // 4. After restart: cc-launch auto-resumes `claude --resume sess_restart_42`
+  const resumed = spawnSync('./templates/railway-worker/cc-launch', [], {
+    encoding: 'utf8',
+    env: { ...process.env, WORKSPACE_DIR: workspaceDir, CLAUDE_CONFIG_DIR: configDir, CLAUDE_LAST_SESSION_FILE: lastSessionFile, CLAUDE_BIN: mockClaude },
+  });
+  assert.equal(resumed.status, 0);
+  assert.equal(resumed.stdout.trim(), `${realNexusDir}|--resume sess_restart_42`);
+
+  // 5. Explicit `cc-launch --fresh` starts a brand-new session even when last-session.json exists
+  const explicitFresh = spawnSync('./templates/railway-worker/cc-launch', ['--fresh'], {
+    encoding: 'utf8',
+    env: { ...process.env, WORKSPACE_DIR: workspaceDir, CLAUDE_CONFIG_DIR: configDir, CLAUDE_LAST_SESSION_FILE: lastSessionFile, CLAUDE_BIN: mockClaude },
+  });
+  assert.equal(explicitFresh.status, 0);
+  assert.equal(explicitFresh.stdout.trim(), `${realNexusDir}|`);
+
+  console.log('Persistent lastSessionId & cc-launch --resume tests passed!');
+} finally {
+  server.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 NODE_EOF

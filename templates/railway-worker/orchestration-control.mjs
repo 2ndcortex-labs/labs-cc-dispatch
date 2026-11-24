@@ -18,6 +18,15 @@ export function getOrchestrationLockFile() {
   return path.join(configDir, 'orchestration-lock.json');
 }
 
+export function getLastSessionFile() {
+  if (process.env.CLAUDE_LAST_SESSION_FILE) {
+    return process.env.CLAUDE_LAST_SESSION_FILE;
+  }
+  const configDir = process.env.CLAUDE_CONFIG_DIR
+    || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'claude');
+  return path.join(configDir, 'last-session.json');
+}
+
 export function getAgTicketFile() {
   return process.env.AG_TICKET_FILE || '/tmp/ag-prompt-tickets.json';
 }
@@ -82,17 +91,51 @@ export function readRawClaudeState(stateFile = getClaudeStateFile()) {
   return { state: 'unknown', seq: 0 };
 }
 
+export function readLastSession(lastSessionFile = getLastSessionFile()) {
+  try {
+    const raw = fs.readFileSync(lastSessionFile, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const sid = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
+      return {
+        sessionId: /^[A-Za-z0-9._-]+$/.test(sid) ? sid : '',
+        cwd: typeof parsed.cwd === 'string' ? parsed.cwd : '',
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      };
+    }
+  } catch {
+    // No persistent session recorded yet
+  }
+  return { sessionId: '', cwd: '', updatedAt: '' };
+}
+
+export function writeLastSession(
+  { sessionId = '', cwd = '', updatedAt = new Date().toISOString() } = {},
+  lastSessionFile = getLastSessionFile()
+) {
+  const sid = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!sid || !/^[A-Za-z0-9._-]+$/.test(sid)) return null;
+  const record = { sessionId: sid, cwd: String(cwd || ''), updatedAt };
+  writeAtomicJson(lastSessionFile, record);
+  return record;
+}
+
 export function readMergedClaudeState(
   stateFile = getClaudeStateFile(),
-  lockFile = getOrchestrationLockFile()
+  lockFile = getOrchestrationLockFile(),
+  lastSessionFile = getLastSessionFile()
 ) {
   const st = readRawClaudeState(stateFile);
   const lock = readOrchestrationLock(lockFile);
+  const lastSession = readLastSession(lastSessionFile);
   const claudeActivity = st.claudeActivity || (st.state === 'paused_by_human' ? 'idle' : st.state || 'unknown');
+  const lastSessionId = st.sessionId || lastSession.sessionId || '';
   return {
     ...st,
     claudeActivity,
     state: lock.paused ? 'paused_by_human' : (st.state === 'paused_by_human' ? claudeActivity : (st.state || 'unknown')),
+    lastSessionId,
+    lastSessionUpdatedAt: lastSession.updatedAt || st.updatedAt || '',
     orchestrationPaused: lock.paused,
     pausedAt: lock.pausedAt,
     pausedReason: lock.pausedReason,
