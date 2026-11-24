@@ -9,7 +9,8 @@ fi
 PROJECT_SLUG="${1:?Usage: mcp-call.sh [--org <org>] <project-slug> <tmux|files> <method> [params-json]}"
 SERVICE="${2:?Usage: mcp-call.sh [--org <org>] <project-slug> <tmux|files> <method> [params-json]}"
 METHOD="${3:?Usage: mcp-call.sh [--org <org>] <project-slug> <tmux|files> <method> [params-json]}"
-PARAMS_JSON="${4:-{}}"
+PARAMS_JSON="${4-}"
+[ -n "${PARAMS_JSON}" ] || PARAMS_JSON="{}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
