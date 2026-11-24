@@ -2,7 +2,7 @@
 set -euo pipefail
 
 export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
-RAILWAY_VERSION="${RAILWAY_VERSION:-4.3.0}"
+RAILWAY_VERSION="${RAILWAY_VERSION:-5.75.0}"
 
 if command -v railway >/dev/null 2>&1; then
   echo "railway CLI already installed: $(railway --version)"

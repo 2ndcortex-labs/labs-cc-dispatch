@@ -132,7 +132,7 @@ When a Codex Cloud container boots (or when the Setup Agent initializes the envi
 
 What `./scripts/cce-init.sh` does automatically during environment setup:
 - Verifies the native Node.js runtime (`>=22` required; Node 22 and Node 24 are natively supported without extra `npm` runtime installs).
-- Installs the pinned `@railway/cli` (`v4.3.0`) binary outside the git checkout (`~/.local/bin` or `/workspace/.onboarding/bin`) and persists `PATH` in `~/.bashrc`, `~/.profile`, and (on macOS) `~/.zshrc` so the git worktree remains 100% clean.
+- Installs the pinned `@railway/cli` (`v5.75.0`) binary outside the git checkout (`~/.local/bin` or `/workspace/.onboarding/bin`) and persists `PATH` in `~/.bashrc`, `~/.profile`, and (on macOS) `~/.zshrc` so the git worktree remains 100% clean.
 - Runs `./scripts/validate.sh` to verify executable script permissions (`100755`), Bash/Node syntax, `gateway.mjs` HTTP/WebSocket auth routing smoke tests, deterministic token derivation, `load-env.sh`, and `mcp-config.sh`.
 - Checks Shared Cloud Environment, Google Secret Manager, or Personal Vault readiness.
 
@@ -173,7 +173,7 @@ Must be saved as **`Environment variables`** (never `Network secrets`, which inj
 - `scripts/org-setup-gsm.sh [org] [gcp-project]` — Interactive local terminal wizard that sets up an org's `gcloud` config, Secret Manager secrets (hidden input, zero disk writes), org profile, and verification.
 - `scripts/gsm-fetch.mjs` — Zero-dependency Node.js REST fetcher for Google Cloud Secret Manager (lets Codex Cloud or minimal containers share Secret Manager without installing `gcloud`).
 - `scripts/cce-init.sh` — Idempotent environment setup, cross-platform (macOS + Linux) Railway CLI installer trigger, validator runner, and secret pre-flight checker (`--mode setup|check|operate|bootstrap`).
-- `scripts/install-railway-cli.sh` — Installs pinned Railway CLI (`v4.3.0`) for macOS (`apple-darwin`) or Linux (`linux-musl`) outside the git checkout.
+- `scripts/install-railway-cli.sh` — Installs pinned Railway CLI (`v5.75.0`) for macOS (`apple-darwin`) or Linux (`linux-musl`) outside the git checkout.
 - `scripts/derive-token.sh <project-slug>` — Derives the deterministic HMAC-SHA256 bearer token for `<project-slug>`.
 - `scripts/provision-cf-tunnel.sh <project-slug>` — Idempotently creates/updates Cloudflare Tunnel `rw-<project-slug>` and DNS CNAME `<project-slug>.<SCL_CF_DOMAIN>`.
 - `scripts/mcp-call.sh <project-slug> <tmux|files> <method> [json]` — Single-shot MCP JSON-RPC client over SSE.

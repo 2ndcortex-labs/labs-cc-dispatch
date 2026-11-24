@@ -18,7 +18,7 @@ This repository supports both **Antigravity / Gemini CLI** (using Google Cloud S
 
    This single script automatically handles the entire onboarding pipeline:
    - Verifies the native Node.js runtime (`>=22` required; Node 22 and Node 24 are natively supported—NEVER install a separate `node@22` package via `npm`).
-   - Installs the pinned `@railway/cli` (`v4.3.0`) binary outside the git checkout (`~/.local/bin` or `/workspace/.onboarding/bin`) and persists `PATH` in `~/.bashrc` and `~/.profile`.
+   - Installs the pinned `@railway/cli` (`v5.75.0`) binary outside the git checkout (`~/.local/bin` or `/workspace/.onboarding/bin`) and persists `PATH` in `~/.bashrc` and `~/.profile`.
    - Runs `./scripts/validate.sh` to verify executable script permissions, Bash/Node syntax, `gateway.mjs` authentication/routing smoke tests, and deterministic HMAC token derivation.
    - Performs a read-only readiness check of Shared Cloud Environment and Personal Vault variables.
 
@@ -143,16 +143,16 @@ Use this workflow when the user asks to create, spin up, or bootstrap a new `<pr
        cp -R templates/railway-worker/. "${STAGE_DIR}/"
        pushd "${STAGE_DIR}" >/dev/null
 
+       # If your Railway account has multiple workspaces, pass --workspace "<workspace-id-or-name>"
        railway init --name "rw-${PROJECT_SLUG}"
-       railway add --service "worker"
-       railway service "worker"
-       railway volume add --mount-path /workspace
+       railway add --service "worker" --variables "PROJECT_SLUG=${PROJECT_SLUG}" --json
+       railway service link "worker" 2>/dev/null || railway service "worker"
+       railway volume add --mount-path /workspace --json
 
-       railway variables --set \
-         "PROJECT_SLUG=${PROJECT_SLUG}" \
+       railway variable set --skip-deploys \
          "MCP_BEARER_TOKEN=${WORKER_TOKEN}" \
          "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" \
-         "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}"
+         "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}" >/dev/null
 
        railway up --detach
        popd >/dev/null

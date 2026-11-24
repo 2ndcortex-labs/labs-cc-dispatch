@@ -11,7 +11,7 @@ Per `corhub` (`README.md` / `CLAUDE.md`), the Claude Code session launched insid
   - The repository name **must begin with `nexus-`** (e.g., `nexus-<project-slug>`).
   - For a **new project**: default branch `main` holding **only `README.md`** (tick *"Add a README file"*, leave `.gitignore` and licence at None). **An empty repository is refused.**
   - For an **existing project**: default branch `main` already holding `CLAUDE.md`, `.gitignore`, `roadwork/`, and `docs/`.
-- **Interactive GitHub Auth (No Shared PAT in Codex Cloud):** Do not inject a GitHub PAT into `railway variables --set`. Inside the worker container, `gh` is pre-installed and credentials persist on `/workspace/.config`; the human authenticates interactively via `/workspace/corhub/bin/corhub-github-auth` in `/terminal` when prompted.
+- **Interactive GitHub Auth (No Shared PAT in Codex Cloud):** Do not inject a GitHub PAT into `railway variable set`. Inside the worker container, `gh` is pre-installed and credentials persist on `/workspace/.config`; the human authenticates interactively via `/workspace/corhub/bin/corhub-github-auth` in `/terminal` when prompted.
 - **Step 0a — Confirm `<project-slug>`:** If `<project-slug>` is not yet known, ask the user for it first (lowercase letters, numbers, and hyphens).
 - **Step 0b — Resolve `nexus-<project-slug>` Repo (Check GitHub Access First):**
   - If the user already provided the `nexus-<project-slug>` GitHub repository URL, export `NEXUS_GIT_REMOTE="<url>"` so it is persisted in `/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env` for Step 4.
@@ -42,16 +42,16 @@ Always stage `templates/railway-worker/` in a temporary directory so the orchest
     pushd "${STAGE_DIR}" >/dev/null
 
     export RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}"
+    # If your Railway account has multiple workspaces, pass --workspace "<workspace-id-or-name>"
     railway init --name "rw-${PROJECT_SLUG}"
-    railway add --service "worker"
-    railway service "worker"
-    railway volume add --mount-path /workspace
+    railway add --service "worker" --variables "PROJECT_SLUG=${PROJECT_SLUG}" --json
+    railway service link "worker" 2>/dev/null || railway service "worker"
+    railway volume add --mount-path /workspace --json
 
-    railway variables --set \
-      "PROJECT_SLUG=${PROJECT_SLUG}" \
+    railway variable set --skip-deploys \
       "MCP_BEARER_TOKEN=${WORKER_TOKEN}" \
       "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" \
-      "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}"
+      "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}" >/dev/null
 
     railway up --detach
     popd >/dev/null
