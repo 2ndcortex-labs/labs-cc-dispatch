@@ -71,9 +71,9 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
    - **Interactive GitHub Auth (NEVER paste tokens into chat or Claude Code — use the `/github-auth` browser page!):**
      Whenever `corhub` halts at credential check (first-run `nexus-<project-slug>` login, or later when adding a private repo under another GitHub owner), guide the user step-by-step using the worker's password-masked **`/github-auth`** web page (no terminal window or `Ctrl-b c` needed!):
 
-     **Case A — Primary `nexus-<project-slug>` login (first-run initialization):**
-     Give the user these exact steps (filling in real `<owner>`, `<project-slug>`, and `https://${WORKER_HOST}/github-auth`):
-     1. **Create a Fine-Grained GitHub Token:**
+     **Case A — Granting worker `<project-slug>` primary access to `<owner>/nexus-<project-slug>` (first-run initialization):**
+     Give the user these exact steps (filling in real `<owner>`, `<project-slug>`, and the pre-filled link):
+     1. **Create a Fine-Grained GitHub Token scoped ONLY to `<owner>/nexus-<project-slug>`:**
         - Open https://github.com/settings/personal-access-tokens/new
         - **Token name:** `corhub-nexus-<project-slug>`
         - **Resource owner:** `<owner>` (e.g. `2ndcortex-labs`)
@@ -81,18 +81,21 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
         - **Repository access:** Choose **Only select repositories** → select **`<owner>/nexus-<project-slug>`**
         - **Repository permissions:** Set **Contents** → **Read and write** *(Metadata: Read-only is auto-selected)*
         - Click **Generate token** and copy the `github_pat_...` token *(never paste it into chat)*.
-     2. **Connect it via the worker's web page:**
-        - Open **`https://${WORKER_HOST}/github-auth`** in your browser (Cloudflare Access will authenticate you).
-        - Paste the token into the masked **GitHub Fine-Grained Token** box, leave **Repository URL** blank, and click **Save GitHub Token**.
-        - Wait for the badge to turn **GitHub Connected** and the green confirmation banner to appear.
+     2. **Grant `<project-slug>` access via its pre-filled repo-access page:**
+        - Open **`https://${WORKER_HOST}/github-auth?mode=primary&purpose=nexus&repo=https://github.com/<owner>/nexus-<project-slug>`** in your browser (Cloudflare Access will verify your login).
+        - Confirm the page shows **Worker: `<project-slug>`** and **Repo: `<owner>/nexus-<project-slug>`**, paste the token into the masked **GitHub Fine-Grained Token** box, and click **Grant `<project-slug>` access to `<owner>/nexus-<project-slug>`**.
+        - Wait for the green banner confirming **`Worker '<project-slug>' now has verified access to <owner>/nexus-<project-slug>`**.
      3. **Come back here and say `done`** — then send `done` to Claude Code via `./scripts/send-and-wait.sh "${PROJECT_SLUG}" "done"` so initialization continues automatically.
 
-     **Case B — Target or private Reference repo under the SAME GitHub owner:**
-     - Tell the user to open their existing fine-grained token on GitHub (**Settings → Developer settings → Personal access tokens → Fine-grained tokens → Edit**), add the new repo under **Repository access**, and save. **No re-entry on `/github-auth` is needed**—just say `done`!
+     **Case B — Granting `<project-slug>` access to a Target or private Reference repo under the SAME GitHub owner:**
+     - Tell the user to open their existing fine-grained token on GitHub (**Settings → Developer settings → Personal access tokens → Fine-grained tokens → Edit**), add `<owner>/<repo>` under **Repository access**, and save. **No re-entry on `/github-auth` is needed**—just say `done`!
 
-     **Case C — Target or private Reference repo under a DIFFERENT GitHub owner:**
+     **Case C — Granting `<project-slug>` access to a Target or private Reference repo under a DIFFERENT GitHub owner:**
      1. Guide the user to create a fine-grained token at https://github.com/settings/personal-access-tokens/new with **Resource owner** set to `<other-owner>`, **Repository access** limited to `<other-owner>/<repo>`, and **Contents** set to **Read and write** (for a Target Repo) or **Read-only** (for a Reference Repo).
-     2. Give them the **pre-filled link**: **`https://${WORKER_HOST}/github-auth?repo=<plain-repo-url>`** — they paste the token into the masked box, click **Save GitHub Token**, wait for the green confirmation banner, and say `done`.
+     2. Give them the **pre-filled link**:
+        - Target repo: **`https://${WORKER_HOST}/github-auth?mode=owner&purpose=target&repo=<plain-repo-url>`**
+        - Reference repo: **`https://${WORKER_HOST}/github-auth?mode=owner&purpose=reference&repo=<plain-repo-url>`**
+        They confirm the worker & repo pills, paste the token, click **Grant `<project-slug>` access to `<other-owner>/<repo>`**, wait for the green verified banner, and say `done`.
 
      *(Optional CLI fallback: the user can still open `https://${WORKER_HOST}/terminal`, press `Ctrl-b c`, and run `/workspace/corhub/bin/corhub-github-auth` if they prefer a terminal.)*
    - **Target & Reference Repos:** After `nexus/` initializes, `corhub` notes the `"Terse bullets"` output style and prompts to add a **Target Repository** (`/corhub-target-repo-setup`, which also runs `git push --dry-run` to verify write access) and any **Reference Repositories** (`/corhub-reference-repo-setup`, read-only clones under `/workspace/reference/`).

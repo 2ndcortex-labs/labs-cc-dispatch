@@ -115,7 +115,7 @@ Use this workflow whenever the user names an existing `<project-slug>` or asks t
    **Remote Endpoints on `${WORKER_URL}`:**
    - **Tmux MCP (`${WORKER_URL}/tmux`):** Supergateway SSE/JSON-RPC endpoint connected to the worker's persistent `claude-work` tmux session rooted at `/workspace`. Use this to run `claude`, `git`, test suites, builds, and shell commands inside the Railway container.
    - **Filesystem MCP (`${WORKER_URL}/files`):** Supergateway SSE/JSON-RPC endpoint rooted at `/workspace`. Use this to inspect, read, create, and edit files directly on the persistent Railway volume.
-   - **GitHub Auth Web Page (`${WORKER_URL}/github-auth`):** Password-masked browser form (protected by Cloudflare Access) where the human pastes a Fine-Grained GitHub PAT directly into the worker's persistent `/workspace/.config` store without opening `/terminal` or pasting tokens in chat (supports `?repo=<url>` for additional GitHub owners).
+   - **GitHub Repo Access Web Page (`${WORKER_URL}/github-auth`):** Password-masked browser form (protected by Cloudflare Access) where the human grants this specific worker scoped Fine-Grained GitHub PAT access to a specific repository—stored privately on `/workspace/.config` and verified via `git ls-remote`, without opening `/terminal` or pasting tokens in chat (supports `?mode=primary|owner&purpose=nexus|target|reference&repo=<url>`).
    - **Human Web Terminal (`${WORKER_URL}/terminal`):** Browser `ttyd` interface attached to the live `claude-work` tmux session. Provide this URL to the user whenever they want to watch or interact with the terminal directly (also available as a fallback for `/workspace/corhub/bin/corhub-github-auth` in a second tmux window via `Ctrl-b c`).
 
 ---

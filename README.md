@@ -41,13 +41,13 @@ Each `<project-slug>` worker container runs `entrypoint.sh`, which launches four
 | `https://<slug>.<SCL_CF_DOMAIN>/tmux` | `127.0.0.1:8001` | Supergateway + `tmux-mcp` (`claude-work` session) | CF Access + `Authorization: Bearer <PROJECT_TOKEN>` |
 | `https://<slug>.<SCL_CF_DOMAIN>/files` | `127.0.0.1:8002` | Supergateway + `@modelcontextprotocol/server-filesystem` (`/workspace`) | CF Access + `Authorization: Bearer <PROJECT_TOKEN>` |
 | `https://<slug>.<SCL_CF_DOMAIN>/terminal` | `127.0.0.1:7681` | `ttyd` live browser terminal (`claude-work` session, tab titled `<slug>`) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
-| `https://<slug>.<SCL_CF_DOMAIN>/github-auth` | `127.0.0.1:8080` | `gateway.mjs` password-masked GitHub Fine-Grained PAT form (`GET`/`POST`, supports `?repo=<url>` for extra owners) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
+| `https://<slug>.<SCL_CF_DOMAIN>/github-auth` | `127.0.0.1:8080` | `gateway.mjs` password-masked worker-to-repo Fine-Grained PAT form (`GET`/`POST`, supports `?mode=primary\|owner&purpose=nexus\|target\|reference&repo=<url>`) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
 
 *Note: `railway domain` is never used. The container has no public Railway URL; all traffic enters exclusively through the Cloudflare Tunnel.*
 
 ### Worker First-Boot Setup & GitHub Auth (`corhub` Alignment)
 - On first boot of an empty `/workspace` volume, `entrypoint.sh` clones `2ndcortex-labs/corhub` to `/workspace/corhub`, copies `skeleton/beacon/CLAUDE.md` to `/workspace/CLAUDE.md`, copies `skeleton/settings/settings.local.json` to `/workspace/corhub/.claude/settings.local.json`, and writes a 7-check verification report to `/workspace/.corhub-instance-report.txt`.
-- **Per-Project / Per-Owner GitHub Auth:** The worker image includes `gh` (GitHub CLI) and persists `XDG_CONFIG_HOME=/workspace/.config` and `GIT_CONFIG_GLOBAL=/workspace/.config/git/config` on the `/workspace` volume. No shared GitHub PAT is stored in Codex Cloud or injected via `railway variables`; instead, the human Operator authenticates per-project and per-owner interactively in a second tmux window via `/terminal` using `/workspace/corhub/bin/corhub-github-auth`.
+- **Per-Project / Per-Owner GitHub Auth:** The worker image includes `gh` (GitHub CLI) and persists `XDG_CONFIG_HOME=/workspace/.config` and `GIT_CONFIG_GLOBAL=/workspace/.config/git/config` on the `/workspace` volume. No shared GitHub PAT is stored in Codex Cloud or injected via `railway variables`; instead, the human Operator grants each worker scoped repository access via its Cloudflare Access-protected `/github-auth` web form (with `?mode=primary|owner&purpose=nexus|target|reference&repo=<url>` pre-fill and immediate `git ls-remote` verification), or via `/workspace/corhub/bin/corhub-github-auth` in `/terminal` as a CLI fallback.
 
 ---
 

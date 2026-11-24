@@ -151,39 +151,68 @@ function getGitHubStatusSummary() {
     : { status: 1, stdout: '', stderr: '' };
   const ghOk = ghRes.status === 0;
   const hookOk = hookRes.status === 0;
+  const combined = `${ghRes.stdout || ''}\n${ghRes.stderr || ''}`;
+  const acctMatch = combined.match(/account\s+([A-Za-z0-9_.-]+)/i);
   return {
     connected: ghOk && hookOk,
     ghLoggedIn: ghOk,
     gitHookedUp: hookOk,
+    account: acctMatch ? acctMatch[1] : '',
   };
 }
 
-function renderGitHubAuthPage(prefillRepo = '') {
+function renderGitHubAuthPage(prefillRepo = '', rawMode = '', rawPurpose = '') {
   const slug = process.env.PROJECT_SLUG || 'claude-worker';
   const status = getGitHubStatusSummary();
+  const parsedRepo = prefillRepo ? parseGitHubRepoUrl(prefillRepo) : null;
+  const repoLabel = parsedRepo ? `${parsedRepo.owner}/${parsedRepo.repo}` : '';
+  const mode = rawMode === 'owner' || rawMode === 'primary'
+    ? rawMode
+    : (parsedRepo && !parsedRepo.repo.startsWith('nexus-') ? 'owner' : 'primary');
+  const purpose = rawPurpose === 'target' || rawPurpose === 'reference' || rawPurpose === 'nexus'
+    ? rawPurpose
+    : (mode === 'primary' ? 'nexus' : 'target');
+
+  const badgeText = status.connected
+    ? (status.account ? `Primary Token Active (${status.account})` : 'Primary Token Active')
+    : 'No Primary Token Saved';
   const statusBadge = status.connected
-    ? '<span id="status-badge" class="badge ok">GitHub Connected</span>'
-    : '<span id="status-badge" class="badge warn">Not Connected Yet</span>';
+    ? `<span id="status-badge" class="badge ok">${escapeHtml(badgeText)}</span>`
+    : `<span id="status-badge" class="badge warn">${escapeHtml(badgeText)}</span>`;
+
+  const scopeLabel = purpose === 'reference' ? 'read-only access' : 'read/write access';
+  const headingText = repoLabel
+    ? `Grant ${slug} access to ${repoLabel}`
+    : `Grant ${slug} GitHub repository access`;
+  const introHtml = repoLabel
+    ? `Paste a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub Fine-Grained Token</a> to grant Claude Code worker <strong>${escapeHtml(slug)}</strong> scoped ${escapeHtml(scopeLabel)} to <strong>${escapeHtml(repoLabel)}</strong>. Stored only on this worker's private disk—never logged, shared with other workers, or placed in chat.`
+    : `Paste a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub Fine-Grained Token</a> to grant Claude Code worker <strong>${escapeHtml(slug)}</strong> scoped access to a specific GitHub repository. Stored only on this worker's private disk—never logged, shared with other workers, or placed in chat.`;
+  const buttonLabel = repoLabel
+    ? `Grant ${slug} access to ${repoLabel}`
+    : `Save Scoped Token for ${slug}`;
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(slug)} — GitHub Auth</title>
+  <title>${escapeHtml(slug)} — Repo Access${repoLabel ? ` (${escapeHtml(repoLabel)})` : ''}</title>
   <style>
     :root { color-scheme: dark; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0d1117; color: #e6edf3; margin: 0; padding: 32px 16px; display: flex; justify-content: center; }
-    .card { width: 100%; max-width: 540px; background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 24px 28px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
-    h1 { font-size: 20px; margin: 0 0 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .card { width: 100%; max-width: 560px; background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 24px 28px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+    h1 { font-size: 19px; margin: 0 0 10px; line-height: 1.35; }
+    .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
     .badge { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
     .badge.ok { background: #1f6feb33; color: #58a6ff; border: 1px solid #1f6feb; }
     .badge.warn { background: #d2992233; color: #e3b341; border: 1px solid #d29922; }
+    .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; }
     p, li { font-size: 14px; line-height: 1.5; color: #9da7b3; }
+    strong { color: #e6edf3; }
     a { color: #58a6ff; }
     label { display: block; font-size: 13px; font-weight: 600; margin: 16px 0 6px; color: #e6edf3; }
-    input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #30363d; background: #0d1117; color: #e6edf3; font-size: 14px; }
-    input:focus { outline: none; border-color: #58a6ff; }
+    input, select { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #30363d; background: #0d1117; color: #e6edf3; font-size: 14px; }
+    input:focus, select:focus { outline: none; border-color: #58a6ff; }
     .hint { font-size: 12px; color: #8b949e; margin-top: 4px; }
     button { margin-top: 20px; width: 100%; padding: 11px 16px; border-radius: 8px; border: none; background: #238636; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
     button:hover { background: #2ea043; }
@@ -195,37 +224,51 @@ function renderGitHubAuthPage(prefillRepo = '') {
 </head>
 <body>
   <main class="card">
-    <h1>${escapeHtml(slug)} — GitHub Auth ${statusBadge}</h1>
-    <p>Submit a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub Fine-Grained Personal Access Token</a> directly to this worker's persistent store. The token is never echoed, logged, or placed in chat.</p>
+    <h1>${escapeHtml(headingText)}</h1>
+    <div class="meta">
+      <span class="pill">Worker: ${escapeHtml(slug)}</span>
+      ${repoLabel ? `<span class="pill">Repo: ${escapeHtml(repoLabel)}</span>` : ''}
+      ${statusBadge}
+    </div>
+    <p>${introHtml}</p>
     <form id="auth-form">
+      <label for="mode">Access Scope</label>
+      <select id="mode" name="mode">
+        <option value="primary"${mode === 'primary' ? ' selected' : ''}>Primary project token (nexus-${escapeHtml(slug)} &amp; same-owner repos)</option>
+        <option value="owner"${mode === 'owner' ? ' selected' : ''}>Additional GitHub owner token (target or private reference repo)</option>
+      </select>
+
+      <label for="repoUrl">Target Repository URL${mode === 'primary' ? ' (optional — verifies access to this exact repo)' : ' (required for additional owner)'}</label>
+      <input id="repoUrl" name="repoUrl" type="url" autocomplete="off" value="${escapeHtml(prefillRepo)}" placeholder="https://github.com/owner/nexus-${escapeHtml(slug)}" />
+      <div class="hint">When filled in, this worker immediately verifies the token can access that exact repository.</div>
+
       <label for="token">GitHub Fine-Grained Token</label>
       <input id="token" name="token" type="password" autocomplete="off" required placeholder="github_pat_..." />
-      <div class="hint">Scoped to your repository (Contents: Read and write for nexus/target repos; Read-only for reference repos).</div>
+      <div class="hint">Never shown or logged. Contents: Read &amp; write for nexus/target repos; Read-only for reference repos.</div>
 
-      <label for="repoUrl">Repository URL (optional — only for a different GitHub owner)</label>
-      <input id="repoUrl" name="repoUrl" type="url" autocomplete="off" value="${escapeHtml(prefillRepo)}" placeholder="Leave blank for primary nexus-${escapeHtml(slug)} login" />
-      <div class="hint">Leave blank for the project's primary GitHub owner. Fill in only when adding a repo under a second owner.</div>
-
-      <button id="submit-btn" type="submit">Save GitHub Token</button>
+      <button id="submit-btn" type="submit">${escapeHtml(buttonLabel)}</button>
     </form>
     <div id="result" role="status"></div>
   </main>
   <script>
     const form = document.getElementById('auth-form');
+    const modeEl = document.getElementById('mode');
     const tokenEl = document.getElementById('token');
     const repoEl = document.getElementById('repoUrl');
     const btn = document.getElementById('submit-btn');
     const badgeEl = document.getElementById('status-badge');
     const resultEl = document.getElementById('result');
+    const defaultBtnLabel = btn.textContent;
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const token = tokenEl.value.trim();
       const repoUrl = repoEl.value.trim();
+      const mode = modeEl.value;
       if (!token) return;
 
       btn.disabled = true;
-      btn.textContent = 'Verifying & Saving Token...';
+      btn.textContent = repoUrl ? 'Verifying repo access & saving token...' : 'Verifying & saving token...';
       resultEl.className = '';
       resultEl.textContent = '';
       tokenEl.value = '';
@@ -234,26 +277,26 @@ function renderGitHubAuthPage(prefillRepo = '') {
         const res = await fetch(window.location.pathname, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-          body: JSON.stringify({ token, repoUrl }),
+          body: JSON.stringify({ token, repoUrl, mode }),
         });
         const data = await res.json().catch(() => ({ error: 'Unexpected server response' }));
         if (res.ok && data.ok) {
           resultEl.className = 'ok';
-          resultEl.textContent = '✓ ' + (data.message || 'Token saved and verified! Return to your session and say: done');
-          if (badgeEl) {
+          resultEl.textContent = '✓ ' + (data.message || 'Access verified and token saved! Return to your session and say: done');
+          if (badgeEl && data.mode === 'primary') {
             badgeEl.className = 'badge ok';
-            badgeEl.textContent = 'GitHub Connected';
+            badgeEl.textContent = data.repo ? 'Verified: ' + data.repo : 'Primary Token Active';
           }
         } else {
           resultEl.className = 'err';
-          resultEl.textContent = '✕ ' + (data.error || 'GitHub authentication failed.');
+          resultEl.textContent = '✕ ' + (data.error || 'Token verification failed.');
         }
       } catch (err) {
         resultEl.className = 'err';
         resultEl.textContent = '✕ Request failed: ' + (err && err.message ? err.message : err);
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Save GitHub Token';
+        btn.textContent = defaultBtnLabel;
       }
     });
   </script>
@@ -297,13 +340,25 @@ function handleGitHubAuthPost(req, res) {
 
     const token = typeof parsed.token === 'string' ? parsed.token.trim() : '';
     const repoUrl = typeof parsed.repoUrl === 'string' ? parsed.repoUrl.trim() : '';
+    const explicitMode = parsed.mode === 'primary' || parsed.mode === 'owner' ? parsed.mode : '';
+    const mode = explicitMode || (repoUrl ? 'owner' : 'primary');
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+
     if (!token) {
       return sendJson(400, { ok: false, error: 'Token is required' });
     }
 
     const { ghBin, gitBin, corhubAuthScript, credHelper } = getGitHubAuthPaths();
 
-    if (!repoUrl) {
+    if (mode === 'primary') {
+      const targetRepo = repoUrl ? parseGitHubRepoUrl(repoUrl) : null;
+      if (repoUrl && !targetRepo) {
+        return sendJson(400, {
+          ok: false,
+          error: `That does not look like a GitHub repository URL: ${repoUrl}`,
+        });
+      }
+
       // Primary project owner login -> gh auth login --with-token + corhub-github-auth --hookup
       const loginRes = spawnSync(ghBin, ['auth', 'login', '--with-token'], {
         input: `${token}\n`,
@@ -313,7 +368,7 @@ function handleGitHubAuthPost(req, res) {
       if (loginRes.status !== 0) {
         return sendJson(422, {
           ok: false,
-          error: 'GitHub did not accept the token. Check the token and try again.',
+          error: `GitHub rejected this token for worker '${slug}'. Check that you copied the full github_pat_... value and try again.`,
         });
       }
 
@@ -325,19 +380,50 @@ function handleGitHubAuthPost(req, res) {
         if (hookRes.status !== 0) {
           return sendJson(500, {
             ok: false,
-            error: 'Logged in to gh, but corhub-github-auth --hookup failed.',
+            error: `Token was accepted by GitHub, but connecting git credentials on worker '${slug}' (--hookup) failed.`,
           });
         }
+      }
+
+      // If a target repo URL was provided, immediately verify access to that exact repository
+      if (targetRepo) {
+        const repoSlug = `${targetRepo.owner}/${targetRepo.repo}`;
+        const verifyUrl = `https://github.com/${repoSlug}.git`;
+        const verifyRes = spawnSync(gitBin, ['ls-remote', verifyUrl], {
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+          encoding: 'utf8',
+          timeout: 20000,
+        });
+        if (verifyRes.status !== 0) {
+          return sendJson(422, {
+            ok: false,
+            error: `Token was accepted by GitHub, but worker '${slug}' could NOT access ${repoSlug}. Check Resource owner (${targetRepo.owner}) and Repository access (${repoSlug}) on GitHub, then try again.`,
+          });
+        }
+        return sendJson(200, {
+          ok: true,
+          mode: 'primary',
+          worker: slug,
+          repo: repoSlug,
+          message: `Worker '${slug}' now has verified access to ${repoSlug} (saved to this worker's private store). Return to your orchestration session and say: done`,
+        });
       }
 
       return sendJson(200, {
         ok: true,
         mode: 'primary',
-        message: 'Connected! Return to your orchestration session and say: done',
+        worker: slug,
+        message: `Primary GitHub token saved and verified on worker '${slug}'. Return to your orchestration session and say: done`,
       });
     }
 
     // Additional owner login -> corhub-github-auth --hookup + corhub-git-credential store + verify
+    if (!repoUrl) {
+      return sendJson(400, {
+        ok: false,
+        error: 'Target Repository URL is required when adding a token for an additional GitHub owner.',
+      });
+    }
     const targetRepo = parseGitHubRepoUrl(repoUrl);
     if (!targetRepo) {
       return sendJson(400, {
@@ -345,6 +431,7 @@ function handleGitHubAuthPost(req, res) {
         error: `That does not look like a GitHub repository URL: ${repoUrl}`,
       });
     }
+    const repoSlug = `${targetRepo.owner}/${targetRepo.repo}`;
 
     if (fs.existsSync(corhubAuthScript)) {
       const hookRes = spawnSync(corhubAuthScript, ['--hookup'], {
@@ -354,7 +441,7 @@ function handleGitHubAuthPost(req, res) {
       if (hookRes.status !== 0) {
         return sendJson(500, {
           ok: false,
-          error: 'corhub-github-auth --hookup failed (make sure primary GitHub login is completed first).',
+          error: `Connecting git credentials on worker '${slug}' failed (make sure the primary nexus-${slug} token is saved first).`,
         });
       }
     }
@@ -366,10 +453,10 @@ function handleGitHubAuthPost(req, res) {
       timeout: 15000,
     });
     if (storeRes.status !== 0) {
-      return sendJson(500, { ok: false, error: 'Failed to store per-owner credential.' });
+      return sendJson(500, { ok: false, error: `Failed to store credential for owner '${targetRepo.owner}' on worker '${slug}'.` });
     }
 
-    const verifyUrl = `https://corhub.${targetRepo.owner}@github.com/${targetRepo.owner}/${targetRepo.repo}.git`;
+    const verifyUrl = `https://corhub.${targetRepo.owner}@github.com/${repoSlug}.git`;
     const verifyRes = spawnSync(gitBin, ['ls-remote', verifyUrl], {
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       encoding: 'utf8',
@@ -380,16 +467,17 @@ function handleGitHubAuthPost(req, res) {
       spawnSync(credHelper, ['erase'], { input: erasePayload, encoding: 'utf8', timeout: 10000 });
       return sendJson(422, {
         ok: false,
-        error: `That token could not read ${targetRepo.owner}/${targetRepo.repo}, so it was not kept. Check Resource owner and Repository access.`,
+        error: `Worker '${slug}' could NOT read ${repoSlug} with that token, so it was not kept. Check Resource owner (${targetRepo.owner}) and Repository access (${repoSlug}).`,
       });
     }
 
     return sendJson(200, {
       ok: true,
       mode: 'owner',
+      worker: slug,
       owner: targetRepo.owner,
-      repo: `${targetRepo.owner}/${targetRepo.repo}`,
-      message: `Stored token for ${targetRepo.owner} (${targetRepo.owner}/${targetRepo.repo} verified). Return to your orchestration session and say: done`,
+      repo: repoSlug,
+      message: `Worker '${slug}' now has verified access to ${repoSlug} (saved under owner '${targetRepo.owner}'). Return to your orchestration session and say: done`,
     });
   });
 }
@@ -450,13 +538,15 @@ export const server = http.createServer((req, res) => {
   }
   if (req.method === 'GET' && urlObj.pathname === '/github-auth') {
     const prefillRepo = urlObj.searchParams.get('repo') || '';
+    const rawMode = urlObj.searchParams.get('mode') || '';
+    const rawPurpose = urlObj.searchParams.get('purpose') || '';
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Frame-Options': 'DENY',
       'X-Content-Type-Options': 'nosniff',
     });
-    return res.end(renderGitHubAuthPage(prefillRepo));
+    return res.end(renderGitHubAuthPage(prefillRepo, rawMode, rawPurpose));
   }
   if (req.method === 'POST' && urlObj.pathname === '/github-auth') {
     return handleGitHubAuthPost(req, res);

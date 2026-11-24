@@ -558,8 +558,16 @@ fs.writeFileSync(
   mockGit,
   `#!/bin/sh
 if [ "$1" = "ls-remote" ]; then
-  grep -q "password=github_pat_owner_ok" "${credLog}" 2>/dev/null
-  exit $?
+  case "$2" in
+    https://corhub.*)
+      grep -q "password=github_pat_owner_ok" "${credLog}" 2>/dev/null
+      exit $?
+      ;;
+    *)
+      grep -q "^github_pat_good" "${ghLog}" 2>/dev/null
+      exit $?
+      ;;
+  esac
 fi
 exit 0
 `,
@@ -582,18 +590,18 @@ try {
   const unauth = await fetch(`${base}/github-auth`);
   assert.equal(unauth.status, 401);
 
-  // Authenticated via Cloudflare Access JWT returns password-masked HTML with escaped repo prefill
-  const pageRes = await fetch(`${base}/github-auth?repo=${encodeURIComponent('https://github.com/acme/app')}`, {
+  // Authenticated via Cloudflare Access JWT returns granular worker + repo heading & button
+  const pageRes = await fetch(`${base}/github-auth?mode=primary&purpose=nexus&repo=${encodeURIComponent('https://github.com/acme/nexus-demo-worker')}`, {
     headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' },
   });
   assert.equal(pageRes.status, 200);
   const html = await pageRes.text();
-  assert.ok(html.includes('demo-worker — GitHub Auth'));
+  assert.ok(html.includes('Grant demo-worker access to acme/nexus-demo-worker'));
+  assert.ok(html.includes('Worker: demo-worker'));
+  assert.ok(html.includes('Repo: acme/nexus-demo-worker'));
   assert.ok(html.includes('type="password"'));
-  assert.ok(html.includes('Save GitHub Token'));
   assert.ok(html.includes('id="status-badge"'));
   assert.ok(!html.includes("resultEl.style.display = 'none'"));
-  assert.ok(html.includes('https://github.com/acme/app'));
 
   // Missing X-Requested-With: fetch must be blocked (CSRF guard)
   const csrfRes = await fetch(`${base}/github-auth`, {
@@ -603,28 +611,31 @@ try {
   });
   assert.equal(csrfRes.status, 403);
 
-  // Primary login succeeds and pipes token to gh stdin
+  // Primary login with target repo verifies both gh login AND repo ls-remote
   const primaryRes = await fetch(`${base}/github-auth`, {
     method: 'POST',
     headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-    body: JSON.stringify({ token: 'github_pat_good_123', repoUrl: '' }),
+    body: JSON.stringify({ token: 'github_pat_good_123', mode: 'primary', repoUrl: 'https://github.com/acme/nexus-demo-worker' }),
   });
   assert.equal(primaryRes.status, 200);
   const primaryBody = await primaryRes.json();
   assert.equal(primaryBody.ok, true);
   assert.equal(primaryBody.mode, 'primary');
+  assert.equal(primaryBody.repo, 'acme/nexus-demo-worker');
+  assert.ok(primaryBody.message.includes("Worker 'demo-worker' now has verified access to acme/nexus-demo-worker"));
   assert.equal(fs.readFileSync(ghLog, 'utf8').trim(), 'github_pat_good_123');
 
   // Different-owner repo login succeeds and verifies ls-remote
   const ownerRes = await fetch(`${base}/github-auth`, {
     method: 'POST',
     headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-    body: JSON.stringify({ token: 'github_pat_owner_ok', repoUrl: 'https://github.com/other-org/app.git' }),
+    body: JSON.stringify({ token: 'github_pat_owner_ok', mode: 'owner', repoUrl: 'https://github.com/other-org/app.git' }),
   });
   assert.equal(ownerRes.status, 200);
   const ownerBody = await ownerRes.json();
   assert.equal(ownerBody.ok, true);
   assert.equal(ownerBody.owner, 'other-org');
+  assert.ok(ownerBody.message.includes("Worker 'demo-worker' now has verified access to other-org/app"));
 
   // Different-owner bad token is erased and returns 422
   const badOwnerRes = await fetch(`${base}/github-auth`, {
