@@ -200,10 +200,14 @@ case "${DO_ADMIN}" in
       MCP_BASE="$(openssl rand -hex 32)"
       echo "  [OK] Auto-generated fresh 64-char hex SCL_MCP_BASE_SECRET."
     fi
-    CLAUDE_TOK="$(prompt_secret "SCL_CLAUDE_CODE_OAUTH_TOKEN (from 'claude setup-token')")"
+    echo "  (Optional — press Enter to skip! Default is persistent interactive 'claude auth login' per worker, which enables Remote Control.)"
+    CLAUDE_TOK="$(prompt_secret "SCL_CLAUDE_CODE_OAUTH_TOKEN (optional headless fallback from 'claude setup-token')" "1")"
 
-    ADMIN_PAYLOAD="$(printf 'SCL_RAILWAY_API_TOKEN=%s\nSCL_CF_API_TOKEN=%s\nSCL_CF_ACCOUNT_ID=%s\nSCL_CF_ZONE_ID=%s\nSCL_MCP_BASE_SECRET=%s\nSCL_CLAUDE_CODE_OAUTH_TOKEN=%s' \
-      "${RAILWAY_TOK}" "${CF_API_TOK}" "${CF_ACCT_ID}" "${CF_ZONE_ID}" "${MCP_BASE}" "${CLAUDE_TOK}")"
+    ADMIN_PAYLOAD="$(printf 'SCL_RAILWAY_API_TOKEN=%s\nSCL_CF_API_TOKEN=%s\nSCL_CF_ACCOUNT_ID=%s\nSCL_CF_ZONE_ID=%s\nSCL_MCP_BASE_SECRET=%s' \
+      "${RAILWAY_TOK}" "${CF_API_TOK}" "${CF_ACCT_ID}" "${CF_ZONE_ID}" "${MCP_BASE}")"
+    if [ -n "${CLAUDE_TOK}" ]; then
+      ADMIN_PAYLOAD="$(printf '%s\nSCL_CLAUDE_CODE_OAUTH_TOKEN=%s' "${ADMIN_PAYLOAD}" "${CLAUDE_TOK}")"
+    fi
     upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-admin" "${ADMIN_PAYLOAD}"
     unset RAILWAY_TOK CF_API_TOK CF_ACCT_ID CF_ZONE_ID MCP_BASE CLAUDE_TOK ADMIN_PAYLOAD
     ;;

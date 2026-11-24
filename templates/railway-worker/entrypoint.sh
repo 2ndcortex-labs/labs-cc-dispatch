@@ -6,9 +6,10 @@ export TMUX_SESSION="${TMUX_SESSION:-claude-work}"
 export CORHUB_REPO_URL="${CORHUB_REPO_URL:-https://github.com/2ndcortex-labs/corhub}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${WORKSPACE_DIR}/.config}"
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-${XDG_CONFIG_HOME}/git/config}"
+export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-${XDG_CONFIG_HOME}/claude}"
 
-mkdir -p "${WORKSPACE_DIR}" "${XDG_CONFIG_HOME}/git"
-chmod 700 "${XDG_CONFIG_HOME}"
+mkdir -p "${WORKSPACE_DIR}" "${XDG_CONFIG_HOME}/git" "${CLAUDE_CONFIG_DIR}"
+chmod 700 "${XDG_CONFIG_HOME}" "${CLAUDE_CONFIG_DIR}"
 [ -f "${GIT_CONFIG_GLOBAL}" ] || : > "${GIT_CONFIG_GLOBAL}"
 
 # ---------------------------------------------------------------------------
@@ -130,12 +131,15 @@ setup_corhub_instance() {
 setup_corhub_instance
 
 # ---------------------------------------------------------------------------
-# 1b. Configure User-Level Claude Code Observational Hooks (/root/.claude/settings.json)
-#     Strictly outside /workspace/corhub/ so corhub's git worktree stays clean.
+# 1b. Configure User-Level Claude Code Observational Hooks (${CLAUDE_CONFIG_DIR}/settings.json)
+#     Stored on the persistent /workspace volume (strictly outside /workspace/corhub/
+#     so corhub's git worktree stays clean) alongside interactive OAuth credentials.
 # ---------------------------------------------------------------------------
 configure_claude_hooks() {
-  local settings_file="${HOME}/.claude/settings.json"
-  mkdir -p "${HOME}/.claude"
+  local config_dir="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
+  local settings_file="${config_dir}/settings.json"
+  mkdir -p "${config_dir}"
+  chmod 700 "${config_dir}"
   node - "${settings_file}" << 'NODE_EOF'
 const fs = require('node:fs');
 const settingsFile = process.argv[2];
@@ -164,6 +168,14 @@ NODE_EOF
 }
 
 configure_claude_hooks
+
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+  echo "[entrypoint] Claude auth mode: headless CLAUDE_CODE_OAUTH_TOKEN is set (Remote Control unavailable while set)."
+elif [ -f "${CLAUDE_CONFIG_DIR}/.credentials.json" ]; then
+  echo "[entrypoint] Claude auth mode: persistent interactive OAuth found in ${CLAUDE_CONFIG_DIR} (Remote Control ready)."
+else
+  echo "[entrypoint] Claude auth mode: persistent interactive OAuth (${CLAUDE_CONFIG_DIR}, Remote Control ready). Run 'claude auth login' once in /terminal to sign in."
+fi
 
 # ---------------------------------------------------------------------------
 # 2. Ensure Persistent Tmux Session (claude-work) Rooted at <root>/corhub/nexus

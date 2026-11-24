@@ -73,8 +73,9 @@ Use this reference whenever an operator asks **"what is `<setting>`?"** or **"wh
 
 ---
 
-## 7. Claude Code OAuth Token (`SCL_CLAUDE_CODE_OAUTH_TOKEN`) — *Admin only*
-- **What it is:** Lets Claude Code run headlessly inside each isolated Railway worker container using this organization's Claude subscription without interactive browser login on every container.
+## 7. Claude Code OAuth Token (`SCL_CLAUDE_CODE_OAUTH_TOKEN`) — *Optional (Admin only, Headless Fallback)*
+- **Default behavior (Recommended):** You can **skip this** by pressing **Enter** in the setup wizard! Workers default to **persistent interactive OAuth login** (`CLAUDE_CONFIG_DIR=/workspace/.config/claude`), where you sign in once per worker via `claude auth login` in `/terminal`. That login survives redeploys and **enables Claude Code Remote Control (`/remote-control`)** from your phone or `claude.ai/code`.
+- **When you'd want this optional token:** Only if you explicitly want zero-touch headless-only workers and do **not** need Remote Control (note: `CLAUDE_CODE_OAUTH_TOKEN` disables Remote Control whenever set on a worker).
 - **How to generate it (in your local Terminal, outside chat):**
   - If Claude Code CLI is already installed on your machine:
     ```bash

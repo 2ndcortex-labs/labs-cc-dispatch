@@ -653,4 +653,47 @@ try {
 }
 NODE_EOF
 
+echo "14. Testing persistent Claude auth default (CLAUDE_CONFIG_DIR & optional SCL_CLAUDE_CODE_OAUTH_TOKEN)..."
+grep -q '^ENV CLAUDE_CONFIG_DIR=/workspace/\.config/claude$' templates/railway-worker/Dockerfile
+
+TMP_CLAUDE_CFG="$(mktemp -d)"
+printf '{"theme":"dark"}\n' > "${TMP_CLAUDE_CFG}/settings.json"
+CLAUDE_CONFIG_DIR="${TMP_CLAUDE_CFG}" bash -c '
+  eval "$(awk "/^configure_claude_hooks\(\)/{f=1} f{print} f && /^NODE_EOF$/{seen=1} seen && /^}$/{exit}" templates/railway-worker/entrypoint.sh)"
+  configure_claude_hooks
+'
+python3 - "${TMP_CLAUDE_CFG}/settings.json" << 'PY_EOF'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    cfg = json.load(fh)
+assert cfg.get("theme") == "dark", "existing settings in CLAUDE_CONFIG_DIR must be preserved"
+for ev in ("UserPromptSubmit", "Stop", "PermissionRequest", "Notification"):
+    assert ev in cfg.get("hooks", {}), f"missing hook {ev}"
+PY_EOF
+rm -rf "${TMP_CLAUDE_CFG}"
+
+# cce-init.sh --mode bootstrap must succeed without SCL_CLAUDE_CODE_OAUTH_TOKEN
+TMP_BOOTSTRAP_HOME="$(mktemp -d)"
+mkdir -p "${TMP_BOOTSTRAP_HOME}/.local/bin"
+printf '#!/bin/sh\necho "railway 4.3.0"\nexit 0\n' > "${TMP_BOOTSTRAP_HOME}/.local/bin/railway"
+chmod +x "${TMP_BOOTSTRAP_HOME}/.local/bin/railway"
+HOME="${TMP_BOOTSTRAP_HOME}" \
+PATH="${TMP_BOOTSTRAP_HOME}/.local/bin:${PATH}" \
+SCL_SECRET_PROVIDER="shell" \
+SCL_ENV_SOURCE="" \
+SCL_ORG="" \
+SCL_GCP_PROJECT="" \
+SCL_CF_DOMAIN="example.com" \
+SCL_CF_ACCESS_CLIENT_ID="cid.access" \
+SCL_CF_ACCESS_CLIENT_SECRET="cfast_secret" \
+SCL_MCP_BASE_SECRET="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" \
+SCL_CF_ACCOUNT_ID="acct123" \
+SCL_CF_ZONE_ID="zone123" \
+SCL_CF_API_TOKEN="cftok" \
+SCL_RAILWAY_API_TOKEN="rwtok" \
+SCL_CLAUDE_CODE_OAUTH_TOKEN="" \
+  ./scripts/cce-init.sh --mode bootstrap --skip-validate >/dev/null
+rm -rf "${TMP_BOOTSTRAP_HOME}"
+echo "Persistent Claude auth default tests passed!"
+
 echo "VALIDATION PASSED SUCCESSFULLY."

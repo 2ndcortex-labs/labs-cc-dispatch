@@ -87,7 +87,7 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
      | `SCL_CF_API_TOKEN` | Scoped Cloudflare API Token (User or Account-owned) with two policy blocks: (1) **Account** → **Cloudflare One Connectors: Write** (or **Cloudflare One Connector: cloudflared: Write** / **Cloudflare Tunnel: Edit** — *not* `Argo Tunnel (Legacy)`); (2) **Specified Domains (`SCL_CF_DOMAIN`)** → **DNS & Zones → DNS: Edit** (*not* `Zone DNS Settings` or `Account DNS Settings`). Shown only once at creation. |
      | `SCL_CF_ACCOUNT_ID` | 32-character Cloudflare Account ID owning the tunnels and Zero Trust Access config (visible in `dash.cloudflare.com/<account_id>` or on the domain's Overview page). |
      | `SCL_CF_ZONE_ID` | 32-character Cloudflare Zone ID for `SCL_CF_DOMAIN`, used to manage its DNS records (found on the domain's Overview page under **API**). |
-     | `SCL_CLAUDE_CODE_OAUTH_TOKEN` | Headless Claude Code token (`claude setup-token`) so workers run Claude Code under this org's subscription. |
+     | `SCL_CLAUDE_CODE_OAUTH_TOKEN` | *(Optional — press Enter to skip)* Headless Claude Code token (`claude setup-token`). Workers default to persistent interactive `claude auth login` in `CLAUDE_CONFIG_DIR=/workspace/.config/claude` (which enables Remote Control); only needed if you explicitly want headless-only workers. |
      | `SCL_MCP_BASE_SECRET` | Master secret used to derive unique per-worker auth tokens — **press Enter in the wizard to auto-generate**. |
 
    - **Interactive Help Offer (Always Include):**

@@ -152,8 +152,9 @@ Use this workflow when the user asks to create, spin up, or bootstrap a new `<pr
 
        railway variable set --skip-deploys \
          "MCP_BEARER_TOKEN=${WORKER_TOKEN}" \
-         "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" \
-         "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}" >/dev/null
+         "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" >/dev/null
+       # Default auth is persistent interactive OAuth in CLAUDE_CONFIG_DIR=/workspace/.config/claude (enables Remote Control).
+       # Only pass "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}" if explicitly requesting headless-only mode.
 
        railway up --detach
        popd >/dev/null

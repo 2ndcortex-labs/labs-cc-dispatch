@@ -153,11 +153,20 @@ check_var "SCL_CF_ACCESS_CLIENT_ID"     "shared" "GSM 'cce-orchestrator-shared' 
 check_var "SCL_CF_ACCESS_CLIENT_SECRET" "shared" "GSM 'cce-orchestrator-shared' or Codex Shared Env"
 
 check_var "SCL_MCP_BASE_SECRET"         "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault (openssl rand -hex 32)"
-check_var "SCL_CLAUDE_CODE_OAUTH_TOKEN" "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault (claude setup-token)"
 check_var "SCL_CF_ACCOUNT_ID"           "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault"
 check_var "SCL_CF_ZONE_ID"              "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault"
 check_var "SCL_CF_API_TOKEN"            "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault (Cloudflare API Token)"
 check_var "SCL_RAILWAY_API_TOKEN"       "admin"  "GSM 'cce-orchestrator-admin' or Codex Personal Vault (Railway API Token)"
+
+if [[ "${SCL_CLAUDE_CODE_OAUTH_TOKEN:-}" == CODEX_NET_SECRET* ]]; then
+  missing_admin+=("  - SCL_CLAUDE_CODE_OAUTH_TOKEN: Set as 'Network secret' placeholder; move to 'Environment variable' or unset to use default persistent interactive login")
+fi
+
+if [ -n "${SCL_CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+  echo "[INFO] Claude Auth Default: Persistent per-worker OAuth (CLAUDE_CONFIG_DIR=/workspace/.config/claude, Remote Control ready). Optional headless SCL_CLAUDE_CODE_OAUTH_TOKEN is also present in vault (not injected by default)."
+else
+  echo "[INFO] Claude Auth Default: Persistent per-worker OAuth (CLAUDE_CONFIG_DIR=/workspace/.config/claude, Remote Control ready — one-time 'claude auth login' in /terminal)."
+fi
 
 if [ ${#missing_shared[@]} -eq 0 ]; then
   echo "[OK] Shared Operator Environment Variables: READY"

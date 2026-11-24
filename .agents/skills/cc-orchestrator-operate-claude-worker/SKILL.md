@@ -57,15 +57,24 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
 - `/workspace/<target-repo>/` — Sibling target repositories added via `/corhub-target-repo-setup` (repositories this project works on).
 - `/workspace/reference/<ref-repo>/` — Read-only shallow clones added via `/corhub-reference-repo-setup`.
 - `/workspace/.config/` — Persistent `XDG_CONFIG_HOME` + `GIT_CONFIG_GLOBAL` (`0700`) storing `gh` auth and `corhub-git-credential` per-owner tokens across container restarts.
+- `/workspace/.config/claude/` — Persistent `CLAUDE_CONFIG_DIR` (`0700`) storing interactive Claude Code OAuth credentials (`.credentials.json`), session history, and observational `settings.json` hooks across redeploys—enabling Claude Code Remote Control (`/remote-control`).
 - `/workspace/.corhub-instance-report.txt` — Verification report generated on first container boot.
 
-**First-Attach Check & Launch Command:**
+**First-Attach Check, Persistent Claude Login, & Launch Command:**
 1. Inspect `/workspace/.corhub-instance-report.txt` via `/files` MCP to confirm all 7 Directive 2 checks passed (including machine settings and `gh` CLI availability).
-2. Always launch Claude Code inside the `claude-work` tmux session from `/workspace/corhub/nexus` using the exact command:
+2. **One-time Persistent Claude Code Login (Default — Remote Control Ready):**
+   - Workers default to persistent interactive Claude OAuth (`CLAUDE_CONFIG_DIR=/workspace/.config/claude`) rather than `CLAUDE_CODE_OAUTH_TOKEN`, so credentials survive redeploys and **`/remote-control`** works from the Claude mobile app or `claude.ai/code`.
+   - Before launching Claude Code (or if Claude prompts to sign in), check if `/workspace/.config/claude/.credentials.json` exists via `/files` MCP (or see if Claude asks for login in `/tmux`). If not signed in yet, guide the user:
+     1. Open **`https://${WORKER_HOST}/terminal`** in your browser.
+     2. Run `claude auth login` and choose **claude.ai** subscription.
+     3. Open the printed OAuth URL in your browser, approve sign-in, copy the one-time verification code, and paste it back into `/terminal`.
+     4. Return here and say **`done`** (the login is now persisted in `/workspace/.config/claude/` across future restarts and redeploys).
+   - *(Optional Remote Control: Once Claude Code is running interactively in `claude-work`, the user can run `/remote-control` (or `/rc`) in `/terminal` or via the orchestrator to mirror the live session to their phone or `claude.ai/code`.)*
+3. Always launch Claude Code inside the `claude-work` tmux session from `/workspace/corhub/nexus` using the exact command:
 
        cd /workspace/corhub/nexus && claude
 
-3. **First-Run Project Initialization, GitHub Auth, & Repo Setup:**
+4. **First-Run Project Initialization, GitHub Auth, & Repo Setup:**
    - Send any first message to Claude Code to trigger `corhub`'s 8 launch checks (L1–L8).
    - **Project repository URL (`nexus-<project-slug>`):** Supply `NEXUS_GIT_REMOTE` if already collected during bootstrap; otherwise check whether you have authenticated GitHub access (`gh auth status`, a connected GitHub MCP/tool, or `git credential fill` for `host=github.com` verified against `https://api.github.com/user`): if available, ask whether to create a new `nexus-<project-slug>` repo (with only `README.md` on `main`—verify `default_branch == "main"` after creation, and remind the user they will still need a fine-grained PAT scoped to it in `/terminal`) or have them provide the repo URL; if unavailable, explicitly note that you are unable to create a repo due to no GitHub access and ask them to provide the `nexus-<project-slug>` repo URL (a new repo holding **only `README.md`** on `main`—empty repos are refused—or an existing initialized `nexus-` project).
    - **Interactive GitHub Auth (NEVER paste tokens into chat or Claude Code — use the `/github-auth` browser page!):**
@@ -127,7 +136,7 @@ Register the worker's `/tmux` and `/files` endpoints in `~/.gemini/config/mcp_co
 *(Run without `--write` to preview the JSON snippet first.)*
 
 ## 5. Event-Driven Turn Loop (Knowing When Claude Code Finishes or Needs Input)
-Every worker container installs non-blocking Claude Code lifecycle hooks in `/root/.claude/settings.json` (outside `/workspace/corhub/`, so `corhub` stays clean) and exposes authenticated `GET /claude-state` and `GET /claude-state/wait` endpoints on `gateway.mjs`.
+Every worker container installs non-blocking Claude Code lifecycle hooks in `/workspace/.config/claude/settings.json` (`CLAUDE_CONFIG_DIR`, outside `/workspace/corhub/` so `corhub` stays clean) and exposes authenticated `GET /claude-state` and `GET /claude-state/wait` endpoints on `gateway.mjs`.
 
 **Recommended single-step interactive loop (1 agent call per turn, zero polling):**
 1. **First-launch note:** Right after launching `cd /workspace/corhub/nexus && claude`, wait ~5 seconds and capture the tmux pane once to clear any one-time startup/trust dialog before hooks take over.

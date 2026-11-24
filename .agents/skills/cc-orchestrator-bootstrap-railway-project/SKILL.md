@@ -11,6 +11,7 @@ Per `corhub` (`README.md` / `CLAUDE.md`), the Claude Code session launched insid
   - The repository name **must begin with `nexus-`** (e.g., `nexus-<project-slug>`).
   - For a **new project**: default branch `main` holding **only `README.md`** (tick *"Add a README file"*, leave `.gitignore` and licence at None). **An empty repository is refused.**
   - For an **existing project**: default branch `main` already holding `CLAUDE.md`, `.gitignore`, `roadwork/`, and `docs/`.
+- **Persistent Interactive Claude Auth (Default — Remote Control Ready):** Do **not** inject `CLAUDE_CODE_OAUTH_TOKEN` into `railway variable set` by default. Every worker persists `CLAUDE_CONFIG_DIR=/workspace/.config/claude` on its `/workspace` volume; the human signs in once via `claude auth login` in `/terminal`, which survives redeploys and enables `/remote-control` (Claude web/mobile app). *(Only set `CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}` if the user explicitly asks for headless-only mode, which disables Remote Control.)*
 - **Interactive GitHub Auth (No Shared PAT in Codex Cloud):** Do not inject a GitHub PAT into `railway variable set`. Inside the worker container, `gh` is pre-installed and credentials persist on `/workspace/.config`; the human submits their fine-grained PAT securely via the password-masked web page at `https://<project-slug>.${SCL_CF_DOMAIN}/github-auth` (or via `/workspace/corhub/bin/corhub-github-auth` in `/terminal`) when prompted.
 - **Step 0a — Confirm `<project-slug>`:** If `<project-slug>` is not yet known, ask the user for it first (lowercase letters, numbers, and hyphens).
 - **Step 0b — Resolve `nexus-<project-slug>` Repo (Check GitHub Access First):**
@@ -50,8 +51,10 @@ Always stage `templates/railway-worker/` in a temporary directory so the orchest
 
     railway variable set --skip-deploys \
       "MCP_BEARER_TOKEN=${WORKER_TOKEN}" \
-      "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" \
-      "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}" >/dev/null
+      "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" >/dev/null
+    # Default auth is persistent interactive OAuth in CLAUDE_CONFIG_DIR=/workspace/.config/claude (enables Remote Control).
+    # Only if the user explicitly requests headless-only mode (disables Remote Control), also pass:
+    #   "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}"
 
     railway up --detach
     popd >/dev/null

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Observational Claude Code lifecycle hook handler for isolated Railway workers.
- * Installed outside /workspace/corhub/ (referenced from /root/.claude/settings.json).
+ * Installed outside /workspace/corhub/ (referenced from ${CLAUDE_CONFIG_DIR}/settings.json,
+ * default /workspace/.config/claude/settings.json).
  *
  * Reads hook event JSON from stdin and atomically writes /tmp/claude-state.json so
  * gateway.mjs can serve deterministic GET /claude-state and GET /claude-state/wait.

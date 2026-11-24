@@ -43,8 +43,9 @@ RUN chmod +x /app/entrypoint.sh /app/claude-hook.mjs
 RUN mkdir -p /workspace
 WORKDIR /workspace
 
-# Persist gh auth and corhub-git-credential state on the /workspace volume across restarts
+# Persist Claude Code OAuth/session state (enables Remote Control), gh auth, and corhub-git-credential on /workspace across restarts
 ENV XDG_CONFIG_HOME=/workspace/.config
 ENV GIT_CONFIG_GLOBAL=/workspace/.config/git/config
+ENV CLAUDE_CONFIG_DIR=/workspace/.config/claude
 
 ENTRYPOINT ["/app/entrypoint.sh"]
