@@ -49,16 +49,25 @@ _scl_parse_dotenv_stream() {
         val="${val%\'}"
       fi
     fi
-    # Existing shell env always wins
-    if [ -z "${!key:-}" ]; then
+    # Existing shell env always wins (portable across bash and zsh)
+    local existing=""
+    eval "existing=\"\${${key}:-}\""
+    if [ -z "${existing}" ]; then
       export "${key}=${val}"
     fi
   done
 }
 
 _scl_load_env_main() {
-  local load_dir
-  load_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  local load_dir script_path=""
+  if [ -n "${BASH_SOURCE[0]:-}" ]; then
+    script_path="${BASH_SOURCE[0]}"
+  elif [ -n "${ZSH_VERSION:-}" ]; then
+    eval 'script_path="${(%):-%x}"'
+  else
+    script_path="$0"
+  fi
+  load_dir="$(cd "$(dirname "${script_path}")" && pwd)"
 
   local orgs_dir="${SCL_ORGS_DIR:-${HOME}/.config/cce-orchestrator/orgs}"
   local org_profile=""
