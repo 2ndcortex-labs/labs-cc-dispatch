@@ -172,13 +172,20 @@ function readActiveTickets(ticketFile = getAgTicketFile(), nowMs = Date.now()) {
 
 export function registerAgPromptTicket(
   promptText,
-  { ttlMs = DEFAULT_TICKET_TTL_MS, ticketFile = getAgTicketFile() } = {}
+  { ttlMs = DEFAULT_TICKET_TTL_MS, dedupeWindowMs = 15_000, ticketFile = getAgTicketFile() } = {}
 ) {
   const nowMs = Date.now();
   const active = readActiveTickets(ticketFile, nowMs);
   const digest = digestPrompt(promptText);
   const expiresAt = nowMs + Math.max(5000, Math.min(ttlMs, 300_000));
-  active.push({ digest, createdAt: nowMs, expiresAt });
+  const recentIdx = active.findIndex(
+    (t) => t.digest === digest && (nowMs - Number(t.createdAt || 0)) <= dedupeWindowMs
+  );
+  if (recentIdx !== -1) {
+    active[recentIdx].expiresAt = Math.max(Number(active[recentIdx].expiresAt || 0), expiresAt);
+  } else {
+    active.push({ digest, createdAt: nowMs, expiresAt });
+  }
   // Keep list bounded
   const trimmed = active.slice(-32);
   writeAtomicJson(ticketFile, trimmed);

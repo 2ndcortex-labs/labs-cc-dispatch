@@ -756,7 +756,7 @@ const bearerHeaders = { Authorization: 'Bearer test-secret-token-12345', 'Conten
 const cfHeaders = { 'Cf-Access-Jwt-Assertion': 'fake-jwt' };
 
 try {
-  // 1. Register AG prompt ticket via /orchestration/expect-prompt -> consumes cleanly, NO barge-in
+  // 1. Register AG prompt ticket via /orchestration/expect-prompt + POST /tmux/message (deduped to 1 single-use ticket!)
   const expRes = await fetch(`${base}/orchestration/expect-prompt`, {
     method: 'POST',
     headers: bearerHeaders,
@@ -764,13 +764,35 @@ try {
   });
   assert.equal(expRes.status, 200);
 
+  const agTmuxSend = await fetch(`${base}/tmux/message`, {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'execute-command', arguments: { paneId: '%0', command: 'Run launch checks now', rawMode: true } } }),
+  });
+  assert.equal(agTmuxSend.status, 200);
+
   const agTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Run launch checks now' });
   assert.equal(agTurn.state.state, 'working');
   assert.equal(agTurn.state.orchestrationPaused, false);
   assert.equal(agTurn.hookOutput, null);
 
-  // 2. Unticketed human prompt (e.g. from phone Remote Control) -> AUTO-BARGE + one-time chat notice
-  const bargeTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Hey Claude stop and check billing' });
+  // 1b. Direct native /tmux MCP write (without calling /orchestration/expect-prompt) ALSO auto-tickets cleanly
+  const directTmux = await fetch(`${base}/tmux/message`, {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'execute-command', arguments: { paneId: '%0', command: 'Direct MCP prompt', rawMode: true } } }),
+  });
+  assert.equal(directTmux.status, 200);
+  const directTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Direct MCP prompt' });
+  assert.equal(directTurn.state.state, 'working');
+  assert.equal(directTurn.state.orchestrationPaused, false);
+  assert.equal(directTurn.hookOutput, null);
+
+  // Reset write counter before paused-mode lock assertions
+  tmuxWriteCount = 0;
+
+  // 2. Unticketed human prompt (even matching the earlier already-consumed AG prompt text!) -> AUTO-BARGE + one-time chat notice
+  const bargeTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Run launch checks now' });
   assert.equal(bargeTurn.state.state, 'paused_by_human');
   assert.equal(bargeTurn.state.orchestrationPaused, true);
   assert.equal(bargeTurn.state.pausedReason, 'auto-barge');

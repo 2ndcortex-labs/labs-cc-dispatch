@@ -746,20 +746,29 @@ function handleExpectPrompt(req, res) {
   });
 }
 
-function isTmuxReadOnlyJsonRpc(bodyText) {
+function inspectTmuxJsonRpc(bodyText) {
   try {
     const parsed = JSON.parse(bodyText);
-    if (!parsed || typeof parsed !== 'object') return { allowed: false, id: null };
+    if (!parsed || typeof parsed !== 'object') return { allowedReadOnly: false, id: null, promptText: '' };
     const id = parsed.id ?? null;
     if (TMUX_READ_ONLY_METHODS.has(parsed.method)) {
-      return { allowed: true, id };
+      return { allowedReadOnly: true, id, promptText: '' };
     }
-    if (parsed.method === 'tools/call' && TMUX_READ_ONLY_TOOLS.has(parsed.params?.name)) {
-      return { allowed: true, id };
+    if (parsed.method === 'tools/call') {
+      const toolName = parsed.params?.name;
+      if (TMUX_READ_ONLY_TOOLS.has(toolName)) {
+        return { allowedReadOnly: true, id, promptText: '' };
+      }
+      if (toolName === 'execute-command' || toolName === 'send-keys') {
+        const args = parsed.params?.arguments || {};
+        const raw = args.command ?? args.keys ?? args.text ?? '';
+        const promptText = typeof raw === 'string' ? raw.trim() : '';
+        return { allowedReadOnly: false, id, promptText };
+      }
     }
-    return { allowed: false, id };
+    return { allowedReadOnly: false, id, promptText: '' };
   } catch {
-    return { allowed: false, id: null };
+    return { allowedReadOnly: false, id: null, promptText: '' };
   }
 }
 
@@ -913,9 +922,12 @@ export const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ error: 'Use /tmux, /files, /terminal, /claude-state, /control, or /github-auth' }));
   }
 
-  // Hard barge-in gate: block mutating /tmux MCP writes while human barge-in is active
+  // Tmux MCP POST interceptor:
+  //  - When paused: hard-blocks mutating writes with 423 Locked while allowing read-only calls.
+  //  - When active: auto-registers a single-use AG prompt ticket for execute-command / send-keys
+  //    so native MCP and mcp-call.sh prompts are recognized as AG (and never trip Auto-Barge).
   const tmuxPort = Number(process.env.TMUX_MCP_PORT || 8001);
-  if (target.port === tmuxPort && req.method === 'POST' && readOrchestrationLock().paused) {
+  if (target.port === tmuxPort && req.method === 'POST') {
     const chunks = [];
     let totalBytes = 0;
     let aborted = false;
@@ -933,19 +945,26 @@ export const server = http.createServer((req, res) => {
     req.on('end', () => {
       if (aborted) return;
       const bodyBuf = Buffer.concat(chunks);
-      const check = isTmuxReadOnlyJsonRpc(bodyBuf.toString('utf8'));
-      if (!check.allowed) {
-        const slug = process.env.PROJECT_SLUG || 'claude-worker';
-        const lock = readOrchestrationLock();
-        res.writeHead(423, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        return res.end(JSON.stringify({
-          jsonrpc: '2.0',
-          id: check.id,
-          error: {
-            code: -32001,
-            message: `ORCHESTRATION_PAUSED: Human barge-in is active on worker '${slug}'${lock.pausedReason ? ` (${lock.pausedReason})` : ''}${lock.pausedAt ? ` since ${lock.pausedAt}` : ''}. Read-only inspection is allowed; wait for /cc-orchestration-resume or resume via /control.`,
-          },
-        }));
+      const info = inspectTmuxJsonRpc(bodyBuf.toString('utf8'));
+      const lock = readOrchestrationLock();
+      if (lock.paused) {
+        if (!info.allowedReadOnly) {
+          const slug = process.env.PROJECT_SLUG || 'claude-worker';
+          res.writeHead(423, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify({
+            jsonrpc: '2.0',
+            id: info.id,
+            error: {
+              code: -32001,
+              message: `ORCHESTRATION_PAUSED: Human barge-in is active on worker '${slug}'${lock.pausedReason ? ` (${lock.pausedReason})` : ''}${lock.pausedAt ? ` since ${lock.pausedAt}` : ''}. Read-only inspection is allowed; wait for /cc-orchestration-resume or resume via /control.`,
+            },
+          }));
+        }
+        return proxyRequest(req, res, target, bodyBuf);
+      }
+
+      if (info.promptText) {
+        registerAgPromptTicket(info.promptText);
       }
       return proxyRequest(req, res, target, bodyBuf);
     });
