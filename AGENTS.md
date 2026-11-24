@@ -30,7 +30,7 @@ This repository supports both **Antigravity / Gemini CLI** (using Google Cloud S
 
 ## Context B: Multi-Project Railway Operations (Per-Chat Operational Instructions)
 
-**Default Entry-Point Skill:** At the start of every Context B chat session, read and follow `.agents/skills/orchestrate-claude/SKILL.md` to route between Operating an existing project, Bootstrapping a new project, or Fleet Discovery.
+**Default Entry-Point Skill:** At the start of every Context B chat session, read and follow `.agents/skills/cc-orchestrator-orchestrate-claude/SKILL.md` to route between Operating an existing project, Bootstrapping a new project, or Fleet Discovery.
 
 **Trigger:** You are in an interactive chat session helping a user create, operate, or manage Railway projects.
 
@@ -72,7 +72,7 @@ If the user starts a chat without naming a `<project-slug>` or asks what project
 
 ### Workflow B2: Operate an Existing Project (`operate <project-slug>`)
 
-Use this workflow whenever the user names an existing `<project-slug>` or asks to run code, shell commands, git operations, or file edits on `<project-slug>`. Also read `.agents/skills/operate-claude-worker/SKILL.md` if present.
+Use this workflow whenever the user names an existing `<project-slug>` or asks to run code, shell commands, git operations, or file edits on `<project-slug>`. Also read `.agents/skills/cc-orchestrator-operate-claude-worker/SKILL.md` if present.
 
 1. **Bind the Chat Session to `<project-slug>`:**
 
@@ -121,7 +121,7 @@ Use this workflow whenever the user names an existing `<project-slug>` or asks t
 
 ### Workflow B3: Bootstrap a New Isolated Railway Project (`bootstrap <project-slug>`)
 
-Use this workflow when the user asks to create, spin up, or bootstrap a new `<project-slug>`. Also read `.agents/skills/bootstrap-railway-project/SKILL.md` if present.
+Use this workflow when the user asks to create, spin up, or bootstrap a new `<project-slug>`. Also read `.agents/skills/cc-orchestrator-bootstrap-railway-project/SKILL.md` if present.
 
 1. **Verify Admin Credentials & Railway CLI Authentication:**
 

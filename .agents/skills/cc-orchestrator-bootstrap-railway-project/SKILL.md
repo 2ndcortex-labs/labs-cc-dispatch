@@ -1,5 +1,5 @@
 ---
-name: bootstrap-railway-project
+name: cc-orchestrator-bootstrap-railway-project
 description: Provision a brand-new isolated Railway project (rw-<project-slug>), persistent /workspace volume, and Cloudflare Tunnel, deploy templates/railway-worker, and attach.
 ---
 
@@ -85,4 +85,4 @@ Wait for Railway to finish building and starting the worker container (typically
     export NEXUS_GIT_REMOTE="${NEXUS_GIT_REMOTE:-}"
     EOF2
 
-Once `/health` returns `{"ok":true}`, immediately follow `.agents/skills/operate-claude-worker/SKILL.md` for `<project-slug>`.
+Once `/health` returns `{"ok":true}`, immediately follow `.agents/skills/cc-orchestrator-operate-claude-worker/SKILL.md` for `<project-slug>`.

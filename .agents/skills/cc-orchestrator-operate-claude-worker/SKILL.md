@@ -1,5 +1,5 @@
 ---
-name: operate-claude-worker
+name: cc-orchestrator-operate-claude-worker
 description: Attach to and operate an existing isolated Railway Claude Code worker project (<project-slug>) over its Cloudflare Tunnel MCP endpoints (/tmux, /files, /terminal).
 ---
 
@@ -46,7 +46,7 @@ Check that the worker container and Cloudflare Tunnel are online:
       -H "CF-Access-Client-Id: ${SCL_CF_ACCESS_CLIENT_ID}" \
       -H "CF-Access-Client-Secret: ${SCL_CF_ACCESS_CLIENT_SECRET}"
 
-If `/health` is unreachable (`530` / `404`), check whether `rw-${PROJECT_SLUG}` exists in Railway (`RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}" railway list`) and ask the user if they want to bootstrap `<project-slug>` using `.agents/skills/bootstrap-railway-project/SKILL.md`.
+If `/health` is unreachable (`530` / `404`), check whether `rw-${PROJECT_SLUG}` exists in Railway (`RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}" railway list`) and ask the user if they want to bootstrap `<project-slug>` using `.agents/skills/cc-orchestrator-bootstrap-railway-project/SKILL.md`.
 
 ## 3. Directive 2 Instance Layout & Launching Claude Code
 Every worker volume (`/workspace`) is structured according to Directive 2 and `corhub`:

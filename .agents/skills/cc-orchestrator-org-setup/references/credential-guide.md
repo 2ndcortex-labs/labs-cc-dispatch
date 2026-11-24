@@ -1,12 +1,12 @@
-# Credential Lookup Guide (For Interactive `org-setup` Help)
+# Credential Lookup Guide (For Interactive `cc-orchestrator-org-setup` Help)
 
-Use this reference whenever an operator asks **"what is `<setting>`?"** or **"where/how do I get `<setting>`?"** during `org-setup`. Walk through only the setting(s) they asked about, one at a time, and remind them **never to paste secret values into chat**—keep them in a password manager or scratchpad until they run the local terminal wizard.
+Use this reference whenever an operator asks **"what is `<setting>`?"** or **"where/how do I get `<setting>`?"** during `cc-orchestrator-org-setup`. Walk through only the setting(s) they asked about, one at a time, and remind them **never to paste secret values into chat**—keep them in a password manager or scratchpad until they run the local terminal wizard.
 
 ---
 
 ## 1. Google Cloud Vault (`GCP Project ID`)
 - **What it is:** The single Google Cloud container where this organization's Secret Manager vault lives (one per organization—it serves *all* workers/projects this organization creates later).
-- **How to set it up:** Follow **`.agents/skills/gcp-project-setup/SKILL.md`** (or run `gcp-project-setup` in a separate session).
+- **How to set it up:** Follow **`.agents/skills/cc-orchestrator-gcp-project-setup/SKILL.md`** (or run `cc-orchestrator-gcp-project-setup` in a separate session).
 
 ---
 

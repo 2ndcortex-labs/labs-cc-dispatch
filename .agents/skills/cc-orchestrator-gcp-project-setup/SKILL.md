@@ -1,16 +1,16 @@
 ---
-name: gcp-project-setup
+name: cc-orchestrator-gcp-project-setup
 description: >-
   Walks an operator step-by-step through choosing or creating a Google account, creating a
   dedicated Google Cloud (GCP) project for an organization, enabling billing (required for
-  Secret Manager), and verifying readiness before running org-setup. Use when the user asks
-  how to set up a GCP project, needs a GCP Project ID with billing enabled, or invokes
-  /gcp-project-setup.
+  Secret Manager), and verifying readiness before running cc-orchestrator-org-setup. Use when
+  the user asks how to set up a GCP project, needs a GCP Project ID with billing enabled, or
+  invokes /cc-orchestrator-gcp-project-setup.
 ---
 
-# Skill: Google Account & GCP Project Setup (`gcp-project-setup`)
+# Skill: Google Account & GCP Project Setup (`cc-orchestrator-gcp-project-setup`)
 
-Use this skill to walk an operator step-by-step through preparing the **Google account** and **GCP Project ID (with billing enabled)** needed by `org-setup` for a single organization. Keep every explanation in plain, jargon-free English and walk through one step at a time (waiting for the user to confirm each step if they are doing it live).
+Use this skill to walk an operator step-by-step through preparing the **Google account** and **GCP Project ID (with billing enabled)** needed by `cc-orchestrator-org-setup` for a single organization. Keep every explanation in plain, jargon-free English and walk through one step at a time (waiting for the user to confirm each step if they are doing it live).
 
 ---
 
@@ -62,14 +62,14 @@ Guide the user to https://console.cloud.google.com/billing/linkedaccount (confir
 ## Step 4: Verify Secret Manager Can Be Enabled (Optional Browser Check)
 
 Let the user know:
-- The `org-setup` wizard will enable the Secret Manager API automatically, **or** they can test right now that billing is active by opening https://console.cloud.google.com/apis/library/secretmanager.googleapis.com (with the new project selected in the top-left) and clicking **Enable**.
+- The `cc-orchestrator-org-setup` wizard will enable the Secret Manager API automatically, **or** they can test right now that billing is active by opening https://console.cloud.google.com/apis/library/secretmanager.googleapis.com (with the new project selected in the top-left) and clicking **Enable**.
 - **If an IT admin created the project instead of the user**, they only need these IAM roles on the project:
   - For initial setup: **Secret Manager Admin** (`roles/secretmanager.admin`) — plus **Service Usage Admin** (`roles/serviceusage.serviceUsageAdmin`) if the Secret Manager API isn't enabled yet.
   - For day-to-day operators later: **Secret Manager Secret Accessor** (`roles/secretmanager.secretAccessor`) on the secret(s) they should access.
 
 ---
 
-## Step 5: Confirm Readiness & Hand Off to `org-setup`
+## Step 5: Confirm Readiness & Hand Off to `cc-orchestrator-org-setup`
 
 Ask the user to confirm they have these three items ready (none of these are secret):
 1. **Google account email** for this organization
@@ -77,4 +77,4 @@ Ask the user to confirm they have these three items ready (none of these are sec
 3. **Billing enabled** on that project
 
 Once confirmed, summarize their ready-to-use values cleanly and tell them:
-> **Your Google Cloud project is ready!** You can now run **`org-setup`** (either right here by saying `run org-setup`, or back in your `org-setup` session) and pick `<gcp-project-id>` when the wizard prompts you.
+> **Your Google Cloud project is ready!** You can now run **`cc-orchestrator-org-setup`** (either right here by saying `run cc-orchestrator-org-setup`, or back in your `cc-orchestrator-org-setup` session) and pick `<gcp-project-id>` when the wizard prompts you.

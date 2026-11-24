@@ -1,13 +1,13 @@
 ---
-name: org-setup
+name: cc-orchestrator-org-setup
 description: >-
   Guides a user step-by-step through onboarding a new organization (or rotating an existing
   organization's secrets) onto its own isolated Google Cloud Secret Manager and gcloud config
   for labs-cce-railway-orchestrator. Use when the user asks to set up a new organization,
-  onboard an org, configure Secret Manager for an org, or invokes /org-setup.
+  onboard an org, configure Secret Manager for an org, or invokes /cc-orchestrator-org-setup.
 ---
 
-# Skill: Organization Setup & Secret Manager Onboarding (`org-setup`)
+# Skill: Organization Setup & Secret Manager Onboarding (`cc-orchestrator-org-setup`)
 
 Use this skill in a new or existing session to set the stage for onboarding an organization onto its own isolated Google Cloud Secret Manager, direct the user to run the secret-safe interactive terminal wizard outside chat, and verify readiness once they return.
 
@@ -66,12 +66,12 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
 
    - **Prerequisite — Google Cloud Vault:**
      - **Google account + GCP Project ID** *(billing enabled)* — Holds this organization's Secret Manager vault (one per organization).
-     - Always explicitly include this callout: *"Don't have a Google Cloud vault (GCP Project with billing) set up yet? Start a separate session (or ask right here) to run **`gcp-project-setup`** (`.agents/skills/gcp-project-setup/SKILL.md`) for a step-by-step walkthrough before running the terminal command below."*
-     - If the user asks for help setting up their Google account or GCP project right here, immediately read and follow **`.agents/skills/gcp-project-setup/SKILL.md`**, then return to this skill.
+     - Always explicitly include this callout: *"Don't have a Google Cloud vault (GCP Project with billing) set up yet? Start a separate session (or ask right here) to run **`cc-orchestrator-gcp-project-setup`** (`.agents/skills/cc-orchestrator-gcp-project-setup/SKILL.md`) for a step-by-step walkthrough before running the terminal command below."*
+     - If the user asks for help setting up their Google account or GCP project right here, immediately read and follow **`.agents/skills/cc-orchestrator-gcp-project-setup/SKILL.md`**, then return to this skill.
 
    - **Helper Skill — Cloudflare Setup (`cloudflare-private-tunnels-env`):**
      - Always explicitly include this callout: *"Need to set up, audit, or retrieve the 6 Cloudflare values (`SCL_CF_*`)? Run the **`cloudflare-private-tunnels-env`** skill (in this session or a separate one)—it uses the Cloudflare MCP plugin to inspect your account, create/attach your Zero Trust Service Token automatically, and guide you through `SCL_CF_API_TOKEN`."*
-     - If the user asks for help with the Cloudflare values right here, activate the **`cloudflare-private-tunnels-env`** skill if it is available in your skills list; otherwise fall back to `.agents/skills/org-setup/references/credential-guide.md`.
+     - If the user asks for help with the Cloudflare values right here, activate the **`cloudflare-private-tunnels-env`** skill if it is available in your skills list; otherwise fall back to `.agents/skills/cc-orchestrator-org-setup/references/credential-guide.md`.
 
    - **Shared Operator Settings** *(used by anyone operating workers in this org)*:
      | Setting | Description |
@@ -93,7 +93,7 @@ Present the following clearly to the user (substituting the real `<REPO_ROOT>` p
    - **Interactive Help Offer (Always Include):**
      Tell the user clearly:
      > *"Need help finding or creating any of these values? Just tell me which one(s) (for example, 'walk me through Cloudflare Access', 'where do I get my Railway token?', or 'walk me through all of them one by one') and I'll guide you step-by-step right here—keeping the actual secret values in your password manager until you run the terminal command."*
-   - Whenever the user asks where or how to get any setting(s), read **`.agents/skills/org-setup/references/credential-guide.md`** and guide them interactively one item (or group) at a time!
+   - Whenever the user asks where or how to get any setting(s), read **`.agents/skills/cc-orchestrator-org-setup/references/credential-guide.md`** and guide them interactively one item (or group) at a time!
 
 3. **Exact Command to Run in Local Terminal (Outside Chat):**
    ```bash
@@ -131,4 +131,4 @@ Once the user confirms the wizard completed:
    - `Secret Source: org:<org-name>/gcp-secret-manager:<gcp-project>`
    - `Shared Operator Environment Variables: READY` and `Admin Bootstrap Secrets: READY`
    - `railway whoami` succeeded
-4. Offer to transition straight into **`.agents/skills/orchestrate-claude/SKILL.md`** for `<org-name>` (e.g., **Fleet Discovery (`list`)**, **Bootstrap** a new worker, or **Operate** an existing worker).
+4. Offer to transition straight into **`.agents/skills/cc-orchestrator-orchestrate-claude/SKILL.md`** for `<org-name>` (e.g., **Fleet Discovery (`list`)**, **Bootstrap** a new worker, or **Operate** an existing worker).
