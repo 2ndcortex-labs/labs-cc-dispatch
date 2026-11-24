@@ -192,8 +192,9 @@ supergateway \
   --ssePath "/files/sse" \
   --messagePath "/files/message" &
 
-echo "[entrypoint] Starting ttyd web terminal on 127.0.0.1:7681..."
-ttyd -i 127.0.0.1 -p 7681 -W -b /terminal tmux attach-session -t "${TMUX_SESSION}" &
+TERMINAL_TITLE="${PROJECT_SLUG:-${TMUX_SESSION}}"
+echo "[entrypoint] Starting ttyd web terminal (${TERMINAL_TITLE}) on 127.0.0.1:7681..."
+ttyd -i 127.0.0.1 -p 7681 -W -b /terminal -t "titleFixed=${TERMINAL_TITLE}" tmux attach-session -t "${TMUX_SESSION}" &
 
 # ---------------------------------------------------------------------------
 # 4. Start Internal Auth & Routing Gateway on 127.0.0.1:8080
