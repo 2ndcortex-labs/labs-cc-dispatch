@@ -158,6 +158,7 @@ const hookEntry = [{ hooks: [{ type: 'command', command: 'node /app/claude-hook.
 cfg.hooks = {
   ...(cfg.hooks && typeof cfg.hooks === 'object' ? cfg.hooks : {}),
   UserPromptSubmit: hookEntry,
+  PreToolUse: hookEntry,
   Stop: hookEntry,
   PermissionRequest: hookEntry,
   Notification: hookEntry,

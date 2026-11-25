@@ -11,7 +11,10 @@ import {
   readMergedClaudeState,
   readOrchestrationLock,
   registerAgPromptTicket,
+  requestOperatorFeedback,
   setOrchestrationPaused,
+  submitOperatorFeedback,
+  updateTelemetry,
 } from './orchestration-control.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
@@ -45,7 +48,10 @@ function isClaudeReadyForInput(st, afterSeq, mode = 'turn') {
   if (mode === 'resume') {
     return st.orchestrationPaused === false;
   }
-  if (st.orchestrationPaused === true) {
+  if (mode === 'feedback') {
+    return st.operatorFeedback?.waiting === false;
+  }
+  if (st.orchestrationPaused === true || st.operatorFeedback?.waiting === true) {
     return true;
   }
   return Number(st.seq || 0) > afterSeq && st.state !== 'working';
@@ -53,7 +59,8 @@ function isClaudeReadyForInput(st, afterSeq, mode = 'turn') {
 
 function handleClaudeStateWait(req, res, urlObj) {
   const afterSeq = Number.parseInt(urlObj.searchParams.get('afterSeq') || '0', 10) || 0;
-  const mode = urlObj.searchParams.get('mode') === 'resume' ? 'resume' : 'turn';
+  const rawMode = urlObj.searchParams.get('mode') || 'turn';
+  const mode = rawMode === 'resume' || rawMode === 'feedback' ? rawMode : 'turn';
   const rawTimeout = Number.parseInt(urlObj.searchParams.get('timeout') || '45', 10);
   // Cap at 55s so long-polls never hit Cloudflare's 100s proxy idle timeout
   const timeoutSec = Math.min(Math.max(Number.isFinite(rawTimeout) ? rawTimeout : 45, 1), 55);
@@ -753,8 +760,83 @@ function handleExpectPrompt(req, res) {
     }
     const ttlMs = Number.isFinite(Number(parsed.ttlMs)) ? Number(parsed.ttlMs) : undefined;
     const ticket = registerAgPromptTicket(promptText, { ttlMs });
+    const orchName = typeof parsed.orchestratorName === 'string' ? parsed.orchestratorName.trim() : '';
+    const orchModel = typeof parsed.orchestratorModel === 'string' ? parsed.orchestratorModel.trim() : '';
+    const orchEffort = typeof parsed.orchestratorEffort === 'string' ? parsed.orchestratorEffort.trim() : '';
+    if (orchName || orchModel || orchEffort) {
+      updateTelemetry((t) => {
+        if (orchName) t.orchestrator.name = orchName;
+        if (orchModel) t.orchestrator.model = orchModel;
+        if (orchEffort) t.orchestrator.effort = orchEffort;
+        return t;
+      });
+    }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ ok: true, worker: slug, ...ticket }));
+  });
+}
+
+function handleRequestFeedback(req, res) {
+  if (!isValidToken(req)) {
+    res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Unauthorized (Bearer token required)' }));
+  }
+
+  readJsonBody(req, res, 16384, (parsed) => {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const question = typeof parsed.question === 'string' ? parsed.question.trim() : '';
+    if (!question) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: 'question is required' }));
+    }
+    const result = requestOperatorFeedback({
+      question,
+      requestedBy: typeof parsed.requestedBy === 'string' ? parsed.requestedBy.trim() : 'orchestrator',
+      orchestratorName: typeof parsed.orchestratorName === 'string' ? parsed.orchestratorName.trim() : '',
+      orchestratorModel: typeof parsed.orchestratorModel === 'string' ? parsed.orchestratorModel.trim() : '',
+      orchestratorEffort: typeof parsed.orchestratorEffort === 'string' ? parsed.orchestratorEffort.trim() : '',
+    });
+    const merged = readClaudeState();
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      ok: true,
+      worker: slug,
+      feedback: result.feedback,
+      state: merged.state,
+      seq: merged.seq,
+      message: `Worker '${slug}' is now waiting for operator feedback.`,
+    }));
+  });
+}
+
+function handleFeedbackReply(req, res) {
+  if (!isValidToken(req) && (req.headers['x-requested-with'] || '').toLowerCase() !== 'fetch') {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Missing X-Requested-With: fetch header' }));
+  }
+
+  readJsonBody(req, res, 16384, (parsed) => {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const reply = typeof parsed.reply === 'string' ? parsed.reply.trim() : '';
+    const approve = Boolean(parsed.approve);
+    if (!reply && !approve) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: 'reply or approve=true is required' }));
+    }
+    const repliedBy = typeof parsed.repliedBy === 'string' && parsed.repliedBy.trim()
+      ? parsed.repliedBy.trim()
+      : (isValidToken(req) ? 'api' : 'web-control');
+    const result = submitOperatorFeedback({ reply, approve, repliedBy });
+    const merged = readClaudeState();
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      ok: true,
+      worker: slug,
+      feedback: result.feedback,
+      state: merged.state,
+      seq: merged.seq,
+      message: `Operator feedback sent to worker '${slug}'.`,
+    }));
   });
 }
 
@@ -851,6 +933,7 @@ export function isAuthorized(req) {
     '/orchestration/status',
     '/orchestration/pause',
     '/orchestration/resume',
+    '/orchestration/feedback-reply',
   ]);
   if ((url.startsWith('/terminal') || cfBrowserPaths.has(pathname)) && req.headers['cf-access-jwt-assertion']) {
     return true;
@@ -912,6 +995,12 @@ export const server = http.createServer((req, res) => {
   }
   if (req.method === 'POST' && urlObj.pathname === '/orchestration/expect-prompt') {
     return handleExpectPrompt(req, res);
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/orchestration/request-feedback') {
+    return handleRequestFeedback(req, res);
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/orchestration/feedback-reply') {
+    return handleFeedbackReply(req, res);
   }
   if (req.method === 'GET' && urlObj.pathname === '/github-auth/status') {
     const slug = process.env.PROJECT_SLUG || 'claude-worker';

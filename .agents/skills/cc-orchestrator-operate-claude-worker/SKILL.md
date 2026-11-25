@@ -169,7 +169,7 @@ Every worker container installs non-blocking Claude Code lifecycle hooks in `/wo
      - Read-only inspection (`capture-pane`, `/files`, `GET /claude-state`) remains allowed while paused. If the user asks you to wait automatically for them to finish, run `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --wait-for-resume --max-wait 300`.
    - **If exit code is `124` (timeout):** The prompt **was already sent**—do **not** re-run `send-and-wait.sh` (that would double-send). Instead, capture the tmux pane or resume waiting with `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --after-seq <seq>`.
 
-*(Fine-grained control: `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state`, `--after-seq <N>`, and `--wait-for-resume` remain available whenever you send input manually or pause for a human barge-in.)*
+*(Fine-grained control: `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state`, `--after-seq <N>`, and `--wait-for-resume` remain available whenever you send input manually or pause for a human barge-in. To explicitly pause a worker and ask the Operator a question on the Fleet Dashboard with an inline reply box, run `./scripts/request-feedback.sh "${PROJECT_SLUG}" "<question>" --wait --max-wait 600`.)*
 
 ## 6. Human Web Terminal (`/terminal`) & Orchestration Control (`/control`)
 - Share **`https://${WORKER_HOST}/terminal`** when the user wants to view or type in the live `claude-work` tmux session in their browser.

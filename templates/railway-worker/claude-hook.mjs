@@ -8,13 +8,16 @@
  *  1. Atomically updates /tmp/claude-state.json so gateway.mjs serves deterministic
  *     GET /claude-state and GET /claude-state/wait.
  *  2. Handles /cc-orchestration-barge, /cc-orchestration-resume, and automatic
- *     human barge-in detection on UserPromptSubmit (via single-use AG prompt tickets)
- *     so human Remote Control / terminal prompts suspend AG orchestration cleanly.
+ *     human barge-in detection on UserPromptSubmit (via single-use AG prompt tickets).
+ *  3. Records lightweight live telemetry in ${CLAUDE_CONFIG_DIR}/telemetry.json:
+ *     live PreToolUse activity, model/effort, per-turn token usage, context fill %,
+ *     24h/48h/7d rolling turn counts, and a redacted mini back-and-forth ticker.
  *
  * Always exits 0. Prints JSON hook output to stdout ONLY when announcing a
  * barge-in / resume transition.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -22,12 +25,17 @@ import {
   getAgTicketFile,
   getClaudeStateFile,
   getLastSessionFile,
+  getOperatorFeedbackFile,
   getOrchestrationLockFile,
+  getTelemetryFile,
   parseOrchestrationSlashCommand,
   readLastSession,
+  readOperatorFeedback,
   readOrchestrationLock,
   readRawClaudeState,
+  redactSnippet,
   setOrchestrationPaused,
+  updateTelemetry,
   writeAtomicJson,
   writeLastSession,
 } from './orchestration-control.mjs';
@@ -53,11 +61,11 @@ function extractTextFromContent(content) {
   return parts.join('\n').trim();
 }
 
-export function extractLastAssistantMessage(transcriptPath) {
-  if (!transcriptPath || typeof transcriptPath !== 'string') return '';
+export function extractTranscriptSummary(transcriptPath) {
+  const empty = { text: '', model: '', usage: null };
+  if (!transcriptPath || typeof transcriptPath !== 'string') return empty;
   try {
     const stat = fs.statSync(transcriptPath);
-    // Read at most the trailing 256 KB to stay fast on long sessions
     const readBytes = Math.min(stat.size, 262144);
     const fd = fs.openSync(transcriptPath, 'r');
     let chunk = '';
@@ -70,6 +78,10 @@ export function extractLastAssistantMessage(transcriptPath) {
     }
 
     const lines = chunk.split(/\r?\n/);
+    let foundText = '';
+    let foundModel = '';
+    let foundUsage = null;
+
     for (let i = lines.length - 1; i >= 0; i -= 1) {
       const line = lines[i].trim();
       if (!line) continue;
@@ -81,19 +93,68 @@ export function extractLastAssistantMessage(transcriptPath) {
       }
       const msg = entry?.message ?? entry;
       const role = msg?.role ?? entry?.type;
-      if (role === 'assistant') {
+      if (role !== 'assistant') continue;
+
+      if (!foundModel && typeof msg?.model === 'string' && msg.model.trim()) {
+        foundModel = msg.model.trim();
+      }
+      if (!foundUsage && msg?.usage && typeof msg.usage === 'object') {
+        const u = msg.usage;
+        const input = Number(u.input_tokens || 0);
+        const output = Number(u.output_tokens || 0);
+        const cacheRead = Number(u.cache_read_input_tokens || 0);
+        const cacheCreation = Number(u.cache_creation_input_tokens || 0);
+        foundUsage = {
+          input,
+          output,
+          cacheRead,
+          cacheCreation,
+          total: input + output + cacheRead + cacheCreation,
+        };
+      }
+      if (!foundText) {
         const text = extractTextFromContent(msg?.content);
         if (text) {
-          return text.length > MAX_MESSAGE_CHARS
+          foundText = text.length > MAX_MESSAGE_CHARS
             ? `${text.slice(0, MAX_MESSAGE_CHARS)}\n...[truncated]`
             : text;
         }
       }
+      if (foundText && foundModel && foundUsage) break;
+    }
+
+    return { text: foundText, model: foundModel, usage: foundUsage };
+  } catch {
+    return empty;
+  }
+}
+
+export function extractLastAssistantMessage(transcriptPath) {
+  return extractTranscriptSummary(transcriptPath).text;
+}
+
+function readConfiguredClaudeEffort() {
+  try {
+    const configDir = process.env.CLAUDE_CONFIG_DIR
+      || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'claude');
+    const raw = fs.readFileSync(path.join(configDir, 'settings.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.effortLevel === 'string' && parsed.effortLevel.trim()) {
+      return parsed.effortLevel.trim();
+    }
+    if (typeof parsed?.thinkingEffort === 'string' && parsed.thinkingEffort.trim()) {
+      return parsed.thinkingEffort.trim();
     }
   } catch {
-    // Best-effort only
+    // Ignore missing settings
   }
-  return '';
+  return 'default';
+}
+
+function estimateContextLimit(modelName = '') {
+  const m = String(modelName || '').toLowerCase();
+  if (m.includes('1m') || m.includes('1000k')) return 1_000_000;
+  return 200_000;
 }
 
 function summarizeToolInput(toolInput) {
@@ -104,6 +165,23 @@ function summarizeToolInput(toolInput) {
   } catch {
     return '';
   }
+}
+
+function summarizeToolTarget(toolName = '', toolInput = null) {
+  if (!toolInput || typeof toolInput !== 'object') return '';
+  const cand = toolInput.file_path
+    || toolInput.path
+    || toolInput.command
+    || toolInput.pattern
+    || toolInput.query
+    || toolInput.description
+    || '';
+  if (!cand) return '';
+  const str = String(cand).trim();
+  if ((toolInput.file_path || toolInput.path) && str.includes('/')) {
+    return redactSnippet(path.basename(str), 48);
+  }
+  return redactSnippet(str, 48);
 }
 
 function buildHookNotice(systemMessage, additionalContext) {
@@ -121,10 +199,28 @@ export function processHookPayload(payload, options = {}) {
   const lockFile = options.lockFile || getOrchestrationLockFile();
   const ticketFile = options.ticketFile || getAgTicketFile();
   const lastSessionFile = options.lastSessionFile || getLastSessionFile();
+  const telemetryFile = options.telemetryFile || getTelemetryFile();
+  const feedbackFile = options.feedbackFile || getOperatorFeedbackFile();
   const autoBargeEnabled = options.autoBarge ?? (process.env.ORCHESTRATION_AUTO_BARGE !== '0');
 
   const prev = readRawClaudeState(stateFile);
   const event = payload?.hook_event_name || '';
+  const nowIso = new Date().toISOString();
+
+  // Lightweight PreToolUse: record active tool for dashboard liveness WITHOUT bumping seq
+  if (event === 'PreToolUse') {
+    const tName = String(payload?.tool_name || '').trim();
+    if (tName) {
+      const target = summarizeToolTarget(tName, payload?.tool_input);
+      updateTelemetry((t) => {
+        t.claude.currentTool = tName;
+        t.claude.currentToolTarget = target;
+        t.claude.currentToolAt = nowIso;
+        return t;
+      }, telemetryFile);
+    }
+    return { state: prev, hookOutput: null };
+  }
 
   if (event === 'Notification') {
     const ntype = payload?.notification_type || '';
@@ -134,7 +230,8 @@ export function processHookPayload(payload, options = {}) {
     }
   }
 
-  let claudeActivity = prev.claudeActivity || (prev.state === 'paused_by_human' ? 'idle' : prev.state || 'unknown');
+  let claudeActivity = prev.claudeActivity
+    || (prev.state === 'paused_by_human' || prev.state === 'waiting_operator' ? 'idle' : prev.state || 'unknown');
   let lastMessage = prev.lastMessage || '';
   let promptMessage = '';
   let toolName = '';
@@ -145,14 +242,18 @@ export function processHookPayload(payload, options = {}) {
     case 'UserPromptSubmit': {
       claudeActivity = 'working';
       const promptText = typeof payload?.prompt === 'string' ? payload.prompt.trim() : '';
+      let promptSender = 'ag';
+
       if (promptText) {
         const slash = parseOrchestrationSlashCommand(promptText);
         if (slash?.command === 'barge') {
+          promptSender = 'human';
           setOrchestrationPaused(true, {
             reason: 'slash-command',
             source: '/cc-orchestration-barge',
             syncState: false,
             lockFile,
+            feedbackFile,
           });
           promptMessage = 'AG orchestration suspended (/cc-orchestration-barge)';
           hookOutput = buildHookNotice(
@@ -162,10 +263,12 @@ export function processHookPayload(payload, options = {}) {
               : `Antigravity orchestration lock is ALREADY active (set by the hook; do not run shell commands). Reply concisely with ONLY this line: "${BARGE_BANNER}"`
           );
         } else if (slash?.command === 'resume') {
+          promptSender = 'human';
           setOrchestrationPaused(false, {
             source: '/cc-orchestration-resume',
             syncState: false,
             lockFile,
+            feedbackFile,
           });
           promptMessage = 'AG orchestration resumed (/cc-orchestration-resume)';
           hookOutput = buildHookNotice(
@@ -177,11 +280,13 @@ export function processHookPayload(payload, options = {}) {
         } else if (autoBargeEnabled) {
           const matchedTicket = consumeAgPromptTicket(promptText, ticketFile);
           if (!matchedTicket) {
+            promptSender = 'human';
             const res = setOrchestrationPaused(true, {
               reason: 'auto-barge',
               source: 'human-prompt',
               syncState: false,
               lockFile,
+              feedbackFile,
             });
             promptMessage = 'AG orchestration suspended (human auto-barge)';
             if (res.changed) {
@@ -193,22 +298,82 @@ export function processHookPayload(payload, options = {}) {
           }
         }
       }
+
+      updateTelemetry((t) => {
+        t.orchestrator.lastSentAt = nowIso;
+        t.orchestrator.lastSender = promptSender;
+        if (!t.orchestrator.name) t.orchestrator.name = 'AG';
+        t.claude.lastTurnStartedAt = nowIso;
+        t.claude.currentTool = '';
+        t.claude.currentToolTarget = '';
+        t.claude.currentToolAt = '';
+        const snippet = redactSnippet(promptText, 96);
+        if (snippet) {
+          t.recentMessages.push({ sender: promptSender, text: snippet, ts: nowIso });
+        }
+        return t;
+      }, telemetryFile);
       break;
     }
-    case 'Stop':
+    case 'Stop': {
       claudeActivity = 'idle';
+      const transcriptInfo = extractTranscriptSummary(payload?.transcript_path);
       if (typeof payload?.last_assistant_message === 'string' && payload.last_assistant_message.trim()) {
         lastMessage = payload.last_assistant_message.slice(0, MAX_MESSAGE_CHARS);
-      } else {
-        const extracted = extractLastAssistantMessage(payload?.transcript_path);
-        if (extracted) lastMessage = extracted;
+      } else if (transcriptInfo.text) {
+        lastMessage = transcriptInfo.text;
       }
+
+      const effort = readConfiguredClaudeEffort();
+      updateTelemetry((t) => {
+        t.claude.lastReplyAt = nowIso;
+        t.claude.currentTool = '';
+        t.claude.currentToolTarget = '';
+        t.claude.currentToolAt = '';
+        t.claude.effort = effort;
+        if (transcriptInfo.model) {
+          t.claude.model = transcriptInfo.model;
+        }
+        const ctxLimit = estimateContextLimit(t.claude.model);
+        t.claude.contextLimit = ctxLimit;
+        let turnTotal = 0;
+        if (transcriptInfo.usage) {
+          t.claude.lastTurnTokens = transcriptInfo.usage;
+          turnTotal = transcriptInfo.usage.total;
+          const ctxUsed = transcriptInfo.usage.input
+            + transcriptInfo.usage.cacheRead
+            + transcriptInfo.usage.cacheCreation;
+          t.claude.contextUsed = ctxUsed;
+          t.claude.contextPct = ctxLimit > 0 ? Math.min(100, Math.round((ctxUsed / ctxLimit) * 100)) : 0;
+        }
+        t.turnHistory.push({
+          ts: Date.now(),
+          input: transcriptInfo.usage?.input || 0,
+          output: transcriptInfo.usage?.output || 0,
+          cacheRead: transcriptInfo.usage?.cacheRead || 0,
+          cacheCreation: transcriptInfo.usage?.cacheCreation || 0,
+          total: turnTotal,
+          sender: t.orchestrator.lastSender || 'ag',
+        });
+        const snippet = redactSnippet(lastMessage, 96);
+        if (snippet) {
+          t.recentMessages.push({ sender: 'claude', text: snippet, ts: nowIso });
+        }
+        return t;
+      }, telemetryFile);
       break;
+    }
     case 'PermissionRequest':
       claudeActivity = 'waiting_permission';
       toolName = String(payload?.tool_name || '');
       toolInputSummary = summarizeToolInput(payload?.tool_input);
       promptMessage = toolName ? `Permission requested for ${toolName}` : 'Permission requested';
+      updateTelemetry((t) => {
+        t.claude.currentTool = toolName;
+        t.claude.currentToolTarget = summarizeToolTarget(toolName, payload?.tool_input);
+        t.claude.currentToolAt = nowIso;
+        return t;
+      }, telemetryFile);
       break;
     case 'Notification':
       claudeActivity = 'waiting_input';
@@ -219,8 +384,10 @@ export function processHookPayload(payload, options = {}) {
   }
 
   const lock = readOrchestrationLock(lockFile);
-  const effectiveState = lock.paused ? 'paused_by_human' : claudeActivity;
-  const nowIso = new Date().toISOString();
+  const feedback = readOperatorFeedback(feedbackFile);
+  const effectiveState = lock.paused
+    ? 'paused_by_human'
+    : (feedback.waiting ? 'waiting_operator' : claudeActivity);
   const resolvedSessionId = payload?.session_id || prev.sessionId || '';
   const resolvedCwd = payload?.cwd || prev.cwd || '';
   if (resolvedSessionId) {
@@ -246,6 +413,7 @@ export function processHookPayload(payload, options = {}) {
     pausedReason: lock.pausedReason,
     pausedSource: lock.pausedSource,
     resumedAt: lock.resumedAt,
+    operatorFeedback: feedback,
   };
 
   writeAtomicJson(stateFile, next);

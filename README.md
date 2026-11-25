@@ -43,7 +43,7 @@ Each `<project-slug>` worker container runs `entrypoint.sh`, which launches four
 | `https://<slug>.<SCL_CF_DOMAIN>/terminal` | `127.0.0.1:7681` | `ttyd` live browser terminal (`claude-work` session, tab titled `<slug>`) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
 | `https://<slug>.<SCL_CF_DOMAIN>/control` | `127.0.0.1:8080` | `gateway.mjs` mobile/browser AG orchestration Pause/Resume toggle + live status (`/orchestration/status`, `/pause`, `/resume`) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
 | `https://<slug>.<SCL_CF_DOMAIN>/github-auth` | `127.0.0.1:8080` | `gateway.mjs` password-masked worker-to-repo Fine-Grained PAT form (`GET`/`POST`, `/github-auth/status`, supports `?mode=primary\|owner&purpose=nexus\|target\|reference&repo=<url>`) | CF Access (`Cf-Access-Jwt-Assertion`) or Bearer Token |
-| `https://cc-orchestrations.<SCL_CF_DOMAIN>` | Cloudflare Worker | Fleet Dashboard (`templates/fleet-dashboard/worker.mjs`) auto-discovering all `rw-*` workers with live status, Pause/Resume, and links to `/terminal`, `/control`, and `/github-auth` | CF Access (`Cf-Access-Jwt-Assertion`) |
+| `https://cc-orchestrations.<SCL_CF_DOMAIN>` | Cloudflare Worker | Mission Control Fleet Dashboard (`templates/fleet-dashboard/worker.mjs`) auto-discovering all `rw-*` workers with live dual clocks, `PreToolUse` activity, model/effort, token & context meter, 24h/48h/7d turns, icon-tagged back-and-forth ticker, Pause/Resume, and inline Operator Feedback replies (`scripts/request-feedback.sh`) | CF Access (`Cf-Access-Jwt-Assertion`) |
 
 *Note: `railway domain` is never used. The container has no public Railway URL; all traffic enters exclusively through the Cloudflare Tunnel.*
 

@@ -22,6 +22,7 @@ for script in \
   scripts/mcp-config.sh \
   scripts/wait-for-claude.sh \
   scripts/send-and-wait.sh \
+  scripts/request-feedback.sh \
   scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
@@ -47,6 +48,7 @@ bash -n \
   scripts/mcp-config.sh \
   scripts/wait-for-claude.sh \
   scripts/send-and-wait.sh \
+  scripts/request-feedback.sh \
   scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
@@ -285,6 +287,8 @@ process.env.CLAUDE_STATE_FILE = stateFile;
 process.env.ORCHESTRATION_LOCK_FILE = path.join(tmpDir, 'orchestration-lock.json');
 process.env.AG_TICKET_FILE = path.join(tmpDir, 'ag-tickets.json');
 process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
+process.env.CLAUDE_TELEMETRY_FILE = path.join(tmpDir, 'telemetry.json');
+process.env.OPERATOR_FEEDBACK_FILE = path.join(tmpDir, 'operator-feedback.json');
 
 const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 const { server } = await import('./templates/railway-worker/gateway.mjs');
@@ -396,6 +400,8 @@ process.env.CLAUDE_STATE_FILE = stateFile;
 process.env.ORCHESTRATION_LOCK_FILE = path.join(tmpDir, 'orchestration-lock.json');
 process.env.AG_TICKET_FILE = path.join(tmpDir, 'ag-tickets.json');
 process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
+process.env.CLAUDE_TELEMETRY_FILE = path.join(tmpDir, 'telemetry.json');
+process.env.OPERATOR_FEEDBACK_FILE = path.join(tmpDir, 'operator-feedback.json');
 
 const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 
@@ -703,7 +709,7 @@ with open(os.path.join(cfg_dir, "settings.json"), "r", encoding="utf-8") as fh:
     cfg = json.load(fh)
 assert cfg.get("theme") == "dark", "existing settings in CLAUDE_CONFIG_DIR must be preserved"
 assert cfg.get("remoteControlAtStartup") is True, "remoteControlAtStartup must default to true in persistent interactive mode"
-for ev in ("UserPromptSubmit", "Stop", "PermissionRequest", "Notification"):
+for ev in ("UserPromptSubmit", "PreToolUse", "Stop", "PermissionRequest", "Notification"):
     assert ev in cfg.get("hooks", {}), f"missing hook {ev}"
 for skill in ("cc-orchestration-barge", "cc-orchestration-resume"):
     p = os.path.join(cfg_dir, "skills", skill, "SKILL.md")
@@ -756,6 +762,8 @@ process.env.CLAUDE_STATE_FILE = stateFile;
 process.env.ORCHESTRATION_LOCK_FILE = lockFile;
 process.env.AG_TICKET_FILE = ticketFile;
 process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
+process.env.CLAUDE_TELEMETRY_FILE = path.join(tmpDir, 'telemetry.json');
+process.env.OPERATOR_FEEDBACK_FILE = path.join(tmpDir, 'operator-feedback.json');
 
 let tmuxWriteCount = 0;
 let tmuxReadCount = 0;
@@ -973,6 +981,8 @@ process.env.PROJECT_SLUG = 'demo-resume';
 process.env.CLAUDE_STATE_FILE = stateFile;
 process.env.ORCHESTRATION_LOCK_FILE = lockFile;
 process.env.CLAUDE_LAST_SESSION_FILE = lastSessionFile;
+process.env.CLAUDE_TELEMETRY_FILE = path.join(tmpDir, 'telemetry.json');
+process.env.OPERATOR_FEEDBACK_FILE = path.join(tmpDir, 'operator-feedback.json');
 
 const { processHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 const { server } = await import('./templates/railway-worker/gateway.mjs');
@@ -1184,6 +1194,149 @@ try {
   console.log('Fleet Dashboard Cloudflare Worker tests passed!');
 } finally {
   globalThis.fetch = origFetch;
+}
+NODE_EOF
+
+echo "18. Testing Mission Control telemetry (PreToolUse, tokens/context, 24h/48h/7d turns, redacted ticker, & Operator Feedback flow)..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-test-'));
+const stateFile = path.join(tmpDir, 'claude-state.json');
+const lockFile = path.join(tmpDir, 'orchestration-lock.json');
+const ticketFile = path.join(tmpDir, 'ag-tickets.json');
+const lastSessionFile = path.join(tmpDir, 'last-session.json');
+const telemetryFile = path.join(tmpDir, 'telemetry.json');
+const feedbackFile = path.join(tmpDir, 'operator-feedback.json');
+const transcriptFile = path.join(tmpDir, 'transcript.jsonl');
+
+process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
+process.env.PROJECT_SLUG = 'demo-mc';
+process.env.CLAUDE_STATE_FILE = stateFile;
+process.env.ORCHESTRATION_LOCK_FILE = lockFile;
+process.env.AG_TICKET_FILE = ticketFile;
+process.env.CLAUDE_LAST_SESSION_FILE = lastSessionFile;
+process.env.CLAUDE_TELEMETRY_FILE = telemetryFile;
+process.env.OPERATOR_FEEDBACK_FILE = feedbackFile;
+
+const { processHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
+const { server } = await import('./templates/railway-worker/gateway.mjs');
+const fleetMod = await import('./templates/fleet-dashboard/worker.mjs');
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const bearer = { Authorization: 'Bearer test-secret-token-12345', 'Content-Type': 'application/json' };
+const cfHeaders = { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' };
+
+try {
+  // 1. Register AG prompt with orchestrator model & effort metadata
+  const expRes = await fetch(`${base}/orchestration/expect-prompt`, {
+    method: 'POST',
+    headers: bearer,
+    body: JSON.stringify({
+      prompt: 'Check auth token github_pat_SUPERSECRET12345 please',
+      orchestratorName: 'Codex',
+      orchestratorModel: 'o3',
+      orchestratorEffort: 'high',
+    }),
+  });
+  assert.equal(expRes.status, 200);
+
+  const uTurn = processHookPayload({
+    hook_event_name: 'UserPromptSubmit',
+    session_id: 'sess-mc-1',
+    prompt: 'Check auth token github_pat_SUPERSECRET12345 please',
+  });
+  assert.equal(uTurn.state.state, 'working');
+  const seqBeforeTool = uTurn.state.seq;
+
+  // 2. PreToolUse updates live currentTool without bumping seq
+  const toolTurn = processHookPayload({
+    hook_event_name: 'PreToolUse',
+    tool_name: 'Bash',
+    tool_input: { command: 'npm test -- auth.spec.ts' },
+  });
+  assert.equal(toolTurn.state.seq, seqBeforeTool);
+
+  const midStatus = await (await fetch(`${base}/orchestration/status`, { headers: bearer })).json();
+  assert.equal(midStatus.telemetry.claude.currentTool, 'Bash');
+  assert.ok(midStatus.telemetry.claude.currentToolTarget.includes('npm test'));
+  assert.equal(midStatus.telemetry.orchestrator.name, 'Codex');
+  assert.equal(midStatus.telemetry.orchestrator.model, 'o3');
+  assert.equal(midStatus.telemetry.orchestrator.effort, 'high');
+  // Verify secret redaction in recentMessages ticker
+  assert.ok(midStatus.telemetry.recentMessages.some((m) => m.sender === 'ag' && m.text.includes('[REDACTED]') && !m.text.includes('SUPERSECRET')));
+
+  // 3. Stop extracts model + usage tokens + contextPct + rolling 24h/48h/7d turn counts
+  fs.writeFileSync(
+    transcriptFile,
+    JSON.stringify({
+      message: {
+        role: 'assistant',
+        model: 'claude-opus-4-6',
+        usage: { input_tokens: 12000, output_tokens: 1500, cache_read_input_tokens: 68000, cache_creation_input_tokens: 0 },
+        content: [{ type: 'text', text: 'All auth tests passed cleanly.' }],
+      },
+    }) + '\n'
+  );
+  processHookPayload({ hook_event_name: 'Stop', session_id: 'sess-mc-1', transcript_path: transcriptFile });
+
+  const afterStop = await (await fetch(`${base}/orchestration/status`, { headers: bearer })).json();
+  assert.equal(afterStop.telemetry.claude.model, 'claude-opus-4-6');
+  assert.equal(afterStop.telemetry.claude.currentTool, '');
+  assert.equal(afterStop.telemetry.claude.lastTurnTokens.output, 1500);
+  assert.equal(afterStop.telemetry.claude.contextUsed, 80000);
+  assert.equal(afterStop.telemetry.claude.contextPct, 40);
+  assert.equal(afterStop.telemetry.rolling.turns24h, 1);
+  assert.equal(afterStop.telemetry.rolling.turns48h, 1);
+  assert.equal(afterStop.telemetry.rolling.turns7d, 1);
+  assert.ok(afterStop.telemetry.recentMessages.some((m) => m.sender === 'claude' && m.text.includes('All auth tests passed')));
+
+  // 4. Request Operator Feedback -> state becomes waiting_operator -> feedback-reply wakes /claude-state/wait?mode=feedback
+  const reqFb = await fetch(`${base}/orchestration/request-feedback`, {
+    method: 'POST',
+    headers: bearer,
+    body: JSON.stringify({ question: 'Use Postgres or SQLite for billing?' }),
+  });
+  assert.equal(reqFb.status, 200);
+  const reqFbJson = await reqFb.json();
+  assert.equal(reqFbJson.state, 'waiting_operator');
+  assert.equal(reqFbJson.feedback.waiting, true);
+
+  const waitPromise = fetch(`${base}/claude-state/wait?mode=feedback&timeout=5`, {
+    headers: { Authorization: 'Bearer test-secret-token-12345' },
+  }).then((r) => r.json());
+
+  setTimeout(async () => {
+    await fetch(`${base}/orchestration/feedback-reply`, {
+      method: 'POST',
+      headers: cfHeaders,
+      body: JSON.stringify({ reply: 'Use Postgres with Prisma.' }),
+    });
+  }, 120);
+
+  const woke = await waitPromise;
+  assert.equal(woke.timedOut, false);
+  assert.equal(woke.operatorFeedback.waiting, false);
+  assert.equal(woke.operatorFeedback.reply, 'Use Postgres with Prisma.');
+
+  // 5. Fleet Worker HTML contains icon-tagged ticker & feedback reply support + forwards feedback-reply cleanly
+  const html = await (await fleetMod.default.fetch(
+    new Request('https://cc-orchestrations.mytunnels.fyi/', { headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' } }),
+    { CF_DOMAIN: 'mytunnels.fyi', ORG_NAME: '2ndcortex-labs', MCP_BASE_SECRET: '0123456789abcdef' }
+  )).text();
+  assert.ok(html.includes('🧭 AG'));
+  assert.ok(html.includes('👤 YOU'));
+  assert.ok(html.includes('✦ CC'));
+  assert.ok(html.includes('🔔 ASK'));
+  assert.ok(html.includes('Operator Feedback Requested'));
+
+  console.log('Mission Control telemetry & Operator Feedback tests passed!');
+} finally {
+  server.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 NODE_EOF
 

@@ -397,11 +397,21 @@ async function main() {
   const beforeSeq = Number(beforeState.seq || 0);
 
   // 1b. Register a single-use AG prompt ticket so UserPromptSubmit knows this prompt
-  //     came from AG (not a human Remote Control barge-in). Also enforces hard 423 lock.
+  //     came from AG (not a human Remote Control barge-in). Also enforces hard 423 lock
+  //     and forwards optional orchestrator identity/model/effort metadata for the dashboard.
+  const orchName = process.env.SCL_ORCHESTRATOR_NAME
+    || (process.env.CODEX_CI || process.env.CODEX_THREAD_ID ? 'Codex' : 'AG');
+  const orchModel = process.env.SCL_ORCHESTRATOR_MODEL || '';
+  const orchEffort = process.env.SCL_ORCHESTRATOR_EFFORT || '';
   const expectRes = await fetch(`${workerUrl}/orchestration/expect-prompt`, {
     method: 'POST',
     headers: { ...baseHeaders, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: promptText }),
+    body: JSON.stringify({
+      prompt: promptText,
+      orchestratorName: orchName,
+      orchestratorModel: orchModel,
+      orchestratorEffort: orchEffort,
+    }),
   });
   if (expectRes.status === 423) {
     const lockedBody = await expectRes.json().catch(() => ({
