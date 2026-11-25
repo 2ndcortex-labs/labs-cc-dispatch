@@ -22,6 +22,7 @@ for script in \
   scripts/mcp-config.sh \
   scripts/wait-for-claude.sh \
   scripts/send-and-wait.sh \
+  scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
   templates/railway-worker/cc-launch \
@@ -46,14 +47,16 @@ bash -n \
   scripts/mcp-config.sh \
   scripts/wait-for-claude.sh \
   scripts/send-and-wait.sh \
+  scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
   templates/railway-worker/cc-launch
 
-echo "4. Checking Node.js syntax on orchestration-control.mjs, gateway.mjs, claude-hook.mjs, and gsm-fetch.mjs..."
+echo "4. Checking Node.js syntax on orchestration-control.mjs, gateway.mjs, claude-hook.mjs, fleet-dashboard/worker.mjs, and gsm-fetch.mjs..."
 node --check templates/railway-worker/orchestration-control.mjs
 node --check templates/railway-worker/gateway.mjs
 node --check templates/railway-worker/claude-hook.mjs
+node --check templates/fleet-dashboard/worker.mjs
 node --check scripts/gsm-fetch.mjs
 
 echo "5. Running gateway.mjs unit & routing smoke tests..."
@@ -1050,6 +1053,137 @@ try {
 } finally {
   server.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
+
+echo "17. Testing Fleet Dashboard Cloudflare Worker (token parity, auth gate, /api/fleet, & Pause/Resume)..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+
+const mod = await import('./templates/fleet-dashboard/worker.mjs');
+const worker = mod.default;
+
+// 1. Web Crypto HMAC token derivation must match scripts/derive-token.sh byte-for-byte
+const baseSecret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+const expectedTok = execFileSync('./scripts/derive-token.sh', ['test-worker'], {
+  encoding: 'utf8',
+  env: { ...process.env, SCL_SECRET_PROVIDER: 'shell', SCL_MCP_BASE_SECRET: baseSecret },
+}).trim();
+const derivedTok = await mod.deriveWorkerToken(baseSecret, 'test-worker');
+assert.equal(derivedTok, expectedTok);
+
+const env = {
+  CF_ACCOUNT_ID: 'acct-123',
+  CF_DOMAIN: 'mytunnels.fyi',
+  ORG_NAME: '2ndcortex-labs',
+  CF_API_TOKEN: 'cf-secret-token',
+  CF_ACCESS_CLIENT_ID: 'cid.access',
+  CF_ACCESS_CLIENT_SECRET: 'cfast_secret',
+  MCP_BASE_SECRET: baseSecret,
+};
+
+// 2. Unauthenticated request without Cloudflare Access JWT must be rejected (403)
+const unauthRes = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/'), env);
+assert.equal(unauthRes.status, 403);
+
+// 3. Authenticated HTML dashboard renders with security headers
+const htmlRes = await worker.fetch(
+  new Request('https://cc-orchestrations.mytunnels.fyi/', {
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' },
+  }),
+  env
+);
+assert.equal(htmlRes.status, 200);
+assert.equal(htmlRes.headers.get('X-Frame-Options'), 'DENY');
+const html = await htmlRes.text();
+assert.ok(html.includes('CC Orchestrations'));
+assert.ok(html.includes('2ndcortex-labs'));
+assert.ok(!html.includes(baseSecret), 'must never leak MCP_BASE_SECRET in HTML');
+
+// 4. Mock Cloudflare Tunnel API + live worker probes for GET /api/fleet & POST toggle
+const origFetch = globalThis.fetch;
+let pausedCalledAuth = '';
+globalThis.fetch = async (url, init = {}) => {
+  const s = String(url);
+  if (s.includes('/cfd_tunnel')) {
+    return new Response(JSON.stringify({
+      success: true,
+      result: [
+        { id: 't1', name: 'rw-test-worker', status: 'healthy', created_at: '2026-11-24T00:00:00Z' },
+        { id: 't2', name: 'rw-offline-box', status: 'down', created_at: '2026-11-24T00:00:00Z' },
+        { id: 't3', name: 'unrelated-tunnel', status: 'healthy' },
+      ],
+    }), { status: 200 });
+  }
+  if (s === 'https://test-worker.mytunnels.fyi/health') {
+    return new Response(JSON.stringify({ ok: true, status: 'ok' }), { status: 200 });
+  }
+  if (s === 'https://test-worker.mytunnels.fyi/orchestration/status') {
+    assert.equal(init.headers.Authorization, `Bearer ${expectedTok}`);
+    return new Response(JSON.stringify({
+      ok: true,
+      state: 'idle',
+      claudeActivity: 'idle',
+      orchestrationPaused: false,
+      lastSessionId: 'sess-fleet-99',
+    }), { status: 200 });
+  }
+  if (s === 'https://test-worker.mytunnels.fyi/github-auth/status') {
+    return new Response(JSON.stringify({ ok: true, connected: true, account: '2ndcortex-labs' }), { status: 200 });
+  }
+  if (s === 'https://test-worker.mytunnels.fyi/orchestration/pause') {
+    pausedCalledAuth = init.headers.Authorization || '';
+    return new Response(JSON.stringify({ ok: true, paused: true, message: 'Suspended.' }), { status: 200 });
+  }
+  return new Response('offline', { status: 530 });
+};
+
+try {
+  const fleetRes = await worker.fetch(
+    new Request('https://cc-orchestrations.mytunnels.fyi/api/fleet', {
+      headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' },
+    }),
+    env
+  );
+  assert.equal(fleetRes.status, 200);
+  const fleet = await fleetRes.json();
+  assert.equal(fleet.ok, true);
+  assert.equal(fleet.mode, 'full');
+  assert.equal(fleet.totalCount, 2);
+  assert.equal(fleet.onlineCount, 1);
+  assert.equal(fleet.workers[0].slug, 'test-worker');
+  assert.equal(fleet.workers[0].online, true);
+  assert.equal(fleet.workers[0].claudeActivity, 'idle');
+  assert.equal(fleet.workers[0].lastSessionId, 'sess-fleet-99');
+  assert.equal(fleet.workers[0].githubConnected, true);
+  assert.equal(fleet.workers[0].urls.terminal, 'https://test-worker.mytunnels.fyi/terminal');
+  assert.equal(fleet.workers[1].slug, 'offline-box');
+  assert.equal(fleet.workers[1].online, false);
+
+  // CSRF guard on POST toggle
+  const csrfFail = await worker.fetch(
+    new Request('https://cc-orchestrations.mytunnels.fyi/api/workers/test-worker/pause', {
+      method: 'POST',
+      headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' },
+    }),
+    env
+  );
+  assert.equal(csrfFail.status, 403);
+
+  const toggleOk = await worker.fetch(
+    new Request('https://cc-orchestrations.mytunnels.fyi/api/workers/test-worker/pause', {
+      method: 'POST',
+      headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'X-Requested-With': 'fetch' },
+    }),
+    env
+  );
+  assert.equal(toggleOk.status, 200);
+  assert.equal(pausedCalledAuth, `Bearer ${expectedTok}`);
+
+  console.log('Fleet Dashboard Cloudflare Worker tests passed!');
+} finally {
+  globalThis.fetch = origFetch;
 }
 NODE_EOF
 
