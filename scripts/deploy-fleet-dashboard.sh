@@ -13,6 +13,7 @@ set -euo pipefail
 
 SUBDOMAIN="cc-orchestrations"
 D1_NAME="cc-orchestrations-db"
+D1_ID=""
 LITE_MODE=0
 
 while [ $# -gt 0 ]; do
@@ -29,12 +30,16 @@ while [ $# -gt 0 ]; do
       D1_NAME="${2:?Missing value for --d1-name}"
       shift 2
       ;;
+    --d1-id)
+      D1_ID="${2:?Missing value for --d1-id}"
+      shift 2
+      ;;
     --lite)
       LITE_MODE=1
       shift
       ;;
     -h|--help)
-      echo "Usage: deploy-fleet-dashboard.sh [--org <org>] [--subdomain <name>] [--d1-name <db>] [--lite]"
+      echo "Usage: deploy-fleet-dashboard.sh [--org <org>] [--subdomain <name>] [--d1-name <db>] [--d1-id <uuid>] [--lite]"
       exit 0
       ;;
     *)
@@ -61,33 +66,57 @@ cp "${REPO_ROOT}/templates/fleet-dashboard/worker.mjs" "${STAGE_DIR}/worker.mjs"
 cp "${REPO_ROOT}/templates/fleet-dashboard/orderbook.mjs" "${STAGE_DIR}/orderbook.mjs"
 cp "${REPO_ROOT}/templates/fleet-dashboard/schema.sql" "${STAGE_DIR}/schema.sql"
 
-echo "[deploy-fleet-dashboard] Ensuring D1 SQLite database '${D1_NAME}' exists..."
-D1_LIST_JSON="$(CLOUDFLARE_ACCOUNT_ID="${ACCOUNT_ID}" npx -y wrangler d1 list --json 2>/dev/null || echo '[]')"
-D1_ID="$(printf '%s' "${D1_LIST_JSON}" | node - "${D1_NAME}" << 'NODE_EOF'
-const fs = require('node:fs');
+resolve_d1_id() {
+  local raw=""
+  raw="$(CLOUDFLARE_ACCOUNT_ID="${ACCOUNT_ID}" npx -y wrangler d1 list --json 2>/dev/null || true)"
+  local id=""
+  id="$(D1_RAW_JSON="${raw}" node - "${D1_NAME}" << 'NODE_EOF'
 const target = process.argv[2];
-try {
-  const arr = JSON.parse(fs.readFileSync(0, 'utf8'));
-  const found = (Array.isArray(arr) ? arr : []).find((d) => d && d.name === target);
-  if (found?.uuid) process.stdout.write(found.uuid);
-} catch {
-  // Ignore
+const raw = String(process.env.D1_RAW_JSON || '').replace(/\x1b\[[0-9;]*m/g, '');
+const start = raw.indexOf('[');
+const end = raw.lastIndexOf(']');
+if (start >= 0 && end > start) {
+  try {
+    const arr = JSON.parse(raw.slice(start, end + 1));
+    const found = (Array.isArray(arr) ? arr : []).find((d) => d && d.name === target);
+    const uuid = found?.uuid || found?.database_id || found?.id || '';
+    if (uuid) process.stdout.write(String(uuid));
+  } catch {
+    // Ignore parse error and fall back
+  }
 }
 NODE_EOF
-)"
+  )"
+  if [ -n "${id}" ]; then
+    printf '%s' "${id}"
+    return 0
+  fi
+  raw="$(CLOUDFLARE_ACCOUNT_ID="${ACCOUNT_ID}" npx -y wrangler d1 info "${D1_NAME}" --json 2>/dev/null || true)"
+  D1_RAW_JSON="${raw}" node - << 'NODE_EOF'
+const raw = String(process.env.D1_RAW_JSON || '').replace(/\x1b\[[0-9;]*m/g, '');
+const start = raw.indexOf('{');
+const end = raw.lastIndexOf('}');
+if (start >= 0 && end > start) {
+  try {
+    const obj = JSON.parse(raw.slice(start, end + 1));
+    const uuid = obj?.uuid || obj?.database_id || obj?.id || '';
+    if (uuid) process.stdout.write(String(uuid));
+  } catch {
+    // Ignore
+  }
+}
+NODE_EOF
+}
+
+echo "[deploy-fleet-dashboard] Ensuring D1 SQLite database '${D1_NAME}' exists..."
+if [ -z "${D1_ID}" ]; then
+  D1_ID="$(resolve_d1_id)"
+fi
 
 if [ -z "${D1_ID}" ]; then
   echo "[deploy-fleet-dashboard] Creating D1 database '${D1_NAME}'..."
   CLOUDFLARE_ACCOUNT_ID="${ACCOUNT_ID}" npx -y wrangler d1 create "${D1_NAME}" >/dev/null
-  D1_LIST_JSON="$(CLOUDFLARE_ACCOUNT_ID="${ACCOUNT_ID}" npx -y wrangler d1 list --json)"
-  D1_ID="$(printf '%s' "${D1_LIST_JSON}" | node - "${D1_NAME}" << 'NODE_EOF'
-const fs = require('node:fs');
-const target = process.argv[2];
-const arr = JSON.parse(fs.readFileSync(0, 'utf8'));
-const found = (Array.isArray(arr) ? arr : []).find((d) => d && d.name === target);
-if (found?.uuid) process.stdout.write(found.uuid);
-NODE_EOF
-)"
+  D1_ID="$(resolve_d1_id)"
 fi
 
 if [ -z "${D1_ID}" ]; then
