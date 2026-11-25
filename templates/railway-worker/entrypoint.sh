@@ -164,6 +164,11 @@ cfg.hooks = {
   Notification: hookEntry,
 };
 
+// Configure official Claude Code statusLine collector so exact 5h/7d plan usage & resets flow to telemetry.json
+if (!cfg.statusLine || typeof cfg.statusLine !== 'object') {
+  cfg.statusLine = { type: 'command', command: 'node /app/claude-statusline.mjs' };
+}
+
 // Default remoteControlAtStartup: true in persistent interactive auth mode (respects explicit false)
 if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
   cfg.remoteControlAtStartup = false;

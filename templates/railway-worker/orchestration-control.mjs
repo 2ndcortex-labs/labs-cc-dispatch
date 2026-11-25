@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const DEFAULT_TICKET_TTL_MS = 60_000;
+const ONE_HOUR_MS = 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 const MAX_RECENT_MESSAGES = 6;
 const MAX_TURN_HISTORY = 2000;
+export const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2', 'P3']);
 
 function getDefaultConfigDir() {
   return process.env.CLAUDE_CONFIG_DIR
@@ -33,6 +35,10 @@ export function getTelemetryFile() {
 
 export function getOperatorFeedbackFile() {
   return process.env.OPERATOR_FEEDBACK_FILE || path.join(getDefaultConfigDir(), 'operator-feedback.json');
+}
+
+export function getRationPolicyFile() {
+  return process.env.RATION_POLICY_FILE || path.join(getDefaultConfigDir(), 'ration-policy.json');
 }
 
 export function getAgTicketFile() {
@@ -138,6 +144,16 @@ export function writeLastSession(
   return record;
 }
 
+function emptyPlanUsage() {
+  return {
+    fiveHourPct: null,
+    fiveHourResetsAt: '',
+    sevenDayPct: null,
+    sevenDayResetsAt: '',
+    updatedAt: '',
+  };
+}
+
 function emptyTelemetry() {
   return {
     orchestrator: {
@@ -146,6 +162,10 @@ function emptyTelemetry() {
       effort: '',
       lastSentAt: '',
       lastSender: '',
+      turnsThisSession: 0,
+      sessionTokens: { input: 0, output: 0, total: 0 },
+      contextPct: null,
+      planUsage: emptyPlanUsage(),
     },
     claude: {
       model: '',
@@ -165,6 +185,7 @@ function emptyTelemetry() {
         cacheCreation: 0,
         total: 0,
       },
+      planUsage: emptyPlanUsage(),
     },
     turnHistory: [],
     recentMessages: [],
@@ -178,11 +199,17 @@ export function readTelemetry(telemetryFile = getTelemetryFile()) {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
       return {
-        orchestrator: { ...base.orchestrator, ...(parsed.orchestrator || {}) },
+        orchestrator: {
+          ...base.orchestrator,
+          ...(parsed.orchestrator || {}),
+          sessionTokens: { ...base.orchestrator.sessionTokens, ...(parsed.orchestrator?.sessionTokens || {}) },
+          planUsage: { ...base.orchestrator.planUsage, ...(parsed.orchestrator?.planUsage || {}) },
+        },
         claude: {
           ...base.claude,
           ...(parsed.claude || {}),
           lastTurnTokens: { ...base.claude.lastTurnTokens, ...(parsed.claude?.lastTurnTokens || {}) },
+          planUsage: { ...base.claude.planUsage, ...(parsed.claude?.planUsage || {}) },
         },
         turnHistory: Array.isArray(parsed.turnHistory) ? parsed.turnHistory : [],
         recentMessages: Array.isArray(parsed.recentMessages) ? parsed.recentMessages : [],
@@ -221,6 +248,8 @@ export function appendRecentMessage(
 
 export function summarizeTelemetry(telemetry = readTelemetry(), nowMs = Date.now()) {
   const history = Array.isArray(telemetry?.turnHistory) ? telemetry.turnHistory : [];
+  let turns1h = 0;
+  let tokens1h = 0;
   let turns24h = 0;
   let turns48h = 0;
   let turns7d = 0;
@@ -243,12 +272,18 @@ export function summarizeTelemetry(telemetry = readTelemetry(), nowMs = Date.now
       turns24h += 1;
       tokens24h += tok;
     }
+    if (age <= ONE_HOUR_MS) {
+      turns1h += 1;
+      tokens1h += tok;
+    }
   }
 
   return {
     orchestrator: telemetry.orchestrator,
     claude: telemetry.claude,
     rolling: {
+      turns1h,
+      tokens1h,
       turns24h,
       turns48h,
       turns7d,
@@ -257,6 +292,181 @@ export function summarizeTelemetry(telemetry = readTelemetry(), nowMs = Date.now
       tokens7d,
     },
     recentMessages: (telemetry.recentMessages || []).slice(-MAX_RECENT_MESSAGES),
+  };
+}
+
+export function readRationPolicy(policyFile = getRationPolicyFile()) {
+  const defaults = {
+    priority: 'P2',
+    maxTurnsPerHour: 0,
+    maxTokensPerHour: 0,
+    boostUntil: '',
+    updatedAt: '',
+  };
+  try {
+    const raw = fs.readFileSync(policyFile, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const prio = VALID_PRIORITIES.has(parsed.priority) ? parsed.priority : 'P2';
+      return {
+        priority: prio,
+        maxTurnsPerHour: Math.max(0, Number.parseInt(parsed.maxTurnsPerHour ?? 0, 10) || 0),
+        maxTokensPerHour: Math.max(0, Number.parseInt(parsed.maxTokensPerHour ?? 0, 10) || 0),
+        boostUntil: typeof parsed.boostUntil === 'string' ? parsed.boostUntil : '',
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      };
+    }
+  } catch {
+    // Missing or unreadable policy file -> default P2
+  }
+  return defaults;
+}
+
+export function writeRationPolicy(updates = {}, policyFile = getRationPolicyFile()) {
+  const prev = readRationPolicy(policyFile);
+  const nowMs = Date.now();
+  const next = { ...prev, updatedAt: new Date(nowMs).toISOString() };
+  if (typeof updates.priority === 'string' && VALID_PRIORITIES.has(updates.priority.toUpperCase())) {
+    next.priority = updates.priority.toUpperCase();
+  }
+  if (updates.maxTurnsPerHour !== undefined) {
+    next.maxTurnsPerHour = Math.max(0, Number.parseInt(updates.maxTurnsPerHour, 10) || 0);
+  }
+  if (updates.maxTokensPerHour !== undefined) {
+    next.maxTokensPerHour = Math.max(0, Number.parseInt(updates.maxTokensPerHour, 10) || 0);
+  }
+  if (updates.clearBoost) {
+    next.boostUntil = '';
+  } else if (updates.boostMinutes !== undefined) {
+    const mins = Math.max(0, Math.min(Number(updates.boostMinutes) || 0, 240));
+    next.boostUntil = mins > 0 ? new Date(nowMs + mins * 60_000).toISOString() : '';
+  }
+  writeAtomicJson(policyFile, next);
+  return next;
+}
+
+export function evaluateRationing({ policy = readRationPolicy(), telemetry = summarizeTelemetry(), nowMs = Date.now() } = {}) {
+  const prio = VALID_PRIORITIES.has(policy?.priority) ? policy.priority : 'P2';
+  const plan = telemetry?.claude?.planUsage || emptyPlanUsage();
+  const roll = telemetry?.rolling || { turns1h: 0, tokens1h: 0 };
+
+  const fiveHourPct = Number.isFinite(Number(plan.fiveHourPct)) && plan.fiveHourPct !== null ? Number(plan.fiveHourPct) : null;
+  const sevenDayPct = Number.isFinite(Number(plan.sevenDayPct)) && plan.sevenDayPct !== null ? Number(plan.sevenDayPct) : null;
+  const fiveResetMs = plan.fiveHourResetsAt ? Date.parse(plan.fiveHourResetsAt) : NaN;
+  const sevenResetMs = plan.sevenDayResetsAt ? Date.parse(plan.sevenDayResetsAt) : NaN;
+
+  let weeklyPace = null;
+  let hoursUntilSevenDayReset = null;
+  if (sevenDayPct !== null && Number.isFinite(sevenResetMs) && sevenResetMs > nowMs) {
+    hoursUntilSevenDayReset = Math.max(0, (sevenResetMs - nowMs) / 3_600_000);
+    const elapsedHours = Math.max(0, Math.min(168, 168 - hoursUntilSevenDayReset));
+    const expectedPct = Math.round((elapsedHours / 168) * 1000) / 10;
+    const deltaPct = Math.round((sevenDayPct - expectedPct) * 10) / 10;
+    weeklyPace = {
+      expectedPct,
+      actualPct: sevenDayPct,
+      deltaPct,
+      hoursUntilReset: Math.round(hoursUntilSevenDayReset * 10) / 10,
+    };
+  }
+
+  let planMode = 'normal';
+  if ((fiveHourPct !== null && fiveHourPct >= 95) || (sevenDayPct !== null && sevenDayPct >= 97)) {
+    planMode = 'hard_cap';
+  } else if (
+    hoursUntilSevenDayReset !== null
+    && hoursUntilSevenDayReset <= 24
+    && sevenDayPct !== null
+    && sevenDayPct < 85
+    && (fiveHourPct === null || fiveHourPct < 88)
+  ) {
+    planMode = 'sprint';
+  } else if (
+    (fiveHourPct !== null && fiveHourPct >= 80)
+    || (weeklyPace && weeklyPace.deltaPct >= 15)
+  ) {
+    planMode = 'conserve';
+  }
+
+  const defaultTurns = { P0: 0, P1: 40, P2: 20, P3: 8 };
+  let effectiveMaxTurnsPerHour = policy.maxTurnsPerHour > 0 ? policy.maxTurnsPerHour : defaultTurns[prio];
+  const effectiveMaxTokensPerHour = policy.maxTokensPerHour > 0 ? policy.maxTokensPerHour : 0;
+
+  let effectiveCooldownSec = 0;
+  let deferBackground = false;
+  if (planMode === 'sprint') {
+    if (prio === 'P2' || prio === 'P3') {
+      effectiveMaxTurnsPerHour = effectiveMaxTurnsPerHour > 0 ? effectiveMaxTurnsPerHour * 2 : 0;
+    }
+    effectiveCooldownSec = 0;
+  } else if (planMode === 'conserve') {
+    if (prio === 'P1' && ((fiveHourPct !== null && fiveHourPct >= 85) || (weeklyPace && weeklyPace.deltaPct >= 25))) {
+      effectiveCooldownSec = 30;
+    } else if (prio === 'P2') {
+      effectiveCooldownSec = (fiveHourPct !== null && fiveHourPct >= 85) ? 180 : 90;
+      if (effectiveMaxTurnsPerHour > 0) effectiveMaxTurnsPerHour = Math.max(4, Math.floor(effectiveMaxTurnsPerHour / 2));
+    } else if (prio === 'P3') {
+      deferBackground = true;
+    }
+  } else if (planMode === 'normal') {
+    if (prio === 'P3') {
+      effectiveCooldownSec = 60;
+    }
+  }
+
+  const boostMs = policy.boostUntil ? Date.parse(policy.boostUntil) : NaN;
+  const boosted = Number.isFinite(boostMs) && boostMs > nowMs;
+
+  let allowed = true;
+  let retryAfterSec = 0;
+  let reason = '';
+
+  if (planMode === 'hard_cap') {
+    allowed = false;
+    const secTo5h = Number.isFinite(fiveResetMs) && fiveResetMs > nowMs ? Math.ceil((fiveResetMs - nowMs) / 1000) : 300;
+    retryAfterSec = Math.max(30, Math.min(secTo5h, 900));
+    reason = `Plan quota near hard cap (5h: ${fiveHourPct ?? '—'}%, 7d: ${sevenDayPct ?? '—'}%). Pausing automated sends until reset.`;
+  } else if (!boosted) {
+    if (deferBackground) {
+      allowed = false;
+      retryAfterSec = 300;
+      reason = `Conservation mode active (5h: ${fiveHourPct ?? '—'}%, 7d: ${sevenDayPct ?? '—'}%). P3 background worker deferred.`;
+    } else if (effectiveMaxTurnsPerHour > 0 && roll.turns1h >= effectiveMaxTurnsPerHour) {
+      allowed = false;
+      retryAfterSec = 180;
+      reason = `${prio} hourly turn cap reached (${roll.turns1h}/${effectiveMaxTurnsPerHour} turns in last hour).`;
+    } else if (effectiveMaxTokensPerHour > 0 && roll.tokens1h >= effectiveMaxTokensPerHour) {
+      allowed = false;
+      retryAfterSec = 180;
+      reason = `${prio} hourly token cap reached (${roll.tokens1h}/${effectiveMaxTokensPerHour} tokens in last hour).`;
+    } else if (effectiveCooldownSec > 0 && telemetry?.orchestrator?.lastSentAt && telemetry?.orchestrator?.lastSender === 'ag') {
+      const lastMs = Date.parse(telemetry.orchestrator.lastSentAt);
+      if (Number.isFinite(lastMs)) {
+        const elapsedSec = Math.floor((nowMs - lastMs) / 1000);
+        if (elapsedSec < effectiveCooldownSec) {
+          allowed = false;
+          retryAfterSec = Math.max(5, effectiveCooldownSec - elapsedSec);
+          reason = `${prio} ${planMode} cooldown (${retryAfterSec}s remaining between automated sends).`;
+        }
+      }
+    }
+  }
+
+  return {
+    priority: prio,
+    planMode,
+    allowed,
+    throttled: !allowed,
+    retryAfterSec,
+    reason,
+    boosted,
+    boostUntil: boosted ? policy.boostUntil : '',
+    turns1h: roll.turns1h || 0,
+    tokens1h: roll.tokens1h || 0,
+    effectiveMaxTurnsPerHour,
+    effectiveMaxTokensPerHour,
+    effectiveCooldownSec,
+    weeklyPace,
   };
 }
 
@@ -391,13 +601,16 @@ export function readMergedClaudeState(
   lockFile = getOrchestrationLockFile(),
   lastSessionFile = getLastSessionFile(),
   telemetryFile = getTelemetryFile(),
-  feedbackFile = getOperatorFeedbackFile()
+  feedbackFile = getOperatorFeedbackFile(),
+  policyFile = getRationPolicyFile()
 ) {
   const st = readRawClaudeState(stateFile);
   const lock = readOrchestrationLock(lockFile);
   const lastSession = readLastSession(lastSessionFile);
   const feedback = readOperatorFeedback(feedbackFile);
   const telemetry = summarizeTelemetry(readTelemetry(telemetryFile));
+  const policy = readRationPolicy(policyFile);
+  const rationing = evaluateRationing({ policy, telemetry });
 
   const claudeActivity = st.claudeActivity
     || (st.state === 'paused_by_human' || st.state === 'waiting_operator' ? 'idle' : st.state || 'unknown');
@@ -424,6 +637,8 @@ export function readMergedClaudeState(
     pausedSource: lock.pausedSource,
     resumedAt: lock.resumedAt,
     operatorFeedback: feedback,
+    policy,
+    rationing,
     telemetry,
   };
 }

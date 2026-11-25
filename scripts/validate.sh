@@ -27,7 +27,8 @@ for script in \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
   templates/railway-worker/cc-launch \
-  templates/railway-worker/claude-hook.mjs; do
+  templates/railway-worker/claude-hook.mjs \
+  templates/railway-worker/claude-statusline.mjs; do
   if [ ! -x "${script}" ]; then
     echo "ERROR: ${script} is not executable. Run: chmod +x ${script} && git update-index --chmod=+x ${script}" >&2
     exit 1
@@ -58,6 +59,7 @@ echo "4. Checking Node.js syntax on orchestration-control.mjs, gateway.mjs, clau
 node --check templates/railway-worker/orchestration-control.mjs
 node --check templates/railway-worker/gateway.mjs
 node --check templates/railway-worker/claude-hook.mjs
+node --check templates/railway-worker/claude-statusline.mjs
 node --check templates/fleet-dashboard/worker.mjs
 node --check scripts/gsm-fetch.mjs
 
@@ -289,6 +291,7 @@ process.env.AG_TICKET_FILE = path.join(tmpDir, 'ag-tickets.json');
 process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
 process.env.CLAUDE_TELEMETRY_FILE = path.join(tmpDir, 'telemetry.json');
 process.env.OPERATOR_FEEDBACK_FILE = path.join(tmpDir, 'operator-feedback.json');
+process.env.RATION_POLICY_FILE = path.join(tmpDir, 'ration-policy.json');
 
 const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 const { server } = await import('./templates/railway-worker/gateway.mjs');
@@ -402,6 +405,7 @@ process.env.AG_TICKET_FILE = path.join(tmpDir, 'ag-tickets.json');
 process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
 process.env.CLAUDE_TELEMETRY_FILE = path.join(tmpDir, 'telemetry.json');
 process.env.OPERATOR_FEEDBACK_FILE = path.join(tmpDir, 'operator-feedback.json');
+process.env.RATION_POLICY_FILE = path.join(tmpDir, 'ration-policy.json');
 
 const { handleHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 
@@ -709,6 +713,7 @@ with open(os.path.join(cfg_dir, "settings.json"), "r", encoding="utf-8") as fh:
     cfg = json.load(fh)
 assert cfg.get("theme") == "dark", "existing settings in CLAUDE_CONFIG_DIR must be preserved"
 assert cfg.get("remoteControlAtStartup") is True, "remoteControlAtStartup must default to true in persistent interactive mode"
+assert cfg.get("statusLine", {}).get("command") == "node /app/claude-statusline.mjs", "statusLine collector must be configured"
 for ev in ("UserPromptSubmit", "PreToolUse", "Stop", "PermissionRequest", "Notification"):
     assert ev in cfg.get("hooks", {}), f"missing hook {ev}"
 for skill in ("cc-orchestration-barge", "cc-orchestration-resume"):
@@ -764,6 +769,7 @@ process.env.AG_TICKET_FILE = ticketFile;
 process.env.CLAUDE_LAST_SESSION_FILE = path.join(tmpDir, 'last-session.json');
 process.env.CLAUDE_TELEMETRY_FILE = path.join(tmpDir, 'telemetry.json');
 process.env.OPERATOR_FEEDBACK_FILE = path.join(tmpDir, 'operator-feedback.json');
+process.env.RATION_POLICY_FILE = path.join(tmpDir, 'ration-policy.json');
 
 let tmuxWriteCount = 0;
 let tmuxReadCount = 0;
@@ -983,6 +989,7 @@ process.env.ORCHESTRATION_LOCK_FILE = lockFile;
 process.env.CLAUDE_LAST_SESSION_FILE = lastSessionFile;
 process.env.CLAUDE_TELEMETRY_FILE = path.join(tmpDir, 'telemetry.json');
 process.env.OPERATOR_FEEDBACK_FILE = path.join(tmpDir, 'operator-feedback.json');
+process.env.RATION_POLICY_FILE = path.join(tmpDir, 'ration-policy.json');
 
 const { processHookPayload } = await import('./templates/railway-worker/claude-hook.mjs');
 const { server } = await import('./templates/railway-worker/gateway.mjs');
@@ -1336,6 +1343,164 @@ try {
   console.log('Mission Control telemetry & Operator Feedback tests passed!');
 } finally {
   server.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
+
+echo "19. Testing Plan Usage (statusLine 5h/7d), P0-P3 Priority Rationing, Reset Sprint, Boost, 429/exit 43, & Codex rollout usage..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ration-test-'));
+const stateFile = path.join(tmpDir, 'claude-state.json');
+const lockFile = path.join(tmpDir, 'orchestration-lock.json');
+const ticketFile = path.join(tmpDir, 'ag-tickets.json');
+const lastSessionFile = path.join(tmpDir, 'last-session.json');
+const telemetryFile = path.join(tmpDir, 'telemetry.json');
+const feedbackFile = path.join(tmpDir, 'operator-feedback.json');
+const policyFile = path.join(tmpDir, 'ration-policy.json');
+const sessionFile = `/tmp/cce-session-unit-test-ration-demo-ration.env`;
+
+process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
+process.env.PROJECT_SLUG = 'demo-ration';
+process.env.CLAUDE_STATE_FILE = stateFile;
+process.env.ORCHESTRATION_LOCK_FILE = lockFile;
+process.env.AG_TICKET_FILE = ticketFile;
+process.env.CLAUDE_LAST_SESSION_FILE = lastSessionFile;
+process.env.CLAUDE_TELEMETRY_FILE = telemetryFile;
+process.env.OPERATOR_FEEDBACK_FILE = feedbackFile;
+process.env.RATION_POLICY_FILE = policyFile;
+
+const { processStatusLinePayload } = await import('./templates/railway-worker/claude-statusline.mjs');
+const { evaluateRationing, summarizeTelemetry, readRationPolicy } = await import('./templates/railway-worker/orchestration-control.mjs');
+const { server } = await import('./templates/railway-worker/gateway.mjs');
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const bearer = { Authorization: 'Bearer test-secret-token-12345', 'Content-Type': 'application/json' };
+const cfHeaders = { 'Cf-Access-Jwt-Assertion': 'fake-jwt', 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' };
+
+try {
+  // 1. Official Claude Code statusLine payload captures exact 5h + 7d plan usage & resets
+  const nowSec = Math.floor(Date.now() / 1000);
+  const line = processStatusLinePayload({
+    model: { display_name: 'Claude Opus 4.6' },
+    context_window: { used_percentage: 31.6 },
+    rate_limits: {
+      five_hour: { used_percentage: 84.5, resets_at: nowSec + 7200 },
+      seven_day: { used_percentage: 62.0, resets_at: nowSec + 5 * 86400 },
+    },
+  }, telemetryFile);
+  assert.ok(line.includes('5h 85%') && line.includes('7d 62%'));
+
+  // 2. Conservation mode (5h = 84.5% >= 80%): P3 is deferred (429 RATION_COOLDOWN), P0 is still allowed!
+  const setP3 = await fetch(`${base}/orchestration/policy`, {
+    method: 'POST',
+    headers: cfHeaders,
+    body: JSON.stringify({ priority: 'P3' }),
+  });
+  assert.equal(setP3.status, 200);
+  const p3Json = await setP3.json();
+  assert.equal(p3Json.rationing.planMode, 'conserve');
+  assert.equal(p3Json.rationing.throttled, true);
+
+  const blocked429 = await fetch(`${base}/orchestration/expect-prompt`, {
+    method: 'POST',
+    headers: bearer,
+    body: JSON.stringify({ prompt: 'Low-priority background task' }),
+  });
+  assert.equal(blocked429.status, 429);
+  const blockedBody = await blocked429.json();
+  assert.equal(blockedBody.error, 'RATION_COOLDOWN');
+  assert.equal(blockedBody.priority, 'P3');
+
+  // 3. send-and-wait.sh exits 43 immediately with --no-ration-wait (or long >120s cooldown)
+  fs.writeFileSync(sessionFile, `export WORKER_URL="${base}"\nexport WORKER_TOKEN="test-secret-token-12345"\n`, { mode: 0o600 });
+  const sw43 = await new Promise((resolve) => {
+    const child = spawn('./scripts/send-and-wait.sh', ['--org', 'unit-test-ration', 'demo-ration', 'Should defer', '--no-ration-wait', '--max-wait', '5'], {
+      env: { ...process.env, SCL_ORG: 'unit-test-ration', SCL_CF_ACCESS_CLIENT_ID: 'cid', SCL_CF_ACCESS_CLIENT_SECRET: 'csec' },
+    });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('close', (code) => resolve({ code, out }));
+  });
+  assert.equal(sw43.code, 43);
+  assert.equal(JSON.parse(sw43.out).error, 'RATION_COOLDOWN');
+
+  // 4. Boost 30m overrides P3 conservation throttle -> 200 OK!
+  const boostRes = await fetch(`${base}/orchestration/policy`, {
+    method: 'POST',
+    headers: cfHeaders,
+    body: JSON.stringify({ boostMinutes: 30 }),
+  });
+  assert.equal(boostRes.status, 200);
+  const boostJson = await boostRes.json();
+  assert.equal(boostJson.rationing.boosted, true);
+  assert.equal(boostJson.rationing.allowed, true);
+
+  // Also test Codex local rollout-*.jsonl telemetry forwarding through expect-prompt
+  const codexHome = path.join(tmpDir, 'codex-home');
+  const codexDayDir = path.join(codexHome, 'sessions', '2026', '11', '24');
+  fs.mkdirSync(codexDayDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(codexDayDir, 'rollout-demo.jsonl'),
+    JSON.stringify({
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: {
+          model_context_window: 200000,
+          total_token_usage: { input_tokens: 30000, output_tokens: 4500, total_tokens: 34500 },
+          last_token_usage: { input_tokens: 24000, cached_input_tokens: 16000 },
+        },
+        rate_limits: {
+          primary: { used_percent: 18, resets_at: nowSec + 10800 },
+          secondary: { used_percent: 33, resets_at: nowSec + 4 * 86400 },
+        },
+      },
+    }) + '\n'
+  );
+
+  // Clear boost, switch to Reset Sprint (<24h left & 7d < 85%) -> P3 opens up automatically with 2x cap!
+  await fetch(`${base}/orchestration/policy`, { method: 'POST', headers: cfHeaders, body: JSON.stringify({ clearBoost: true }) });
+  processStatusLinePayload({
+    rate_limits: {
+      five_hour: { used_percentage: 25, resets_at: nowSec + 10800 },
+      seven_day: { used_percentage: 55, resets_at: nowSec + 12 * 3600 },
+    },
+  }, telemetryFile);
+  const sprintEval = evaluateRationing({ policy: readRationPolicy(policyFile), telemetry: summarizeTelemetry() });
+  assert.equal(sprintEval.planMode, 'sprint');
+  assert.equal(sprintEval.allowed, true);
+  assert.equal(sprintEval.effectiveMaxTurnsPerHour, 16);
+
+  // 5. Verify Codex rollout usage arrives via expect-prompt when sent
+  const expCodex = await fetch(`${base}/orchestration/expect-prompt`, {
+    method: 'POST',
+    headers: bearer,
+    body: JSON.stringify({
+      prompt: 'Sprint task',
+      orchestratorName: 'Codex',
+      orchestratorUsage: {
+        sessionTokens: { input: 30000, output: 4500, total: 34500 },
+        contextPct: 20,
+        planUsage: { fiveHourPct: 18, sevenDayPct: 33 },
+      },
+    }),
+  });
+  assert.equal(expCodex.status, 200);
+  const stAfter = await (await fetch(`${base}/orchestration/status`, { headers: bearer })).json();
+  assert.equal(stAfter.telemetry.orchestrator.sessionTokens.total, 34500);
+  assert.equal(stAfter.telemetry.orchestrator.planUsage.fiveHourPct, 18);
+  assert.equal(stAfter.rationing.planMode, 'sprint');
+
+  console.log('Plan Usage, P0-P3 Priority Rationing, Reset Sprint, Boost, and Codex telemetry tests passed!');
+} finally {
+  server.close();
+  fs.rmSync(sessionFile, { force: true });
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 NODE_EOF

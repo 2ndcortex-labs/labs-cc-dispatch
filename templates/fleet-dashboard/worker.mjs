@@ -173,6 +173,23 @@ export async function probeWorker(tunnel, env) {
     recentMessages: [],
   };
 
+  const policy = orchData?.policy || { priority: 'P2', maxTurnsPerHour: 0, maxTokensPerHour: 0, boostUntil: '' };
+  const rationing = orchData?.rationing || {
+    priority: policy.priority || 'P2',
+    planMode: 'normal',
+    allowed: true,
+    throttled: false,
+    retryAfterSec: 0,
+    reason: '',
+    boosted: false,
+    boostUntil: '',
+    turns1h: 0,
+    tokens1h: 0,
+    effectiveMaxTurnsPerHour: 20,
+    effectiveMaxTokensPerHour: 0,
+    weeklyPace: null,
+  };
+
   return {
     slug: tunnel.slug,
     tunnelName: tunnel.tunnelName,
@@ -187,6 +204,8 @@ export async function probeWorker(tunnel, env) {
     lastSessionId: orchData?.lastSessionId || '',
     promptMessage: orchData?.promptMessage || '',
     operatorFeedback,
+    policy,
+    rationing,
     telemetry,
     githubConnected: ghData ? Boolean(ghData.connected) : null,
     githubAccount: ghData?.account || '',
@@ -252,6 +271,34 @@ export async function handleFleetApi(env) {
       return acc;
     }, { turns24h: 0, turns48h: 0, turns7d: 0, tokens24h: 0, tokens7d: 0 });
 
+    // Pick the freshest Claude planUsage & Orchestrator planUsage across active workers
+    let fleetClaudePlan = null;
+    let fleetClaudePlanTs = 0;
+    let fleetOrchPlan = null;
+    let fleetOrchPlanTs = 0;
+    let fleetPlanMode = 'normal';
+    let fleetWeeklyPace = null;
+    for (const w of workers) {
+      const cp = w.telemetry?.claude?.planUsage;
+      if (cp && (cp.fiveHourPct !== null || cp.sevenDayPct !== null)) {
+        const ts = cp.updatedAt ? Date.parse(cp.updatedAt) : 1;
+        if (ts >= fleetClaudePlanTs) {
+          fleetClaudePlanTs = ts;
+          fleetClaudePlan = cp;
+          fleetPlanMode = w.rationing?.planMode || 'normal';
+          fleetWeeklyPace = w.rationing?.weeklyPace || null;
+        }
+      }
+      const op = w.telemetry?.orchestrator?.planUsage;
+      if (op && (op.fiveHourPct !== null || op.sevenDayPct !== null)) {
+        const ts = op.updatedAt ? Date.parse(op.updatedAt) : 1;
+        if (ts >= fleetOrchPlanTs) {
+          fleetOrchPlanTs = ts;
+          fleetOrchPlan = { name: w.telemetry?.orchestrator?.name || 'Codex', ...op };
+        }
+      }
+    }
+
     return jsonResponse({
       ok: true,
       org,
@@ -263,6 +310,12 @@ export async function handleFleetApi(env) {
       attentionCount,
       workingCount,
       fleetRolling,
+      fleetPlan: {
+        claude: fleetClaudePlan,
+        planMode: fleetPlanMode,
+        weeklyPace: fleetWeeklyPace,
+        orchestrator: fleetOrchPlan,
+      },
       workers,
     });
   } catch (err) {
@@ -299,15 +352,26 @@ export async function handleWorkerAction(request, env, slug, action) {
   const token = await deriveWorkerToken(env.MCP_BASE_SECRET, slug);
   const endpoint = action === 'feedback-reply'
     ? `https://${slug}.${domain}/orchestration/feedback-reply`
-    : `https://${slug}.${domain}/orchestration/${action}`;
+    : (action === 'policy'
+        ? `https://${slug}.${domain}/orchestration/policy`
+        : `https://${slug}.${domain}/orchestration/${action}`);
 
-  const payload = action === 'feedback-reply'
-    ? {
-        reply: typeof bodyObj.reply === 'string' ? bodyObj.reply : '',
-        approve: Boolean(bodyObj.approve),
-        repliedBy: 'fleet-dashboard',
-      }
-    : { source: 'fleet-dashboard' };
+  let payload = { source: 'fleet-dashboard' };
+  if (action === 'feedback-reply') {
+    payload = {
+      reply: typeof bodyObj.reply === 'string' ? bodyObj.reply : '',
+      approve: Boolean(bodyObj.approve),
+      repliedBy: 'fleet-dashboard',
+    };
+  } else if (action === 'policy') {
+    payload = {
+      priority: bodyObj.priority,
+      maxTurnsPerHour: bodyObj.maxTurnsPerHour,
+      maxTokensPerHour: bodyObj.maxTokensPerHour,
+      boostMinutes: bodyObj.boostMinutes,
+      clearBoost: Boolean(bodyObj.clearBoost),
+    };
+  }
 
   const res = await fetchJsonWithTimeout(
     endpoint,
@@ -602,6 +666,52 @@ function renderDashboardHtml(env) {
       border-radius: 12px;
     }
     .toggle-label { font-size: 12px; color: #8b949e; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+
+    /* Fleet Plan Usage & Rationing Bar */
+    .plan-bar {
+      display: none;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+      padding: 14px 16px;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 12px;
+    }
+    .plan-bar.visible { display: grid; }
+    .plan-cell { display: flex; flex-direction: column; gap: 5px; }
+    .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #c9d1d9; }
+    .plan-sub { font-size: 11.5px; color: #8b949e; display: flex; justify-content: space-between; gap: 8px; }
+    .prio-select {
+      padding: 3px 7px;
+      border-radius: 6px;
+      border: 1px solid #30363d;
+      background: #0d1117;
+      color: #e6edf3;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .prio-select.p0 { border-color: #f85149; color: #ff7b72; }
+    .prio-select.p1 { border-color: #d29922; color: #e3b341; }
+    .prio-select.p2 { border-color: #1f6feb; color: #79c0ff; }
+    .prio-select.p3 { border-color: #6e7681; color: #9da7b3; }
+    .ration-strip {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #1f6feb18;
+      border: 1px solid #1f6feb66;
+      color: #79c0ff;
+    }
+    .ration-strip.throttled { background: #d2992218; border-color: #d2992277; color: #e3b341; }
+    .ration-strip.boosted { background: #23863618; border-color: #2ea04377; color: #7ee787; }
+    .side-sub { font-size: 11px; color: #8b949e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   </style>
 </head>
 <body>
@@ -626,6 +736,7 @@ function renderDashboardHtml(env) {
       </div>
     </header>
 
+    <section id="plan-bar" class="plan-bar"></section>
     <div id="banner" class="banner" role="status"></div>
     <main id="fleet-grid" class="grid">
       <div class="empty">Discovering active <code>rw-*</code> Railway workers...</div>
@@ -635,6 +746,7 @@ function renderDashboardHtml(env) {
   <script>
     const BASE_TITLE = ${JSON.stringify(baseTitle)};
     const gridEl = document.getElementById('fleet-grid');
+    const planBarEl = document.getElementById('plan-bar');
     const summaryEl = document.getElementById('summary-pill');
     const fleetTurnsEl = document.getElementById('fleet-turns-pill');
     const attentionEl = document.getElementById('attention-badge');
@@ -678,6 +790,85 @@ function renderDashboardHtml(env) {
       const remM = min % 60;
       if (hr < 24) return hr + 'h ' + remM + 'm';
       return Math.floor(hr / 24) + 'd ' + (hr % 24) + 'h';
+    }
+
+    function fmtUntil(iso) {
+      if (!iso) return '—';
+      const ms = Date.parse(iso) - Date.now();
+      if (!Number.isFinite(ms)) return '—';
+      if (ms <= 0) return 'now';
+      const min = Math.floor(ms / 60000);
+      if (min < 60) return min + 'm';
+      const hr = Math.floor(min / 60);
+      const remM = min % 60;
+      if (hr < 24) return hr + 'h ' + remM + 'm';
+      return Math.floor(hr / 24) + 'd ' + (hr % 24) + 'h';
+    }
+
+    function renderPlanBar(data) {
+      const fp = data.fleetPlan || {};
+      const cp = fp.claude;
+      const op = fp.orchestrator;
+      if (!cp && !op) {
+        planBarEl.className = 'plan-bar';
+        planBarEl.innerHTML = '';
+        return;
+      }
+
+      const modeMap = {
+        sprint: { cls: 'ok', label: '🚀 Reset Sprint' },
+        conserve: { cls: 'warn', label: '🛡️ Conserve' },
+        hard_cap: { cls: 'warn', label: '⛔ Hard Cap' },
+        normal: { cls: 'blue', label: '✓ On Pace' },
+      };
+      const pm = modeMap[fp.planMode || 'normal'] || modeMap.normal;
+      const cells = [];
+
+      if (cp && cp.fiveHourPct !== null) {
+        const pct = Math.min(100, Math.max(0, Number(cp.fiveHourPct)));
+        const rem = Math.max(0, Math.round((100 - pct) * 10) / 10);
+        const fill = pct >= 85 ? 'high' : (pct >= 70 ? 'mid' : 'low');
+        cells.push(
+          '<div class="plan-cell">' +
+            '<div class="plan-head"><span>✦ Claude 5h Window</span><span>' + pct + '% used · ' + rem + '% left</span></div>' +
+            '<div class="meter-track"><div class="meter-fill ' + fill + '" style="width:' + pct + '%"></div></div>' +
+            '<div class="plan-sub"><span>Resets in ' + esc(fmtUntil(cp.fiveHourResetsAt)) + '</span><span>Rolling 5-hour quota</span></div>' +
+          '</div>'
+        );
+      }
+
+      if (cp && cp.sevenDayPct !== null) {
+        const pct = Math.min(100, Math.max(0, Number(cp.sevenDayPct)));
+        const rem = Math.max(0, Math.round((100 - pct) * 10) / 10);
+        const fill = pct >= 85 ? 'high' : (pct >= 70 ? 'mid' : 'low');
+        const pace = fp.weeklyPace;
+        const paceStr = pace ? ('Pace: ' + (pace.deltaPct >= 0 ? '+' : '') + pace.deltaPct + '% vs week') : 'Weekly quota';
+        cells.push(
+          '<div class="plan-cell">' +
+            '<div class="plan-head"><span>✦ Claude 7d Weekly</span><span class="badge ' + pm.cls + '">' + pm.label + '</span></div>' +
+            '<div class="meter-track"><div class="meter-fill ' + fill + '" style="width:' + pct + '%"></div></div>' +
+            '<div class="plan-sub"><span>' + pct + '% used · ' + rem + '% left · resets ' + esc(fmtUntil(cp.sevenDayResetsAt)) + '</span><span>' + esc(paceStr) + '</span></div>' +
+          '</div>'
+        );
+      }
+
+      if (op && (op.fiveHourPct !== null || op.sevenDayPct !== null)) {
+        const parts = [];
+        if (op.fiveHourPct !== null) parts.push('5h: ' + op.fiveHourPct + '% (' + Math.max(0, Math.round((100 - op.fiveHourPct) * 10) / 10) + '% left)');
+        if (op.sevenDayPct !== null) parts.push('7d: ' + op.sevenDayPct + '% (' + Math.max(0, Math.round((100 - op.sevenDayPct) * 10) / 10) + '% left)');
+        const primaryPct = Number(op.fiveHourPct ?? op.sevenDayPct ?? 0);
+        const fill = primaryPct >= 85 ? 'high' : (primaryPct >= 70 ? 'mid' : 'low');
+        cells.push(
+          '<div class="plan-cell">' +
+            '<div class="plan-head"><span>🧭 ' + esc(op.name || 'Codex') + ' Plan</span><span>' + esc(parts.join(' · ')) + '</span></div>' +
+            '<div class="meter-track"><div class="meter-fill ' + fill + '" style="width:' + Math.min(100, primaryPct) + '%"></div></div>' +
+            '<div class="plan-sub"><span>Resets in ' + esc(fmtUntil(op.fiveHourResetsAt || op.sevenDayResetsAt)) + '</span><span>Orchestrator quota</span></div>' +
+          '</div>'
+        );
+      }
+
+      planBarEl.className = cells.length ? 'plan-bar visible' : 'plan-bar';
+      planBarEl.innerHTML = cells.join('');
     }
 
     function showBanner(type, text) {
@@ -747,6 +938,7 @@ function renderDashboardHtml(env) {
         fleetTurnsEl.style.display = 'inline-flex';
         fleetTurnsEl.textContent = 'Fleet Turns: 24h ' + (fr.turns24h || 0) + ' · 48h ' + (fr.turns48h || 0) + ' · 7d ' + (fr.turns7d || 0) + (fr.tokens24h ? ' (' + fmtTokens(fr.tokens24h) + ' tok/24h)' : '');
       }
+      renderPlanBar(data);
 
       if (workers.length === 0) {
         gridEl.innerHTML = '<div class="empty">No active <code>rw-*</code> tunnels found in this Cloudflare account yet.</div>';
@@ -760,12 +952,39 @@ function renderDashboardHtml(env) {
         const cc = tel.claude || {};
         const roll = tel.rolling || {};
         const fb = w.operatorFeedback || {};
+        const rat = w.rationing || { priority: 'P2', planMode: 'normal', throttled: false, boosted: false, turns1h: 0, effectiveMaxTurnsPerHour: 20 };
+        const prio = rat.priority || 'P2';
         const msgs = Array.isArray(tel.recentMessages) ? tel.recentMessages.slice(-4) : [];
 
         // Orchestrator (left) vs Claude (right) labels & highlight
         const orchLabel = [orch.name || 'AG', orch.model, orch.effort ? '(' + orch.effort + ')' : ''].filter(Boolean).join(' · ');
+        const orchSubParts = [];
+        if (orch.turnsThisSession > 0) orchSubParts.push(orch.turnsThisSession + ' sends');
+        if (orch.sessionTokens?.total > 0) orchSubParts.push(fmtTokens(orch.sessionTokens.total) + ' tok');
+        if (orch.contextPct !== null && orch.contextPct !== undefined) orchSubParts.push('ctx ' + orch.contextPct + '%');
+        const orchSubText = orchSubParts.join(' · ');
+
         const ccModelShort = (cc.model || 'claude').replace(/^claude-/, '');
         const ccLabel = [ccModelShort, cc.effort && cc.effort !== 'default' ? '(' + cc.effort + ')' : ''].filter(Boolean).join(' · ');
+        const ccHourlyCapStr = rat.effectiveMaxTurnsPerHour > 0
+          ? '1h: ' + (rat.turns1h || 0) + '/' + rat.effectiveMaxTurnsPerHour + ' turns'
+          : '1h: ' + (rat.turns1h || 0) + ' turns (unlimited)';
+
+        // Rationing / Boost strip
+        let rationStripHtml = '';
+        if (w.online && w.fullStatusAvailable) {
+          if (rat.throttled) {
+            rationStripHtml = '<div class="ration-strip throttled"><span>🛡️ <strong>Rationed (' + esc(prio) + ')</strong>: ' + esc(rat.reason || ('next send in ' + rat.retryAfterSec + 's')) + '</span><button type="button" data-boost-slug="' + esc(w.slug) + '">⚡ Boost 30m</button></div>';
+          } else if (rat.boosted) {
+            rationStripHtml = '<div class="ration-strip boosted"><span>⚡ <strong>Boosted</strong> (' + esc(fmtUntil(rat.boostUntil)) + ' left)</span><button type="button" data-clear-boost="' + esc(w.slug) + '">Clear</button></div>';
+          }
+        }
+
+        const prioSelectHtml = (w.online && w.fullStatusAvailable)
+          ? '<select class="prio-select ' + esc(prio.toLowerCase()) + '" data-priority-select="' + esc(w.slug) + '" title="Worker Priority & Quota Rationing">' +
+              ['P0', 'P1', 'P2', 'P3'].map((p) => '<option value="' + p + '"' + (p === prio ? ' selected' : '') + '>' + p + '</option>').join('') +
+            '</select>'
+          : '';
 
         const isWorking = w.online && w.claudeActivity === 'working';
         const isAttention = w.online && (fb.waiting || w.claudeActivity === 'waiting_permission' || w.claudeActivity === 'waiting_input');
@@ -857,7 +1076,7 @@ function renderDashboardHtml(env) {
         return (
           '<section class="card ' + st.cardCls + '">' +
             '<div class="card-head">' +
-              '<div class="worker-name"><span class="dot ' + st.dotCls + '"></span>' + esc(w.slug) + '</div>' +
+              '<div class="worker-name"><span class="dot ' + st.dotCls + '"></span>' + esc(w.slug) + prioSelectHtml + '</div>' +
               '<span class="badge ' + st.badgeCls + '">' + esc(st.badgeText) + '</span>' +
             '</div>' +
             (w.fullStatusAvailable
@@ -866,14 +1085,17 @@ function renderDashboardHtml(env) {
                     '<div class="side-top"><span>🧭 Orchestrator</span></div>' +
                     '<div class="side-model" title="' + esc(orchLabel) + '">' + esc(orchLabel) + '</div>' +
                     '<div class="side-clock ' + leftClockCls + '" data-live-ts="' + esc(w.orchestrationPaused ? w.pausedAt : (fb.waiting ? fb.requestedAt : orch.lastSentAt)) + '" data-live-prefix="' + esc(w.orchestrationPaused ? 'Paused ' : (fb.waiting ? 'Waiting ' : 'Sent ')) + '" data-live-suffix="' + esc(!w.orchestrationPaused && !fb.waiting && orch.lastSentAt ? ' ago' : '') + '">' + esc(leftClockText) + '</div>' +
+                    (orchSubText ? '<div class="side-sub">' + esc(orchSubText) + '</div>' : '') +
                   '</div>' +
                   '<div class="side ' + rightSideCls + '">' +
                     '<div class="side-top"><span>✦ Claude Code</span></div>' +
                     '<div class="side-model" title="' + esc(ccLabel) + '">' + esc(ccLabel) + '</div>' +
                     '<div class="side-clock ' + rightClockCls + '" data-live-ts="' + esc(isWorking ? (cc.lastTurnStartedAt || orch.lastSentAt) : cc.lastReplyAt) + '" data-live-prefix="' + esc(isWorking ? 'Thinking · ' : (cc.lastReplyAt ? 'Replied ' : '')) + '" data-live-suffix="' + esc(!isWorking && cc.lastReplyAt ? ' ago' : '') + '">' + esc(rightClockText) + '</div>' +
+                    '<div class="side-sub">' + esc(ccHourlyCapStr) + '</div>' +
                   '</div>' +
                 '</div>'
               : '') +
+            rationStripHtml +
             toolStripHtml +
             feedbackBoxHtml +
             meterHtml +
@@ -973,7 +1195,42 @@ function renderDashboardHtml(env) {
       await sendFeedbackReply(slug, { reply });
     });
 
+    async function updatePolicy(slug, payload) {
+      const res = await fetch('/api/workers/' + encodeURIComponent(slug) + '/policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({ ok: false, error: 'Unexpected response' }));
+      showBanner(res.ok && data.ok ? 'info' : 'err', data.message || data.error || 'Policy updated');
+      await loadFleet();
+    }
+
+    gridEl.addEventListener('change', async (e) => {
+      const sel = e.target.closest('select[data-priority-select]');
+      if (!sel) return;
+      sel.disabled = true;
+      try {
+        await updatePolicy(sel.dataset.prioritySelect, { priority: sel.value });
+      } finally {
+        sel.disabled = false;
+      }
+    });
+
     gridEl.addEventListener('click', async (e) => {
+      const boostBtn = e.target.closest('button[data-boost-slug]');
+      if (boostBtn) {
+        boostBtn.disabled = true;
+        try { await updatePolicy(boostBtn.dataset.boostSlug, { boostMinutes: 30 }); } finally { boostBtn.disabled = false; }
+        return;
+      }
+      const clearBoostBtn = e.target.closest('button[data-clear-boost]');
+      if (clearBoostBtn) {
+        clearBoostBtn.disabled = true;
+        try { await updatePolicy(clearBoostBtn.dataset.clearBoost, { clearBoost: true }); } finally { clearBoostBtn.disabled = false; }
+        return;
+      }
+
       const approveBtn = e.target.closest('button[data-approve-feedback]');
       if (approveBtn) {
         approveBtn.disabled = true;
@@ -1049,7 +1306,7 @@ export default {
       return handleFleetApi(env);
     }
 
-    const actionMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/(pause|resume|feedback-reply)$/);
+    const actionMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/(pause|resume|feedback-reply|policy)$/);
     if (request.method === 'POST' && actionMatch) {
       return handleWorkerAction(request, env, actionMatch[1], actionMatch[2]);
     }

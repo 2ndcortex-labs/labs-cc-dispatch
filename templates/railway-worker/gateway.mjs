@@ -6,15 +6,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
+  evaluateRationing,
   getClaudeStateFile,
   getOrchestrationLockFile,
   readMergedClaudeState,
   readOrchestrationLock,
+  readRationPolicy,
   registerAgPromptTicket,
   requestOperatorFeedback,
   setOrchestrationPaused,
   submitOperatorFeedback,
+  summarizeTelemetry,
   updateTelemetry,
+  writeRationPolicy,
 } from './orchestration-control.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
@@ -758,21 +762,106 @@ function handleExpectPrompt(req, res) {
       res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ ok: false, error: 'prompt is required' }));
     }
+
+    // Enforce priority & plan-quota rationing on automated orchestrator sends
+    if (!parsed.bypassRationing) {
+      const policy = readRationPolicy();
+      const tel = summarizeTelemetry();
+      const ration = evaluateRationing({ policy, telemetry: tel });
+      if (!ration.allowed) {
+        res.writeHead(429, {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+          'Retry-After': String(ration.retryAfterSec || 60),
+        });
+        return res.end(JSON.stringify({
+          ok: false,
+          error: 'RATION_COOLDOWN',
+          worker: slug,
+          priority: ration.priority,
+          planMode: ration.planMode,
+          retryAfterSec: ration.retryAfterSec,
+          reason: ration.reason,
+          rationing: ration,
+          message: `Worker '${slug}' is currently rationed (${ration.priority}, ${ration.planMode}): ${ration.reason}`,
+        }));
+      }
+    }
+
     const ttlMs = Number.isFinite(Number(parsed.ttlMs)) ? Number(parsed.ttlMs) : undefined;
     const ticket = registerAgPromptTicket(promptText, { ttlMs });
     const orchName = typeof parsed.orchestratorName === 'string' ? parsed.orchestratorName.trim() : '';
     const orchModel = typeof parsed.orchestratorModel === 'string' ? parsed.orchestratorModel.trim() : '';
     const orchEffort = typeof parsed.orchestratorEffort === 'string' ? parsed.orchestratorEffort.trim() : '';
-    if (orchName || orchModel || orchEffort) {
-      updateTelemetry((t) => {
-        if (orchName) t.orchestrator.name = orchName;
-        if (orchModel) t.orchestrator.model = orchModel;
-        if (orchEffort) t.orchestrator.effort = orchEffort;
-        return t;
-      });
-    }
+    const orchUsage = parsed.orchestratorUsage && typeof parsed.orchestratorUsage === 'object' ? parsed.orchestratorUsage : null;
+
+    updateTelemetry((t) => {
+      if (orchName) t.orchestrator.name = orchName;
+      if (orchModel) t.orchestrator.model = orchModel;
+      if (orchEffort) t.orchestrator.effort = orchEffort;
+      t.orchestrator.turnsThisSession = Number(t.orchestrator.turnsThisSession || 0) + 1;
+      if (orchUsage) {
+        if (orchUsage.sessionTokens && typeof orchUsage.sessionTokens === 'object') {
+          t.orchestrator.sessionTokens = {
+            input: Number(orchUsage.sessionTokens.input || 0),
+            output: Number(orchUsage.sessionTokens.output || 0),
+            total: Number(orchUsage.sessionTokens.total || 0),
+          };
+        }
+        if (Number.isFinite(Number(orchUsage.contextPct)) && orchUsage.contextPct !== null) {
+          t.orchestrator.contextPct = Math.max(0, Math.min(100, Math.round(Number(orchUsage.contextPct))));
+        }
+        if (orchUsage.planUsage && typeof orchUsage.planUsage === 'object') {
+          const pu = orchUsage.planUsage;
+          if (Number.isFinite(Number(pu.fiveHourPct)) && pu.fiveHourPct !== null) {
+            t.orchestrator.planUsage.fiveHourPct = Math.round(Number(pu.fiveHourPct) * 10) / 10;
+          }
+          if (typeof pu.fiveHourResetsAt === 'string' && pu.fiveHourResetsAt) {
+            t.orchestrator.planUsage.fiveHourResetsAt = pu.fiveHourResetsAt;
+          }
+          if (Number.isFinite(Number(pu.sevenDayPct)) && pu.sevenDayPct !== null) {
+            t.orchestrator.planUsage.sevenDayPct = Math.round(Number(pu.sevenDayPct) * 10) / 10;
+          }
+          if (typeof pu.sevenDayResetsAt === 'string' && pu.sevenDayResetsAt) {
+            t.orchestrator.planUsage.sevenDayResetsAt = pu.sevenDayResetsAt;
+          }
+          t.orchestrator.planUsage.updatedAt = new Date().toISOString();
+        }
+      }
+      return t;
+    });
+
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ ok: true, worker: slug, ...ticket }));
+  });
+}
+
+function handlePolicyUpdate(req, res) {
+  if (!isValidToken(req) && (req.headers['x-requested-with'] || '').toLowerCase() !== 'fetch') {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Missing X-Requested-With: fetch header' }));
+  }
+
+  readJsonBody(req, res, 8192, (parsed) => {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const nextPolicy = writeRationPolicy({
+      priority: parsed.priority,
+      maxTurnsPerHour: parsed.maxTurnsPerHour,
+      maxTokensPerHour: parsed.maxTokensPerHour,
+      boostMinutes: parsed.boostMinutes,
+      clearBoost: Boolean(parsed.clearBoost),
+    });
+    const rationing = evaluateRationing({ policy: nextPolicy, telemetry: summarizeTelemetry() });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      ok: true,
+      worker: slug,
+      policy: nextPolicy,
+      rationing,
+      message: rationing.boosted
+        ? `Boost enabled on '${slug}' (${nextPolicy.priority}) until ${rationing.boostUntil}.`
+        : `Updated '${slug}' rationing policy to ${nextPolicy.priority}.`,
+    }));
   });
 }
 
@@ -934,6 +1023,7 @@ export function isAuthorized(req) {
     '/orchestration/pause',
     '/orchestration/resume',
     '/orchestration/feedback-reply',
+    '/orchestration/policy',
   ]);
   if ((url.startsWith('/terminal') || cfBrowserPaths.has(pathname)) && req.headers['cf-access-jwt-assertion']) {
     return true;
@@ -1001,6 +1091,9 @@ export const server = http.createServer((req, res) => {
   }
   if (req.method === 'POST' && urlObj.pathname === '/orchestration/feedback-reply') {
     return handleFeedbackReply(req, res);
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/orchestration/policy') {
+    return handlePolicyUpdate(req, res);
   }
   if (req.method === 'GET' && urlObj.pathname === '/github-auth/status') {
     const slug = process.env.PROJECT_SLUG || 'claude-worker';

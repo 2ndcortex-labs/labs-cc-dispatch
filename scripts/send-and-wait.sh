@@ -18,11 +18,13 @@
 #   --max-wait <sec>     Total wait cap in seconds (default: 300)
 #   --poll-slice <sec>   Per-request long-poll slice in seconds (default: 45, max: 55)
 #   --keep-newlines      Do not collapse embedded newlines into spaces before sending
+#   --no-ration-wait     Return exit 43 immediately on 429 RATION_COOLDOWN instead of sleeping short cooldowns
 #   --stdin              Read prompt text from stdin instead of positional argument
 #
 # Exit codes:
 #   0   - Prompt sent AND Claude reached idle / waiting_permission / waiting_input
 #   42  - Human barge-in active (paused_by_human / orchestrationPaused: true) — do NOT send more prompts; wait for resume
+#   43  - Quota rationing cooldown active (429 RATION_COOLDOWN exceeded short-wait cap or --no-ration-wait set)
 #   124 - Prompt WAS sent, but wait timed out after --max-wait (do NOT re-send; inspect pane or run wait-for-claude.sh)
 #   1   - Auth / network / MCP error
 set -euo pipefail
@@ -42,6 +44,7 @@ EXPLICIT_PANE=""
 MAX_WAIT=300
 POLL_SLICE=45
 KEEP_NEWLINES=0
+NO_RATION_WAIT=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -67,6 +70,10 @@ while [ $# -gt 0 ]; do
       ;;
     --keep-newlines)
       KEEP_NEWLINES=1
+      shift
+      ;;
+    --no-ration-wait)
+      NO_RATION_WAIT=1
       shift
       ;;
     --stdin)
@@ -133,11 +140,119 @@ fi
 
 export WORKER_URL WORKER_TOKEN
 
-node - "${PROMPT}" "${TMUX_SESSION_NAME}" "${EXPLICIT_PANE}" "${MAX_WAIT}" "${POLL_SLICE}" "${KEEP_NEWLINES}" << 'NODE_EOF'
-const [rawPrompt, sessionName, explicitPane, maxWaitRaw, pollSliceRaw, keepNewlinesRaw] = process.argv.slice(2);
+node - "${PROMPT}" "${TMUX_SESSION_NAME}" "${EXPLICIT_PANE}" "${MAX_WAIT}" "${POLL_SLICE}" "${KEEP_NEWLINES}" "${NO_RATION_WAIT}" << 'NODE_EOF'
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const [rawPrompt, sessionName, explicitPane, maxWaitRaw, pollSliceRaw, keepNewlinesRaw, noRationWaitRaw] = process.argv.slice(2);
 const maxWaitSec = Math.max(1, Number.parseInt(maxWaitRaw || '300', 10) || 300);
 const pollSliceSec = Math.min(Math.max(1, Number.parseInt(pollSliceRaw || '45', 10) || 45), 55);
 const keepNewlines = keepNewlinesRaw === '1';
+const noRationWait = noRationWaitRaw === '1';
+
+function readLocalCodexUsage() {
+  const isCodex = Boolean(
+    process.env.CODEX_CI
+    || process.env.CODEX_THREAD_ID
+    || process.env.CODEX_HOME
+    || String(process.env.SCL_ORCHESTRATOR_NAME || '').toLowerCase().includes('codex')
+  );
+  if (!isCodex) return null;
+  try {
+    const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+    const sessionsRoot = path.join(codexHome, 'sessions');
+    if (!fs.existsSync(sessionsRoot)) return null;
+
+    let newestFile = '';
+    let newestMtime = 0;
+    const stack = [sessionsRoot];
+    while (stack.length > 0) {
+      const dir = stack.pop();
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+      for (const ent of entries) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          stack.push(full);
+        } else if (ent.isFile() && ent.name.endsWith('.jsonl')) {
+          try {
+            const st = fs.statSync(full);
+            if (st.mtimeMs > newestMtime) {
+              newestMtime = st.mtimeMs;
+              newestFile = full;
+            }
+          } catch { /* ignore */ }
+        }
+      }
+    }
+    if (!newestFile || (Date.now() - newestMtime) > 2 * 60 * 60 * 1000) return null;
+
+    const stat = fs.statSync(newestFile);
+    const readBytes = Math.min(stat.size, 131072);
+    const fd = fs.openSync(newestFile, 'r');
+    let chunk = '';
+    try {
+      const buf = Buffer.alloc(readBytes);
+      fs.readSync(fd, buf, 0, readBytes, Math.max(0, stat.size - readBytes));
+      chunk = buf.toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    const lines = chunk.split(/\r?\n/);
+    let sessionTokens = null;
+    let contextPct = null;
+    let planUsage = null;
+    const normReset = (v) => {
+      if (v === null || v === undefined || v === '') return '';
+      const n = Number(v);
+      if (Number.isFinite(n)) return new Date(n < 1e12 ? n * 1000 : n).toISOString();
+      const p = Date.parse(String(v));
+      return Number.isFinite(p) ? new Date(p).toISOString() : '';
+    };
+
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch { continue; }
+      const p = obj?.payload;
+      if (obj?.type === 'event_msg' && p?.type === 'token_count') {
+        const info = p.info || {};
+        const tot = info.total_token_usage || info.last_token_usage;
+        if (!sessionTokens && tot) {
+          const inp = Number(tot.input_tokens || 0);
+          const out = Number(tot.output_tokens || 0);
+          const total = Number(tot.total_tokens || (inp + out));
+          sessionTokens = { input: inp, output: out, total };
+        }
+        if (contextPct === null && info.model_context_window && info.last_token_usage) {
+          const used = Number(info.last_token_usage.input_tokens || 0) + Number(info.last_token_usage.cached_input_tokens || 0);
+          const win = Number(info.model_context_window || 0);
+          if (win > 0) contextPct = Math.min(100, Math.round((used / win) * 100));
+        }
+        const rl = p.rate_limits;
+        if (!planUsage && rl && typeof rl === 'object') {
+          const prim = rl.primary || rl.five_hour || null;
+          const sec = rl.secondary || rl.seven_day || null;
+          if (prim || sec) {
+            planUsage = {
+              fiveHourPct: prim?.used_percent ?? prim?.used_percentage ?? null,
+              fiveHourResetsAt: normReset(prim?.resets_at),
+              sevenDayPct: sec?.used_percent ?? sec?.used_percentage ?? null,
+              sevenDayResetsAt: normReset(sec?.resets_at),
+            };
+          }
+        }
+        if (sessionTokens && (planUsage || contextPct !== null)) break;
+      }
+    }
+    if (!sessionTokens && contextPct === null && !planUsage) return null;
+    return { sessionTokens, contextPct, planUsage };
+  } catch {
+    return null;
+  }
+}
 
 const promptText = keepNewlines
   ? rawPrompt.replace(/\r/g, '')
@@ -397,13 +512,15 @@ async function main() {
   const beforeSeq = Number(beforeState.seq || 0);
 
   // 1b. Register a single-use AG prompt ticket so UserPromptSubmit knows this prompt
-  //     came from AG (not a human Remote Control barge-in). Also enforces hard 423 lock
-  //     and forwards optional orchestrator identity/model/effort metadata for the dashboard.
+  //     came from AG (not a human Remote Control barge-in). Also enforces hard 423 lock,
+  //     429 priority/quota rationing, and forwards orchestrator telemetry for the dashboard.
   const orchName = process.env.SCL_ORCHESTRATOR_NAME
-    || (process.env.CODEX_CI || process.env.CODEX_THREAD_ID ? 'Codex' : 'AG');
+    || (process.env.CODEX_CI || process.env.CODEX_THREAD_ID || process.env.CODEX_HOME ? 'Codex' : 'AG');
   const orchModel = process.env.SCL_ORCHESTRATOR_MODEL || '';
   const orchEffort = process.env.SCL_ORCHESTRATOR_EFFORT || '';
-  const expectRes = await fetch(`${workerUrl}/orchestration/expect-prompt`, {
+  const orchUsage = readLocalCodexUsage();
+
+  const requestTicket = () => fetch(`${workerUrl}/orchestration/expect-prompt`, {
     method: 'POST',
     headers: { ...baseHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -411,8 +528,32 @@ async function main() {
       orchestratorName: orchName,
       orchestratorModel: orchModel,
       orchestratorEffort: orchEffort,
+      orchestratorUsage: orchUsage,
     }),
   });
+
+  let expectRes = await requestTicket();
+  if (expectRes.status === 429) {
+    const rationBody = await expectRes.json().catch(() => ({
+      ok: false,
+      error: 'RATION_COOLDOWN',
+      retryAfterSec: 60,
+    }));
+    const waitSec = Math.max(1, Number(rationBody.retryAfterSec || 60));
+    if (!noRationWait && waitSec <= 120 && waitSec < maxWaitSec) {
+      console.error(`[send-and-wait] Rationed (${rationBody.priority || 'P2'}, ${rationBody.planMode || 'normal'}): waiting ${waitSec}s — ${rationBody.reason || 'cooldown'}`);
+      await new Promise((r) => setTimeout(r, waitSec * 1000));
+      expectRes = await requestTicket();
+    } else {
+      console.log(JSON.stringify({ ...rationBody, promptSent: false }, null, 2));
+      process.exit(43);
+    }
+  }
+  if (expectRes.status === 429) {
+    const rationBody = await expectRes.json().catch(() => ({ ok: false, error: 'RATION_COOLDOWN' }));
+    console.log(JSON.stringify({ ...rationBody, promptSent: false }, null, 2));
+    process.exit(43);
+  }
   if (expectRes.status === 423) {
     const lockedBody = await expectRes.json().catch(() => ({
       ok: false,
