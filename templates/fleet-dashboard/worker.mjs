@@ -12,6 +12,18 @@
  *  - Smart adaptive AJAX polling (5s while active/attention, 15s when idle) + (N) tab alert
  */
 
+import {
+  RETENTION_DAYS,
+  claimNextWorkOrder,
+  createWorkOrder,
+  getFleetOrderbookSummary,
+  listProgressUpdates,
+  listWorkOrders,
+  pruneExpiredRecords,
+  recordProgressUpdate,
+  updateWorkOrder,
+} from './orderbook.mjs';
+
 const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Frame-Options': 'DENY',
@@ -20,6 +32,7 @@ const SECURITY_HEADERS = {
 };
 
 const VALID_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const VALID_ORDER_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 
 function cleanDomain(raw = '') {
   return String(raw || '').trim().replace(/^\*\./, '').replace(/\/+$/, '');
@@ -57,10 +70,97 @@ export async function deriveWorkerToken(baseSecret, slug) {
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function timingSafeEqualStr(a = '', b = '') {
+  if (!a || !b) return false;
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const ba = new Uint8Array(ha);
+  const bb = new Uint8Array(hb);
+  let diff = 0;
+  for (let i = 0; i < ba.length; i += 1) {
+    diff |= ba[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
+function extractBearerToken(request) {
+  const auth = request.headers.get('authorization') || '';
+  const m = auth.match(/^Bearer\s+(.+)$/i);
+  return m ? m[1].trim() : '';
+}
+
+async function isValidAdminBearer(request, env) {
+  const token = extractBearerToken(request);
+  if (!token) return false;
+  if (env.ORDERBOOK_INGEST_TOKEN && await timingSafeEqualStr(token, String(env.ORDERBOOK_INGEST_TOKEN).trim())) {
+    return true;
+  }
+  if (env.MCP_BASE_SECRET) {
+    const derived = await deriveWorkerToken(env.MCP_BASE_SECRET, 'orderbook-admin');
+    if (await timingSafeEqualStr(token, derived)) return true;
+  }
+  return false;
+}
+
+async function isValidWorkerBearer(request, env, slug) {
+  if (!VALID_SLUG_RE.test(slug)) return false;
+  const token = extractBearerToken(request);
+  if (!token || !env.MCP_BASE_SECRET) return false;
+  const expected = await deriveWorkerToken(env.MCP_BASE_SECRET, slug);
+  return timingSafeEqualStr(token, expected);
+}
+
+function hasBrowserAccessSession(request, env) {
+  if (env.ALLOW_UNAUTHENTICATED === '1') return true;
+  // When a caller sends an explicit Authorization: Bearer header, validate that token
+  // rather than falling back to the CF Access Service Token's JWT assertion.
+  if (request.headers.get('authorization')) return false;
+  return Boolean(request.headers.get('cf-access-jwt-assertion'));
+}
+
 function isAuthorizedRequest(request, env) {
   if (env.ALLOW_UNAUTHENTICATED === '1') return true;
   if (request.headers.get('cf-access-jwt-assertion')) return true;
+  if (extractBearerToken(request)) return true;
   return false;
+}
+
+async function authorizeAdmin(request, env, isMutation = false) {
+  if (await isValidAdminBearer(request, env)) {
+    return { ok: true, actor: 'api-admin' };
+  }
+  if (hasBrowserAccessSession(request, env)) {
+    if (isMutation && (request.headers.get('x-requested-with') || '').toLowerCase() !== 'fetch') {
+      return { ok: false, status: 403, error: 'Missing X-Requested-With: fetch header' };
+    }
+    return { ok: true, actor: 'dashboard-operator' };
+  }
+  return { ok: false, status: 403, error: 'Forbidden: Admin Bearer token or Cloudflare Access browser session required.' };
+}
+
+async function authorizeWorkerOrAdmin(request, env, slug, isMutation = false) {
+  if (await isValidWorkerBearer(request, env, slug)) {
+    return { ok: true, actor: `worker:${slug}` };
+  }
+  if (await isValidAdminBearer(request, env)) {
+    return { ok: true, actor: 'api-admin' };
+  }
+  if (hasBrowserAccessSession(request, env)) {
+    if (isMutation && (request.headers.get('x-requested-with') || '').toLowerCase() !== 'fetch') {
+      return { ok: false, status: 403, error: 'Missing X-Requested-With: fetch header' };
+    }
+    return { ok: true, actor: 'dashboard-operator' };
+  }
+  return { ok: false, status: 403, error: `Forbidden: Bearer token for worker '${slug}' or admin access required.` };
+}
+
+async function parseJsonRequest(request) {
+  const raw = await request.text();
+  if (!raw.trim()) return {};
+  return JSON.parse(raw);
 }
 
 async function fetchJsonWithTimeout(url, headers = {}, method = 'GET', body = undefined, timeoutMs = 5000) {
@@ -250,8 +350,15 @@ export async function handleFleetApi(env) {
   }
 
   try {
-    const tunnels = await listWorkerTunnels(env);
-    const workers = await Promise.all(tunnels.map((t) => probeWorker(t, env)));
+    const [tunnels, obSummary] = await Promise.all([
+      listWorkerTunnels(env),
+      env.DB ? getFleetOrderbookSummary(env.DB).catch(() => ({ byWorker: new Map(), totalQueued: 0, totalActive: 0 })) : Promise.resolve({ byWorker: new Map(), totalQueued: 0, totalActive: 0 }),
+    ]);
+    const workers = await Promise.all(tunnels.map(async (t) => {
+      const w = await probeWorker(t, env);
+      const ob = obSummary.byWorker.get(w.slug) || { queuedCount: 0, activeCount: 0, activeOrder: null, latestProgress: null };
+      return { ...w, orderbook: ob };
+    }));
     workers.sort((a, b) => {
       const ra = workerUrgencyRank(a);
       const rb = workerUrgencyRank(b);
@@ -310,6 +417,12 @@ export async function handleFleetApi(env) {
       attentionCount,
       workingCount,
       fleetRolling,
+      fleetOrderbook: {
+        enabled: Boolean(env.DB),
+        totalQueued: obSummary.totalQueued,
+        totalActive: obSummary.totalActive,
+        retentionDays: RETENTION_DAYS,
+      },
       fleetPlan: {
         claude: fleetClaudePlan,
         planMode: fleetPlanMode,
@@ -712,6 +825,77 @@ function renderDashboardHtml(env) {
     .ration-strip.throttled { background: #d2992218; border-color: #d2992277; color: #e3b341; }
     .ration-strip.boosted { background: #23863618; border-color: #2ea04377; color: #7ee787; }
     .side-sub { font-size: 11px; color: #8b949e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Orderbook Strip on Cards & Modal Drawer */
+    .ob-strip {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 9px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+    }
+    .ob-strip.has-queued { border-color: #1f6feb66; }
+    .ob-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+    .ob-title { color: #e6edf3; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; }
+    .ob-prog { color: #8b949e; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(1, 4, 9, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 720px;
+      max-height: 88vh;
+      overflow-y: auto;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 14px;
+      padding: 20px 22px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid #21262d; padding-bottom: 12px; }
+    .modal-head h2 { margin: 0; font-size: 17px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 12px; font-weight: 600; color: #c9d1d9; }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #30363d;
+      background: #0d1117;
+      color: #e6edf3;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    .field textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; min-height: 84px; resize: vertical; }
+    .form-grid { display: grid; grid-template-columns: 1fr 140px; gap: 10px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .tab-btn.active { background: #1f6feb33; border-color: #1f6feb; color: #79c0ff; }
+    .ob-list { display: flex; flex-direction: column; gap: 8px; }
+    .ob-item {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 9px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12.5px;
+    }
+    .ob-item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   </style>
 </head>
 <body>
@@ -724,10 +908,13 @@ function renderDashboardHtml(env) {
           <span class="pill">Domain: ${escapeHtml(domain)}</span>
           <span id="summary-pill" class="pill">Loading fleet...</span>
           <span id="fleet-turns-pill" class="pill" style="display:none"></span>
+          <span id="fleet-orders-pill" class="pill" style="display:none"></span>
           <span id="heartbeat-pill" class="pill"><span class="dot green pulse"></span>Live</span>
         </div>
       </div>
       <div class="controls">
+        <button id="open-new-order-btn" class="primary" type="button">+ New Order</button>
+        <button id="open-orderbook-btn" type="button">📋 Orderbook &amp; Progress</button>
         <label class="toggle-label">
           <input id="auto-refresh" type="checkbox" checked />
           Live AJAX
@@ -743,17 +930,92 @@ function renderDashboardHtml(env) {
     </main>
   </div>
 
+  <!-- New Work Order Modal -->
+  <div id="new-order-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Enqueue New Work Order</h2>
+        <button type="button" data-close-modal="new-order-modal">✕</button>
+      </div>
+      <form id="new-order-form" style="display:flex;flex-direction:column;gap:12px">
+        <div class="form-grid">
+          <div class="field">
+            <label for="ord-slug">Target Worker Slug</label>
+            <input id="ord-slug" name="worker_slug" list="worker-slugs-list" required placeholder="e.g. test-worker" autocomplete="off" />
+            <datalist id="worker-slugs-list"></datalist>
+          </div>
+          <div class="field">
+            <label for="ord-prio">Priority</label>
+            <select id="ord-prio" name="priority">
+              <option value="0">P0 · Critical</option>
+              <option value="1">P1 · High</option>
+              <option value="2" selected>P2 · Normal</option>
+              <option value="3">P3 · Background</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="ord-title">Order Title</label>
+          <input id="ord-title" name="title" required placeholder="e.g. Build marketing site for Acme Dental" />
+        </div>
+        <div class="field">
+          <label for="ord-ref">External Ref (optional idempotency key)</label>
+          <input id="ord-ref" name="external_ref" placeholder="e.g. stripe-inv-1234" />
+        </div>
+        <div class="field">
+          <label for="ord-payload">Payload JSON (optional spec, repo URL, brief)</label>
+          <textarea id="ord-payload" name="payload" placeholder='{"repo":"https://github.com/org/site","brief":"..."}'>{}</textarea>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" data-close-modal="new-order-modal">Cancel</button>
+          <button type="submit" class="primary">Submit Work Order</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Orderbook & Progress Feed Modal -->
+  <div id="orderbook-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>📋 Fleet Orderbook &amp; Progress Feed <span class="pill">60d retention</span></h2>
+        <button type="button" data-close-modal="orderbook-modal">✕</button>
+      </div>
+      <div class="tabs">
+        <button type="button" id="tab-orders" class="tab-btn active">Work Orders</button>
+        <button type="button" id="tab-progress" class="tab-btn">Progress Feed</button>
+        <select id="ob-filter-slug" class="prio-select" style="margin-left:auto">
+          <option value="">All Workers</option>
+        </select>
+        <button type="button" id="ob-refresh-btn">Refresh</button>
+      </div>
+      <div id="ob-modal-body" class="ob-list">
+        <div class="tick-empty">Loading...</div>
+      </div>
+    </div>
+  </div>
+
   <script>
     const BASE_TITLE = ${JSON.stringify(baseTitle)};
     const gridEl = document.getElementById('fleet-grid');
     const planBarEl = document.getElementById('plan-bar');
     const summaryEl = document.getElementById('summary-pill');
     const fleetTurnsEl = document.getElementById('fleet-turns-pill');
+    const fleetOrdersEl = document.getElementById('fleet-orders-pill');
     const attentionEl = document.getElementById('attention-badge');
     const heartbeatEl = document.getElementById('heartbeat-pill');
     const bannerEl = document.getElementById('banner');
     const refreshBtn = document.getElementById('refresh-btn');
     const autoEl = document.getElementById('auto-refresh');
+    const newOrderModal = document.getElementById('new-order-modal');
+    const orderbookModal = document.getElementById('orderbook-modal');
+    const newOrderForm = document.getElementById('new-order-form');
+    const slugsListEl = document.getElementById('worker-slugs-list');
+    const obFilterSlugEl = document.getElementById('ob-filter-slug');
+    const obBodyEl = document.getElementById('ob-modal-body');
+    const tabOrdersBtn = document.getElementById('tab-orders');
+    const tabProgressBtn = document.getElementById('tab-progress');
+    let activeObTab = 'orders';
 
     let latestData = null;
     let lastSyncedMs = 0;
@@ -938,6 +1200,14 @@ function renderDashboardHtml(env) {
         fleetTurnsEl.style.display = 'inline-flex';
         fleetTurnsEl.textContent = 'Fleet Turns: 24h ' + (fr.turns24h || 0) + ' · 48h ' + (fr.turns48h || 0) + ' · 7d ' + (fr.turns7d || 0) + (fr.tokens24h ? ' (' + fmtTokens(fr.tokens24h) + ' tok/24h)' : '');
       }
+      const fob = data.fleetOrderbook || {};
+      if (fob.enabled) {
+        fleetOrdersEl.style.display = 'inline-flex';
+        fleetOrdersEl.textContent = 'Orders: ' + (fob.totalActive || 0) + ' active · ' + (fob.totalQueued || 0) + ' queued';
+      }
+      const prevFilter = obFilterSlugEl.value;
+      slugsListEl.innerHTML = workers.map((w) => '<option value="' + esc(w.slug) + '"></option>').join('');
+      obFilterSlugEl.innerHTML = '<option value="">All Workers</option>' + workers.map((w) => '<option value="' + esc(w.slug) + '"' + (w.slug === prevFilter ? ' selected' : '') + '>' + esc(w.slug) + '</option>').join('');
       renderPlanBar(data);
 
       if (workers.length === 0) {
@@ -1073,6 +1343,26 @@ function renderDashboardHtml(env) {
               : '<button type="button" class="pause" data-toggle="pause" data-slug="' + esc(w.slug) + '">⏸ Pause AG</button>')
           : '';
 
+        // Per-worker Orderbook & latest Progress strip
+        const ob = w.orderbook || { queuedCount: 0, activeOrder: null, latestProgress: null };
+        let obStripHtml = '';
+        if (ob.activeOrder || ob.queuedCount > 0 || ob.latestProgress) {
+          const ao = ob.activeOrder;
+          const lp = ob.latestProgress;
+          const qBadge = ob.queuedCount > 0
+            ? '<span class="badge blue">' + ob.queuedCount + ' queued</span>'
+            : '<span class="pill">0 queued</span>';
+          obStripHtml =
+            '<div class="ob-strip' + (ob.queuedCount > 0 ? ' has-queued' : '') + '">' +
+              '<div class="ob-row">' +
+                '<span class="ob-title">' + (ao ? '📦 ' + esc(ao.id) + ': ' + esc(ao.title) : '📦 No active order') + '</span>' +
+                (ao ? '<span class="badge ok">' + esc(ao.status) + '</span>' : '') +
+                qBadge +
+              '</div>' +
+              (lp ? '<div class="ob-prog">📣 [' + esc(lp.phase) + (lp.percent !== null ? ' ' + lp.percent + '%' : '') + '] ' + esc(lp.summary) + ' · ' + fmtElapsed(lp.created_at) + ' ago</div>' : '') +
+            '</div>';
+        }
+
         return (
           '<section class="card ' + st.cardCls + '">' +
             '<div class="card-head">' +
@@ -1098,6 +1388,7 @@ function renderDashboardHtml(env) {
             rationStripHtml +
             toolStripHtml +
             feedbackBoxHtml +
+            obStripHtml +
             meterHtml +
             tickerHtml +
             (metaPills.length ? '<div class="meta">' + metaPills.join('') + '</div>' : '') +
@@ -1105,6 +1396,7 @@ function renderDashboardHtml(env) {
               '<a class="btn primary" href="' + esc(w.urls.terminal) + '" target="_blank" rel="noopener noreferrer">Open Terminal</a>' +
               '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer">Control</a>' +
               '<a class="btn" href="' + esc(w.urls.githubAuth) + '" target="_blank" rel="noopener noreferrer">GitHub</a>' +
+              '<button type="button" data-new-order-slug="' + esc(w.slug) + '">+ Order</button>' +
               quickToggle +
             '</div>' +
           '</section>'
@@ -1218,6 +1510,14 @@ function renderDashboardHtml(env) {
     });
 
     gridEl.addEventListener('click', async (e) => {
+      const newOrdBtn = e.target.closest('button[data-new-order-slug]');
+      if (newOrdBtn) {
+        document.getElementById('ord-slug').value = newOrdBtn.dataset.newOrderSlug;
+        newOrderModal.classList.add('open');
+        document.getElementById('ord-title').focus();
+        return;
+      }
+
       const boostBtn = e.target.closest('button[data-boost-slug]');
       if (boostBtn) {
         boostBtn.disabled = true;
@@ -1267,6 +1567,124 @@ function renderDashboardHtml(env) {
       }
     });
 
+    async function loadOrderbookModal() {
+      const slug = obFilterSlugEl.value;
+      obBodyEl.innerHTML = '<div class="tick-empty">Loading...</div>';
+      try {
+        if (activeObTab === 'orders') {
+          const url = '/api/orders?limit=80' + (slug ? '&worker_slug=' + encodeURIComponent(slug) : '');
+          const data = await (await fetch(url, { headers: { 'X-Requested-With': 'fetch' } })).json();
+          const orders = data.orders || [];
+          if (!orders.length) {
+            obBodyEl.innerHTML = '<div class="tick-empty">No work orders found.</div>';
+            return;
+          }
+          obBodyEl.innerHTML = orders.map((o) => {
+            const stCls = o.status === 'completed' ? 'ok' : (o.status === 'failed' || o.status === 'cancelled' ? 'muted' : (o.status === 'waiting_operator' ? 'warn' : 'blue'));
+            const actBtns = (o.status === 'queued' || o.status === 'claimed' || o.status === 'in_progress')
+              ? '<button type="button" data-ob-status="cancelled" data-ob-slug="' + esc(o.worker_slug) + '" data-ob-id="' + esc(o.id) + '">Cancel</button>'
+              : (o.status === 'failed' || o.status === 'cancelled'
+                  ? '<button type="button" data-ob-status="queued" data-ob-slug="' + esc(o.worker_slug) + '" data-ob-id="' + esc(o.id) + '">Requeue</button>'
+                  : '');
+            return '<div class="ob-item">' +
+              '<div class="ob-item-head"><strong>📦 ' + esc(o.id) + ' · ' + esc(o.title) + '</strong><div style="display:flex;gap:6px;align-items:center"><span class="pill">' + esc(o.worker_slug) + '</span><span class="pill">P' + esc(o.priority) + '</span><span class="badge ' + stCls + '">' + esc(o.status) + '</span>' + actBtns + '</div></div>' +
+              (o.result_summary ? '<div style="color:#9da7b3">' + esc(o.result_summary) + '</div>' : '') +
+              '<div style="font-size:11px;color:#6e7681">Created ' + fmtElapsed(o.created_at) + ' ago' + (o.claimed_by ? ' · Claimed by ' + esc(o.claimed_by) : '') + (o.external_ref ? ' · Ref: ' + esc(o.external_ref) : '') + '</div>' +
+            '</div>';
+          }).join('');
+        } else {
+          const url = '/api/progress?limit=80' + (slug ? '&worker_slug=' + encodeURIComponent(slug) : '');
+          const data = await (await fetch(url, { headers: { 'X-Requested-With': 'fetch' } })).json();
+          const items = data.progress || [];
+          if (!items.length) {
+            obBodyEl.innerHTML = '<div class="tick-empty">No progress updates yet.</div>';
+            return;
+          }
+          obBodyEl.innerHTML = items.map((p) => (
+            '<div class="ob-item">' +
+              '<div class="ob-item-head"><span>📣 <strong>' + esc(p.worker_slug) + '</strong>' + (p.order_id ? ' · <code>' + esc(p.order_id) + '</code>' : '') + '</span><div style="display:flex;gap:6px"><span class="badge blue">' + esc(p.phase) + (p.percent !== null ? ' ' + p.percent + '%' : '') + '</span><span class="pill">' + esc(p.author) + '</span><span class="tick-age">' + fmtElapsed(p.created_at) + ' ago</span></div></div>' +
+              '<div>' + esc(p.summary) + '</div>' +
+            '</div>'
+          )).join('');
+        }
+      } catch (err) {
+        obBodyEl.innerHTML = '<div class="tick-empty">Error: ' + esc(err && err.message ? err.message : err) + '</div>';
+      }
+    }
+
+    document.getElementById('open-new-order-btn').addEventListener('click', () => {
+      newOrderModal.classList.add('open');
+      document.getElementById('ord-title').focus();
+    });
+    document.getElementById('open-orderbook-btn').addEventListener('click', () => {
+      orderbookModal.classList.add('open');
+      loadOrderbookModal();
+    });
+    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => document.getElementById(btn.dataset.closeModal).classList.remove('open'));
+    });
+    tabOrdersBtn.addEventListener('click', () => {
+      activeObTab = 'orders';
+      tabOrdersBtn.classList.add('active');
+      tabProgressBtn.classList.remove('active');
+      loadOrderbookModal();
+    });
+    tabProgressBtn.addEventListener('click', () => {
+      activeObTab = 'progress';
+      tabProgressBtn.classList.add('active');
+      tabOrdersBtn.classList.remove('active');
+      loadOrderbookModal();
+    });
+    obFilterSlugEl.addEventListener('change', loadOrderbookModal);
+    document.getElementById('ob-refresh-btn').addEventListener('click', loadOrderbookModal);
+
+    obBodyEl.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-ob-status]');
+      if (!btn) return;
+      btn.disabled = true;
+      try {
+        await fetch('/api/workers/' + encodeURIComponent(btn.dataset.obSlug) + '/orders/' + encodeURIComponent(btn.dataset.obId), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+          body: JSON.stringify({ status: btn.dataset.obStatus, author: 'operator' }),
+        });
+        await loadOrderbookModal();
+        await loadFleet();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    newOrderForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const slug = document.getElementById('ord-slug').value.trim();
+      const title = document.getElementById('ord-title').value.trim();
+      const priority = Number(document.getElementById('ord-prio').value);
+      const external_ref = document.getElementById('ord-ref').value.trim();
+      const rawPayload = document.getElementById('ord-payload').value.trim() || '{}';
+      let payload;
+      try {
+        payload = JSON.parse(rawPayload);
+      } catch {
+        showBanner('err', 'Payload must be valid JSON.');
+        return;
+      }
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify({ worker_slug: slug, title, priority, external_ref, payload }),
+      });
+      const data = await res.json().catch(() => ({ ok: false, error: 'Failed' }));
+      if (!res.ok || !data.ok) {
+        showBanner('err', data.error || 'Failed to create work order');
+        return;
+      }
+      newOrderModal.classList.remove('open');
+      newOrderForm.reset();
+      showBanner('info', 'Enqueued ' + data.order.id + ' for ' + data.order.worker_slug + (data.deduplicated ? ' (deduplicated)' : ''));
+      await loadFleet();
+    });
+
     refreshBtn.addEventListener('click', loadFleet);
     autoEl.addEventListener('change', scheduleNextPoll);
 
@@ -1282,17 +1700,19 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === 'GET' && url.pathname === '/health') {
-      return jsonResponse({ ok: true, service: 'cc-orchestrations' });
+      return jsonResponse({ ok: true, service: 'cc-orchestrations', d1: Boolean(env.DB), retentionDays: RETENTION_DAYS });
     }
 
     if (!isAuthorizedRequest(request, env)) {
       return jsonResponse({
         ok: false,
-        error: 'Forbidden: Cloudflare Access authentication required.',
+        error: 'Forbidden: Cloudflare Access or Bearer token authentication required.',
       }, 403);
     }
 
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      const auth = await authorizeAdmin(request, env, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
       return new Response(renderDashboardHtml(env), {
         status: 200,
         headers: {
@@ -1303,14 +1723,154 @@ export default {
     }
 
     if (request.method === 'GET' && url.pathname === '/api/fleet') {
+      const auth = await authorizeAdmin(request, env, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
       return handleFleetApi(env);
+    }
+
+    // Cross-fleet Orderbook & Progress endpoints (Admin Bearer / External Ingest / Dashboard UI)
+    if (url.pathname === '/api/orders' && request.method === 'GET') {
+      const auth = await authorizeAdmin(request, env, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      const orders = await listWorkOrders(env.DB, {
+        workerSlug: url.searchParams.get('worker_slug') || '',
+        status: url.searchParams.get('status') || '',
+        limit: url.searchParams.get('limit') || '50',
+      });
+      return jsonResponse({ ok: true, count: orders.length, retentionDays: RETENTION_DAYS, orders });
+    }
+
+    if (url.pathname === '/api/orders' && request.method === 'POST') {
+      const auth = await authorizeAdmin(request, env, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      try {
+        const body = await parseJsonRequest(request);
+        const res = await createWorkOrder(env.DB, body);
+        return jsonResponse({ ok: true, ...res }, res.created ? 201 : 200);
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+
+    if (url.pathname === '/api/progress' && request.method === 'GET') {
+      const auth = await authorizeAdmin(request, env, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      const progress = await listProgressUpdates(env.DB, {
+        workerSlug: url.searchParams.get('worker_slug') || '',
+        orderId: url.searchParams.get('order_id') || '',
+        phase: url.searchParams.get('phase') || '',
+        since: url.searchParams.get('since') || '',
+        limit: url.searchParams.get('limit') || '50',
+      });
+      return jsonResponse({ ok: true, count: progress.length, retentionDays: RETENTION_DAYS, progress });
+    }
+
+    // Worker-scoped Orderbook & Progress endpoints (strictly isolated per :slug!)
+    const workerOrdersMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/orders$/);
+    if (workerOrdersMatch && request.method === 'GET') {
+      const slug = workerOrdersMatch[1];
+      const auth = await authorizeWorkerOrAdmin(request, env, slug, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      const orders = await listWorkOrders(env.DB, {
+        workerSlug: slug,
+        status: url.searchParams.get('status') || '',
+        limit: url.searchParams.get('limit') || '50',
+      });
+      return jsonResponse({ ok: true, worker_slug: slug, count: orders.length, orders });
+    }
+
+    if (workerOrdersMatch && request.method === 'POST') {
+      const slug = workerOrdersMatch[1];
+      const auth = await authorizeWorkerOrAdmin(request, env, slug, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      try {
+        const body = await parseJsonRequest(request);
+        const res = await createWorkOrder(env.DB, { ...body, worker_slug: slug });
+        return jsonResponse({ ok: true, ...res }, res.created ? 201 : 200);
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+
+    const claimMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/orders\/claim$/);
+    if (claimMatch && request.method === 'POST') {
+      const slug = claimMatch[1];
+      const auth = await authorizeWorkerOrAdmin(request, env, slug, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      try {
+        const body = await parseJsonRequest(request);
+        const order = await claimNextWorkOrder(env.DB, slug, body.claimed_by || body.claimedBy || auth.actor);
+        return jsonResponse({ ok: true, worker_slug: slug, order });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+
+    const orderItemMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/orders\/([a-zA-Z0-9_-]{4,64})$/);
+    if (orderItemMatch && request.method === 'PATCH') {
+      const [, slug, orderId] = orderItemMatch;
+      if (!VALID_ORDER_ID_RE.test(orderId)) return jsonResponse({ ok: false, error: 'Invalid orderId' }, 400);
+      const auth = await authorizeWorkerOrAdmin(request, env, slug, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      try {
+        const body = await parseJsonRequest(request);
+        const order = await updateWorkOrder(env.DB, slug, orderId, { ...body, author: body.author || auth.actor });
+        if (!order) return jsonResponse({ ok: false, error: 'Work order not found for this worker' }, 404);
+        return jsonResponse({ ok: true, order });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+
+    const workerProgressMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/progress$/);
+    if (workerProgressMatch && request.method === 'GET') {
+      const slug = workerProgressMatch[1];
+      const auth = await authorizeWorkerOrAdmin(request, env, slug, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      const progress = await listProgressUpdates(env.DB, {
+        workerSlug: slug,
+        orderId: url.searchParams.get('order_id') || '',
+        phase: url.searchParams.get('phase') || '',
+        since: url.searchParams.get('since') || '',
+        limit: url.searchParams.get('limit') || '50',
+      });
+      return jsonResponse({ ok: true, worker_slug: slug, count: progress.length, retentionDays: RETENTION_DAYS, progress });
+    }
+
+    if (workerProgressMatch && request.method === 'POST') {
+      const slug = workerProgressMatch[1];
+      const auth = await authorizeWorkerOrAdmin(request, env, slug, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      try {
+        const body = await parseJsonRequest(request);
+        const entry = await recordProgressUpdate(env.DB, slug, { ...body, author: body.author || auth.actor });
+        return jsonResponse({ ok: true, progress: entry }, 201);
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+      }
     }
 
     const actionMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/(pause|resume|feedback-reply|policy)$/);
     if (request.method === 'POST' && actionMatch) {
+      const auth = await authorizeAdmin(request, env, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
       return handleWorkerAction(request, env, actionMatch[1], actionMatch[2]);
     }
 
     return jsonResponse({ ok: false, error: 'Not found' }, 404);
+  },
+
+  async scheduled(_event, env, ctx) {
+    if (!env.DB) return;
+    ctx.waitUntil(pruneExpiredRecords(env.DB, RETENTION_DAYS));
   },
 };

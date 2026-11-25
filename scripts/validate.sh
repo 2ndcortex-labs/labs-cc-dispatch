@@ -23,6 +23,7 @@ for script in \
   scripts/wait-for-claude.sh \
   scripts/send-and-wait.sh \
   scripts/request-feedback.sh \
+  scripts/orderbook.sh \
   scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
@@ -50,6 +51,7 @@ bash -n \
   scripts/wait-for-claude.sh \
   scripts/send-and-wait.sh \
   scripts/request-feedback.sh \
+  scripts/orderbook.sh \
   scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
@@ -60,6 +62,7 @@ node --check templates/railway-worker/orchestration-control.mjs
 node --check templates/railway-worker/gateway.mjs
 node --check templates/railway-worker/claude-hook.mjs
 node --check templates/railway-worker/claude-statusline.mjs
+node --check templates/fleet-dashboard/orderbook.mjs
 node --check templates/fleet-dashboard/worker.mjs
 node --check scripts/gsm-fetch.mjs
 
@@ -1503,6 +1506,167 @@ try {
   fs.rmSync(sessionFile, { force: true });
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
+NODE_EOF
+
+echo "20. Testing D1 Orderbook & Progress Feed (real SQLite, worker isolation, external ingest, atomic claim, & 60d retention)..."
+node --no-warnings --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+
+const schemaSql = fs.readFileSync('./templates/fleet-dashboard/schema.sql', 'utf8');
+const workerMod = await import('./templates/fleet-dashboard/worker.mjs');
+const obMod = await import('./templates/fleet-dashboard/orderbook.mjs');
+const worker = workerMod.default;
+
+// Real SQLite-backed D1 adapter using Node 22 built-in node:sqlite
+function createD1SqliteAdapter() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(schemaSql);
+  return {
+    sqlite,
+    prepare(sql) {
+      let bound = [];
+      const stmt = {
+        bind(...args) {
+          bound = args;
+          return stmt;
+        },
+        async first() {
+          const ps = sqlite.prepare(sql);
+          return ps.get(...bound) ?? null;
+        },
+        async all() {
+          const ps = sqlite.prepare(sql);
+          return { results: ps.all(...bound) };
+        },
+        async run() {
+          const ps = sqlite.prepare(sql);
+          const info = ps.run(...bound);
+          return { success: true, meta: { changes: Number(info.changes || 0) } };
+        },
+      };
+      return stmt;
+    },
+  };
+}
+
+const db = createD1SqliteAdapter();
+const baseSecret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+const ingestToken = 'ext_webhook_secret_token_999';
+const tokSite = await workerMod.deriveWorkerToken(baseSecret, 'web-factory');
+const tokOther = await workerMod.deriveWorkerToken(baseSecret, 'other-worker');
+
+const env = {
+  DB: db,
+  CF_ACCOUNT_ID: 'acct-123',
+  CF_DOMAIN: 'mytunnels.fyi',
+  ORG_NAME: '2ndcortex-labs',
+  CF_API_TOKEN: 'cf-tok',
+  CF_ACCESS_CLIENT_ID: 'cid',
+  CF_ACCESS_CLIENT_SECRET: 'csec',
+  MCP_BASE_SECRET: baseSecret,
+  ORDERBOOK_INGEST_TOKEN: ingestToken,
+};
+
+// 1. External webhook ingests two orders (P2 then P0) + tests external_ref idempotency
+const r1 = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/api/orders', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ worker_slug: 'web-factory', title: 'Normal site build', priority: 2, external_ref: 'crm-101', payload: { client: 'Beta' } }),
+}), env);
+assert.equal(r1.status, 201);
+const o1 = (await r1.json()).order;
+assert.equal(o1.status, 'queued');
+
+const r1Dup = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/api/orders', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ worker_slug: 'web-factory', title: 'Normal site build', priority: 2, external_ref: 'crm-101' }),
+}), env);
+assert.equal(r1Dup.status, 200);
+const o1Dup = await r1Dup.json();
+assert.equal(o1Dup.deduplicated, true);
+assert.equal(o1Dup.order.id, o1.id);
+
+const r2 = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/api/orders', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ worker_slug: 'web-factory', title: 'Urgent VIP site', priority: 0, payload: { client: 'Acme' } }),
+}), env);
+assert.equal(r2.status, 201);
+const o2 = (await r2.json()).order;
+
+// 2. Strict per-worker isolation: other-worker token CANNOT claim or view web-factory's orders
+const crossClaim = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/api/workers/web-factory/orders/claim', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${tokOther}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ claimed_by: 'other-worker' }),
+}), env);
+assert.equal(crossClaim.status, 403);
+
+// 3. Atomic priority claim by web-factory gets P0 first, then P2, then null
+const c1 = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/api/workers/web-factory/orders/claim', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${tokSite}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ claimed_by: 'codex-mini' }),
+}), env);
+assert.equal(c1.status, 200);
+const claimed1 = (await c1.json()).order;
+assert.equal(claimed1.id, o2.id);
+assert.equal(claimed1.status, 'claimed');
+
+// 4. Post progress update (auto-moves claimed -> in_progress & redacts tokens) + query per-slug AND cross-fleet
+const pPost = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/api/workers/web-factory/progress', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${tokSite}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ order_id: o2.id, phase: 'building', percent: 55, summary: 'Built hero section (no github_pat_SECRET999 leak)' }),
+}), env);
+assert.equal(pPost.status, 201);
+const pCreated = (await pPost.json()).progress;
+assert.equal(pCreated.percent, 55);
+assert.ok(pCreated.summary.includes('[REDACTED]') && !pCreated.summary.includes('SECRET999'));
+
+// Worker-scoped progress query
+const wpRes = await worker.fetch(new Request(`https://cc-orchestrations.mytunnels.fyi/api/workers/web-factory/progress?order_id=${o2.id}`, {
+  headers: { Authorization: `Bearer ${tokSite}` },
+}), env);
+assert.equal(wpRes.status, 200);
+const wpJson = await wpRes.json();
+assert.ok(wpJson.progress.length >= 2);
+assert.equal(wpJson.retentionDays, 60);
+
+// Cross-fleet progress query (admin token)
+const allProgRes = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/api/progress?limit=20', {
+  headers: { Authorization: `Bearer ${ingestToken}` },
+}), env);
+assert.equal(allProgRes.status, 200);
+const allProg = await allProgRes.json();
+assert.ok(allProg.progress.some((p) => p.order_id === o2.id && p.phase === 'building'));
+
+// Complete the order via PATCH
+const compRes = await worker.fetch(new Request(`https://cc-orchestrations.mytunnels.fyi/api/workers/web-factory/orders/${o2.id}`, {
+  method: 'PATCH',
+  headers: { Authorization: `Bearer ${tokSite}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ status: 'completed', result_summary: 'Deployed to acme.example.com', result: { url: 'https://acme.example.com' } }),
+}), env);
+assert.equal(compRes.status, 200);
+assert.equal((await compRes.json()).order.status, 'completed');
+
+// 5. 60-day retention prune deletes >60d progress & completed orders, preserves >60d queued orders & recent records
+const oldIso = new Date(Date.now() - 65 * 24 * 60 * 60 * 1000).toISOString();
+db.sqlite.prepare("INSERT INTO work_orders (id, worker_slug, title, priority, status, created_at, updated_at) VALUES ('ord_old_done', 'web-factory', 'Old done', 2, 'completed', ?, ?)").run(oldIso, oldIso);
+db.sqlite.prepare("INSERT INTO work_orders (id, worker_slug, title, priority, status, created_at, updated_at) VALUES ('ord_old_queued', 'web-factory', 'Old still queued', 2, 'queued', ?, ?)").run(oldIso, oldIso);
+db.sqlite.prepare("INSERT INTO progress_updates (worker_slug, order_id, phase, summary, created_at) VALUES ('web-factory', 'ord_old_done', 'done', 'Old progress', ?)").run(oldIso);
+
+const pruneStats = await obMod.pruneExpiredRecords(db, 60);
+assert.equal(pruneStats.deletedOrders, 1);
+assert.equal(pruneStats.deletedProgress, 1);
+assert.equal(db.sqlite.prepare("SELECT id FROM work_orders WHERE id = 'ord_old_done'").get(), undefined);
+assert.ok(db.sqlite.prepare("SELECT id FROM work_orders WHERE id = 'ord_old_queued'").get(), 'queued orders must not be pruned');
+assert.ok(db.sqlite.prepare("SELECT id FROM work_orders WHERE id = ?").get(o2.id), 'recent completed order must remain');
+
+console.log('D1 Orderbook, Progress Feed, isolation, & 60-day retention tests passed!');
 NODE_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

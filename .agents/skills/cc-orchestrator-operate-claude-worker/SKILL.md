@@ -175,3 +175,24 @@ Every worker container installs non-blocking Claude Code lifecycle hooks in `/wo
 ## 6. Human Web Terminal (`/terminal`) & Orchestration Control (`/control`)
 - Share **`https://${WORKER_HOST}/terminal`** when the user wants to view or type in the live `claude-work` tmux session in their browser.
 - Share **`https://${WORKER_HOST}/control`** when the user wants a one-tap mobile/browser toggle to suspend or resume AG orchestration (even while Claude is mid-turn). Direct prompts sent from Claude Remote Control or `/terminal` also trigger **Auto-Barge** automatically (announcing `⏸ AG orchestration suspended` in chat), and the user can send `/cc-orchestration-barge` or `/cc-orchestration-resume` directly in Claude chat.
+
+## 7. Per-Worker Orderbook & Periodic Progress Protocol (`scripts/orderbook.sh`)
+Every org has a persistent Cloudflare D1 (SQLite, 60-day retention) Orderbook & Progress Hub at **`https://cc-orchestrations.${SCL_CF_DOMAIN}`** keyed strictly by `<project-slug>`:
+- **Pulling Work (In Due Course):** When ready for the next task, atomically claim the highest-priority queued order for this worker:
+
+      ./scripts/orderbook.sh claim "${PROJECT_SLUG}"
+
+  If an order is returned (`order != null`), `export SCL_ACTIVE_ORDER_ID="<order.id>"` and drive the build on Claude Code using the order's `title` and `payload`.
+- **Periodic Progress Updates (Milestone + Auto-Heartbeat):**
+  1. **Milestone updates (standing rule):** Post a concise progress update at every Roadwork stage or key transition (`planning`, `building`, `verifying`, `blocked`, `done`):
+
+         ./scripts/orderbook.sh progress "${PROJECT_SLUG}" "Finished API routes and running test suite" --order "${SCL_ACTIVE_ORDER_ID}" --phase verifying --percent 80
+
+  2. **Automatic turn heartbeats:** With `SCL_ACTIVE_ORDER_ID` exported (or `--order <id>` passed to `send-and-wait.sh`), every completed Claude turn automatically posts a `heartbeat` entry to `/api/workers/${PROJECT_SLUG}/progress`.
+- **Completing or Failing an Order:**
+
+      ./scripts/orderbook.sh complete "${PROJECT_SLUG}" "${SCL_ACTIVE_ORDER_ID}" "Deployed preview site" --result '{"url":"https://..."}'
+
+- **Querying Progress (Single Worker or Entire Fleet):**
+  - This worker: `./scripts/orderbook.sh feed "${PROJECT_SLUG}" --limit 25` (`GET /api/workers/<slug>/progress`)
+  - All fleet work: `./scripts/orderbook.sh feed --limit 50` (`GET /api/progress`)

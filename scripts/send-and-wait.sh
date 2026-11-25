@@ -18,6 +18,7 @@
 #   --max-wait <sec>     Total wait cap in seconds (default: 300)
 #   --poll-slice <sec>   Per-request long-poll slice in seconds (default: 45, max: 55)
 #   --keep-newlines      Do not collapse embedded newlines into spaces before sending
+#   --order <order-id>   Associate this turn with a work order (or set SCL_ACTIVE_ORDER_ID) for auto heartbeat progress
 #   --no-ration-wait     Return exit 43 immediately on 429 RATION_COOLDOWN instead of sleeping short cooldowns
 #   --stdin              Read prompt text from stdin instead of positional argument
 #
@@ -71,6 +72,10 @@ while [ $# -gt 0 ]; do
     --keep-newlines)
       KEEP_NEWLINES=1
       shift
+      ;;
+    --order)
+      export SCL_ACTIVE_ORDER_ID="${2:?Missing value for --order}"
+      shift 2
       ;;
     --no-ration-wait)
       NO_RATION_WAIT=1
@@ -138,7 +143,7 @@ if [ -z "${WORKER_TOKEN:-}" ]; then
   fi
 fi
 
-export WORKER_URL WORKER_TOKEN
+export WORKER_URL WORKER_TOKEN PROJECT_SLUG
 
 node - "${PROMPT}" "${TMUX_SESSION_NAME}" "${EXPLICIT_PANE}" "${MAX_WAIT}" "${POLL_SLICE}" "${KEEP_NEWLINES}" "${NO_RATION_WAIT}" << 'NODE_EOF'
 const fs = require('node:fs');
@@ -598,6 +603,25 @@ async function main() {
     const res = await fetchJson(url);
     lastState = res;
     if (res.timedOut === false) {
+      // Best-effort automatic heartbeat progress update when working an active work order
+      const activeOrderId = (process.env.SCL_ACTIVE_ORDER_ID || '').trim();
+      const cfDomain = (process.env.SCL_CF_DOMAIN || '').trim().replace(/^\*\./, '');
+      const hubUrl = process.env.SCL_ORDERBOOK_URL || (cfDomain ? `https://cc-orchestrations.${cfDomain}` : '');
+      if (activeOrderId && hubUrl && process.env.PROJECT_SLUG && res.state === 'idle') {
+        const snippet = String(res.lastMessage || 'Completed Claude turn').replace(/\s+/g, ' ').trim().slice(0, 180);
+        await fetch(`${hubUrl}/api/workers/${encodeURIComponent(process.env.PROJECT_SLUG)}/progress`, {
+          method: 'POST',
+          headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            order_id: activeOrderId,
+            phase: 'heartbeat',
+            summary: snippet,
+            author: orchName,
+          }),
+          signal: AbortSignal.timeout(3000),
+        }).catch(() => {});
+      }
+
       console.log(JSON.stringify({ ...res, paneId }, null, 2));
       if (res.state === 'paused_by_human' || res.orchestrationPaused === true) {
         process.exit(42);
