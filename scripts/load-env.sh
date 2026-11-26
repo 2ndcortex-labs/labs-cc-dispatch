@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Shared multi-organization environment loader for labs-cc-railway-orchestrator.
+# Shared multi-organization environment loader for labs-cc-dispatch.
 # Supports (in precedence order):
 #   1. Existing shell environment variables (Codex Cloud, CI, manual exports)
-#   2. Optional org profile (${SCL_ORGS_DIR:-~/.config/cc-orchestrator/orgs}/<SCL_ORG>.env)
+#   2. Optional org profile (${SCL_ORGS_DIR:-~/.config/cc-dispatch/orgs}/<SCL_ORG>.env)
 #      selecting provider, GCP project, gcloud named config, and secret names
 #   3. Secret provider (SCL_SECRET_PROVIDER=auto|gcp-sm|gcp-sm-rest|dotenv|shell):
 #      - gcp-sm-rest: Google Cloud Secret Manager via scripts/gsm-fetch.mjs (no gcloud needed)
 #      - gcp-sm:      Google Cloud Secret Manager via gcloud CLI (honors CLOUDSDK_ACTIVE_CONFIG_NAME)
-#      - dotenv:      Local private dotenv file (SCL_ENV_FILE or ~/.config/cc-orchestrator/.env)
+#      - dotenv:      Local private dotenv file (SCL_ENV_FILE or ~/.config/cc-dispatch/.env)
 #      - shell:       Shell environment variables only
 #
 # Safe to source from any script; produces no stdout output when sourced.
@@ -71,12 +71,14 @@ _scl_load_env_main() {
 
   local orgs_dir="${SCL_ORGS_DIR:-}"
   if [ -z "${orgs_dir}" ]; then
-    if [ -d "${HOME}/.config/cc-orchestrator/orgs" ]; then
+    if [ -d "${HOME}/.config/cc-dispatch/orgs" ]; then
+      orgs_dir="${HOME}/.config/cc-dispatch/orgs"
+    elif [ -d "${HOME}/.config/cc-orchestrator/orgs" ]; then
       orgs_dir="${HOME}/.config/cc-orchestrator/orgs"
     elif [ -d "${HOME}/.config/cce-orchestrator/orgs" ]; then
       orgs_dir="${HOME}/.config/cce-orchestrator/orgs"
     else
-      orgs_dir="${HOME}/.config/cc-orchestrator/orgs"
+      orgs_dir="${HOME}/.config/cc-dispatch/orgs"
     fi
   fi
   local org_profile=""
@@ -180,7 +182,9 @@ _scl_load_env_main() {
   # 4. Optional local private dotenv file
   if [ "${loaded_gsm}" -eq 0 ] && { [ "${provider}" = "auto" ] || [ "${provider}" = "dotenv" ]; }; then
     local env_file="${SCL_ENV_FILE:-}"
-    if [ -z "${env_file}" ] && [ -f "${HOME}/.config/cc-orchestrator/.env" ]; then
+    if [ -z "${env_file}" ] && [ -f "${HOME}/.config/cc-dispatch/.env" ]; then
+      env_file="${HOME}/.config/cc-dispatch/.env"
+    elif [ -z "${env_file}" ] && [ -f "${HOME}/.config/cc-orchestrator/.env" ]; then
       env_file="${HOME}/.config/cc-orchestrator/.env"
     elif [ -z "${env_file}" ] && [ -f "${HOME}/.config/cce-orchestrator/.env" ]; then
       env_file="${HOME}/.config/cce-orchestrator/.env"

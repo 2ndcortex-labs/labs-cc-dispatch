@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Deploy the CC Orchestrations Fleet Dashboard + D1 Orderbook/Progress Cloudflare Worker
+# Deploy the CC Dispatch Fleet Dashboard + D1 Orderbook/Progress Cloudflare Worker
 # and sync its encrypted Worker secrets directly from Google Secret Manager (zero secrets on disk).
 #
 # Usage:
 #   ./scripts/deploy-fleet-dashboard.sh [--org <org>] [--subdomain <name>] [--d1-name <db>] [--lite]
 #
 # Defaults:
-#   --subdomain cc-orchestrations   -> https://cc-orchestrations.<SCL_CF_DOMAIN>
+#   --subdomain cc-dispatch         -> https://cc-dispatch.<SCL_CF_DOMAIN>
 #   --d1-name   cc-orchestrations-db (auto-discovered or created, schema.sql applied)
 #   Daily Cron Trigger (03:00 UTC) prunes progress updates & terminal orders > 60 days old.
 set -euo pipefail
 
-SUBDOMAIN="cc-orchestrations"
+SUBDOMAIN="cc-dispatch"
 D1_NAME="cc-orchestrations-db"
 D1_ID=""
 LITE_MODE=0
@@ -59,7 +59,7 @@ HOSTNAME="${SUBDOMAIN}.${CLEAN_DOMAIN}"
 ACCOUNT_ID="${SCL_CF_ACCOUNT_ID:?SCL_CF_ACCOUNT_ID required}"
 CLEAN_CF_API_TOKEN="$(printf '%s' "${SCL_CF_API_TOKEN:?SCL_CF_API_TOKEN required}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+//')"
 ORG_LABEL="${SCL_ORG:-}"
-CLEAN_ORCA_DOCS_REPO="$(printf '%s' "${SCL_ORCA_DOCS_REPO:-}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
+CLEAN_CHAUF_DOCS_REPO="$(printf '%s' "${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
 
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
@@ -126,9 +126,9 @@ if [ -z "${D1_ID}" ]; then
 fi
 echo "[deploy-fleet-dashboard] Using D1 database '${D1_NAME}' (${D1_ID})."
 
-node - "${STAGE_DIR}/wrangler.jsonc" "${SUBDOMAIN}" "${ACCOUNT_ID}" "${CLEAN_DOMAIN}" "${HOSTNAME}" "${ORG_LABEL}" "${D1_NAME}" "${D1_ID}" "${CLEAN_ORCA_DOCS_REPO}" << 'NODE_EOF'
+node - "${STAGE_DIR}/wrangler.jsonc" "${SUBDOMAIN}" "${ACCOUNT_ID}" "${CLEAN_DOMAIN}" "${HOSTNAME}" "${ORG_LABEL}" "${D1_NAME}" "${D1_ID}" "${CLEAN_CHAUF_DOCS_REPO}" << 'NODE_EOF'
 const fs = require('node:fs');
-const [outPath, name, accountId, domain, hostname, orgName, d1Name, d1Id, orcaDocsRepo] = process.argv.slice(2);
+const [outPath, name, accountId, domain, hostname, orgName, d1Name, d1Id, chaufDocsRepo] = process.argv.slice(2);
 const cfg = {
   name,
   main: 'worker.mjs',
@@ -156,7 +156,7 @@ const cfg = {
     CF_ACCOUNT_ID: accountId,
     CF_DOMAIN: domain,
     ORG_NAME: orgName,
-    ...(orcaDocsRepo ? { ORCA_DOCS_REPO: orcaDocsRepo } : {}),
+    ...(chaufDocsRepo ? { CHAUF_DOCS_REPO: chaufDocsRepo } : {}),
   },
 };
 fs.writeFileSync(outPath, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });

@@ -1,4 +1,4 @@
-# CC Railway Multi-Project Orchestrator
+# CC Dispatch — Multi-Project Claude Code Fleet Platform
 
 Control plane for provisioning and operating isolated **Claude Code** worker environments on **Railway** from **Antigravity / Gemini CLI** (with Google Cloud Secret Manager) or **Codex Cloud**.
 
@@ -60,7 +60,7 @@ Each `<project-slug>` worker container runs `entrypoint.sh`, which launches four
 All scripts automatically source `scripts/load-env.sh`, which resolves `SCL_*` variables in precedence order:
 1. **Existing shell environment variables** (Codex Cloud vaults, CI, or manual exports — always wins)
 2. **Google Cloud Secret Manager** (when `SCL_GCP_PROJECT` is set or `SCL_USE_GSM=1`)
-3. **Optional local private `.env`** (`SCL_ENV_FILE` or `~/.config/cc-orchestrator/.env`, `chmod 600`)
+3. **Optional local private `.env`** (`SCL_ENV_FILE` or `~/.config/cc-dispatch/.env`, `chmod 600`)
 
 ### Option A: Antigravity / Gemini CLI + Google Cloud Secret Manager (Recommended)
 
@@ -125,7 +125,7 @@ To manage profiles manually without the wizard:
 ./scripts/org-profile.sh list
 ```
 
-- Profiles live at `~/.config/cc-orchestrator/orgs/<org>.env` (`chmod 600`) and store **only routing metadata** (`SCL_SECRET_PROVIDER`, `SCL_GCP_PROJECT`, `CLOUDSDK_ACTIVE_CONFIG_NAME`, secret names)—never secrets.
+- Profiles live at `~/.config/cc-dispatch/orgs/<org>.env` (`chmod 600`) and store **only routing metadata** (`SCL_SECRET_PROVIDER`, `SCL_GCP_PROJECT`, `CLOUDSDK_ACTIVE_CONFIG_NAME`, secret names)—never secrets.
 - Select an org per session (`export SCL_ORG=acme`) or per command (`./scripts/cc-init.sh --org acme --mode bootstrap`, `./scripts/mcp-call.sh --org acme ...`, `./scripts/mcp-config.sh --org acme ... --write`).
 - Session files (`/tmp/cc-session-<org>-<slug>.env`) and MCP server names (`rw-<org>-<slug>-tmux`, `rw-<org>-<slug>-files`) are namespaced by org so identical project slugs across organizations never collide.
 - Organizations share no secrets, accounts, containers, or project data; each worker container simply installs the standard read-only `2ndcortex-labs/corhub` template onto its own private `/workspace` volume.
@@ -175,7 +175,7 @@ Must be saved as **`Environment variables`** (never `Network secrets`, which inj
 
 - `AGENTS.md` — Dual-context directives for Antigravity / Gemini CLI and Codex Cloud.
 - `scripts/load-env.sh` — Safe shared secret loader (shell env -> optional org profile -> Google Cloud Secret Manager via `gsm-fetch.mjs` REST or `gcloud` -> optional local `.env`).
-- `scripts/org-profile.sh <list|show|path|init>` — Manages non-secret multi-org routing profiles under `~/.config/cc-orchestrator/orgs/<org>.env`.
+- `scripts/org-profile.sh <list|show|path|init>` — Manages non-secret multi-org routing profiles under `~/.config/cc-dispatch/orgs/<org>.env`.
 - `scripts/org-setup-gsm.sh [org] [gcp-project]` — Interactive local terminal wizard that sets up an org's `gcloud` config, Secret Manager secrets (hidden input, zero disk writes), org profile, and verification.
 - `scripts/gsm-fetch.mjs` — Zero-dependency Node.js REST fetcher for Google Cloud Secret Manager (lets Codex Cloud or minimal containers share Secret Manager without installing `gcloud`).
 - `scripts/cc-init.sh` — Idempotent environment setup, cross-platform (macOS + Linux) Railway CLI installer trigger, validator runner, and secret pre-flight checker (`--mode setup|check|operate|bootstrap`).

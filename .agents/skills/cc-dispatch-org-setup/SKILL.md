@@ -1,13 +1,13 @@
 ---
-name: cc-orchestrator-org-setup
+name: cc-dispatch-org-setup
 description: >-
   Guides a user step-by-step through onboarding a new organization (or rotating an existing
   organization's secrets) onto its own isolated Google Cloud Secret Manager and gcloud config
-  for labs-cc-railway-orchestrator. Use when the user asks to set up a new organization,
-  onboard an org, configure Secret Manager for an org, or invokes /cc-orchestrator-org-setup.
+  for labs-cc-dispatch. Use when the user asks to set up a new organization,
+  onboard an org, configure Secret Manager for an org, or invokes /cc-dispatch-org-setup.
 ---
 
-# Skill: Organization Setup & Secret Manager Onboarding (`cc-orchestrator-org-setup`)
+# Skill: Organization Setup & Secret Manager Onboarding (`cc-dispatch-org-setup`)
 
 Use this skill in a new or existing session to set the stage for onboarding an organization onto its own isolated Google Cloud Secret Manager, direct the user to run the secret-safe interactive terminal wizard outside chat, and verify readiness once they return.
 
@@ -27,8 +27,8 @@ Locate the repository root (`REPO_ROOT`) and check local tool readiness and any 
 export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
 if [ -x "./scripts/org-setup-gsm.sh" ]; then
   REPO_ROOT="$(pwd)"
-elif [ -x "./labs-cc-railway-orchestrator/scripts/org-setup-gsm.sh" ]; then
-  REPO_ROOT="$(pwd)/labs-cc-railway-orchestrator"
+elif [ -x "./labs-cc-dispatch/scripts/org-setup-gsm.sh" ]; then
+  REPO_ROOT="$(pwd)/labs-cc-dispatch"
 else
   REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 fi

@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# CLI helper for the CC Orchestrations D1 Orderbook & Progress Feed
-# hosted at https://cc-orchestrations.<SCL_CF_DOMAIN>.
+# CLI helper for CC Dispatch (D1 Orderbook & Progress Feed)
+# hosted at https://cc-dispatch.<SCL_CF_DOMAIN>.
 #
 # Usage:
-#   orderbook.sh [--org <org>] create <worker-slug> "<title>" [--priority 0..3] [--payload '<json>'] [--ref <external-ref>]
-#   orderbook.sh [--org <org>] list [<worker-slug>] [--status queued|claimed|in_progress|completed|failed|cancelled|all] [--limit 50]
-#   orderbook.sh [--org <org>] claim <worker-slug> [--by <actor>]
-#   orderbook.sh [--org <org>] update <worker-slug> <order-id> --status <status> [--summary "..."] [--result '<json>'] [--priority 0..3]
-#   orderbook.sh [--org <org>] complete <worker-slug> <order-id> "<summary>" [--result '<json>']
-#   orderbook.sh [--org <org>] fail <worker-slug> <order-id> "<summary>" [--result '<json>']
-#   orderbook.sh [--org <org>] progress <worker-slug> "<summary>" [--order <id>] [--phase <phase>] [--percent 0..100] [--details '<json>'] [--author <name>]
-#   orderbook.sh [--org <org>] feed [<worker-slug>] [--order <id>] [--phase <phase>] [--since <iso>] [--limit 50]
-#   orderbook.sh [--org <org>] ingest-token
+#   dispatch.sh [--org <org>] create <worker-slug> "<title>" [--priority 0..3] [--payload '<json>'] [--ref <external-ref>]
+#   dispatch.sh [--org <org>] list [<worker-slug>] [--status queued|claimed|in_progress|completed|failed|cancelled|all] [--limit 50]
+#   dispatch.sh [--org <org>] claim <worker-slug> [--by <actor>]
+#   dispatch.sh [--org <org>] update <worker-slug> <order-id> --status <status> [--summary "..."] [--result '<json>'] [--priority 0..3]
+#   dispatch.sh [--org <org>] complete <worker-slug> <order-id> "<summary>" [--result '<json>']
+#   dispatch.sh [--org <org>] fail <worker-slug> <order-id> "<summary>" [--result '<json>']
+#   dispatch.sh [--org <org>] progress <worker-slug> "<summary>" [--order <id>] [--phase <phase>] [--percent 0..100] [--details '<json>'] [--author <name>]
+#   dispatch.sh [--org <org>] feed [<worker-slug>] [--order <id>] [--phase <phase>] [--since <iso>] [--limit 50]
+#   dispatch.sh [--org <org>] ingest-token
 set -euo pipefail
 
 if [ "${1:-}" = "--org" ]; then
@@ -19,7 +19,7 @@ if [ "${1:-}" = "--org" ]; then
   shift 2
 fi
 
-CMD="${1:?Usage: orderbook.sh [--org <org>] <create|list|claim|update|complete|fail|progress|feed|ingest-token> ...}"
+CMD="${1:?Usage: dispatch.sh [--org <org>] <create|list|claim|update|complete|fail|progress|feed|ingest-token> ...}"
 shift
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/load-env.sh"
 
 CLEAN_DOMAIN="$(printf '%s' "${SCL_CF_DOMAIN:?SCL_CF_DOMAIN required}" | tr -d '\r\n ' | sed -E 's/^\*\.//')"
-HUB_URL="${SCL_ORDERBOOK_URL:-https://cc-orchestrations.${CLEAN_DOMAIN}}"
+HUB_URL="${SCL_DISPATCH_URL:-${SCL_ORDERBOOK_URL:-https://cc-dispatch.${CLEAN_DOMAIN}}}"
 
 derive_token() {
   local key="$1"

@@ -1,9 +1,9 @@
 ---
-name: cc-orchestrator-operate-claude-worker
-description: Attach to and operate an existing isolated Railway Claude Code worker project (<project-slug>) over its Cloudflare Tunnel MCP endpoints (/tmux, /files, /terminal).
+name: cc-chauf-drive
+description: Drive an existing isolated Railway Claude Code worker (<project-slug>) as a Chauffeur over its Cloudflare Tunnel MCP endpoints (/tmux, /files, /terminal), Dispatch orderbook, and chauf-docs context.
 ---
 
-# Skill: Operate Claude Worker (`<project-slug>`)
+# Skill: Drive Claude Worker (`cc-chauf-drive` · `<project-slug>`)
 
 ## 1. Bind Chat Session to `<project-slug>`
 Verify operator credentials and save the session parameters to `/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env`:
@@ -167,38 +167,38 @@ Every worker container installs non-blocking Claude Code lifecycle hooks in `/wo
      - **Never call `POST /orchestration/resume` on your own** or try to bypass the lock.
      - Report concisely to the user: *"⏸ Orchestration on `<project-slug>` is suspended (human barge-in active). Standing by — send `/cc-orchestration-resume` in Claude, click Resume on `https://${WORKER_HOST}/control`, or let me know when to continue."*
      - Read-only inspection (`capture-pane`, `/files`, `GET /claude-state`) remains allowed while paused. If the user asks you to wait automatically for them to finish, run `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --wait-for-resume --max-wait 300`.
-   - **When exit code is `43` (`RATION_COOLDOWN`):** The worker's priority/quota governor throttled the automated send (e.g., Conservation mode on P2/P3 or hourly turn/token cap). Report the `reason` and `retryAfterSec` to the user — they can wait, change priority (`P0`–`P3`), or click **⚡ Boost 30m** on `https://cc-orchestrations.${SCL_CF_DOMAIN}`. *(Short cooldowns <= 120s are auto-waited by `send-and-wait.sh` unless `--no-ration-wait` is passed.)*
+   - **When exit code is `43` (`RATION_COOLDOWN`):** The worker's priority/quota governor throttled the automated send (e.g., Conservation mode on P2/P3 or hourly turn/token cap). Report the `reason` and `retryAfterSec` to the user — they can wait, change priority (`P0`–`P3`), or click **⚡ Boost 30m** on `https://cc-dispatch.${SCL_CF_DOMAIN}`. *(Short cooldowns <= 120s are auto-waited by `send-and-wait.sh` unless `--no-ration-wait` is passed.)*
    - **If exit code is `124` (timeout):** The prompt **was already sent**—do **not** re-run `send-and-wait.sh` (that would double-send). Instead, capture the tmux pane or resume waiting with `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --after-seq <seq>`.
 
-*(Fine-grained control: `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state`, `--after-seq <N>`, and `--wait-for-resume` remain available whenever you send input manually or pause for a human barge-in. To explicitly pause a worker and ask the Operator a question on the Fleet Dashboard with an inline reply box, run `./scripts/request-feedback.sh "${PROJECT_SLUG}" "<question>" --wait --max-wait 600`.)*
+*(Fine-grained control: `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state`, `--after-seq <N>`, and `--wait-for-resume` remain available whenever you send input manually or pause for a human barge-in. To explicitly pause a worker and ask the Operator a question on CC Dispatch with an inline reply box, run `./scripts/request-feedback.sh "${PROJECT_SLUG}" "<question>" --wait --max-wait 600`.)*
 
-## 6. Human Web Terminal (`/terminal`) & Orchestration Control (`/control`)
+## 6. Human Web Terminal (`/terminal`) & Barge Control (`/control`)
 - Share **`https://${WORKER_HOST}/terminal`** when the user wants to view or type in the live `claude-work` tmux session in their browser.
-- Share **`https://${WORKER_HOST}/control`** when the user wants a one-tap mobile/browser toggle to suspend or resume AG orchestration (even while Claude is mid-turn). Direct prompts sent from Claude Remote Control or `/terminal` also trigger **Auto-Barge** automatically (announcing `⏸ AG orchestration suspended` in chat), and the user can send `/cc-orchestration-barge` or `/cc-orchestration-resume` directly in Claude chat.
+- Share **`https://${WORKER_HOST}/control`** when the user wants a one-tap mobile/browser toggle to suspend or resume Chauffeur writes (even while Claude is mid-turn). Direct prompts sent from Claude Remote Control or `/terminal` also trigger **Auto-Barge** automatically (announcing `⏸ AG orchestration suspended` in chat), and the user can send `/cc-orchestration-barge` or `/cc-orchestration-resume` directly in Claude chat.
 
-## 7. Per-Worker Orderbook & Periodic Progress Protocol (`scripts/orderbook.sh`)
-Every org has a persistent Cloudflare D1 (SQLite, 60-day retention) Orderbook & Progress Hub at **`https://cc-orchestrations.${SCL_CF_DOMAIN}`** keyed strictly by `<project-slug>`:
+## 7. Dispatch Orderbook & Periodic Progress Protocol (`scripts/dispatch.sh`)
+Every org has a persistent Cloudflare D1 (SQLite, 60-day retention) Dispatch Orderbook & Progress Hub at **`https://cc-dispatch.${SCL_CF_DOMAIN}`** keyed strictly by `<project-slug>`:
 - **Pulling Work (In Due Course):** When ready for the next task, atomically claim the highest-priority queued order for this worker:
 
-      ./scripts/orderbook.sh claim "${PROJECT_SLUG}"
+      ./scripts/dispatch.sh claim "${PROJECT_SLUG}"
 
   If an order is returned (`order != null`), `export SCL_ACTIVE_ORDER_ID="<order.id>"` and drive the build on Claude Code using the order's `title` and `payload`.
 - **Periodic Progress Updates (Milestone + Auto-Heartbeat):**
-  1. **Milestone updates (standing rule):** Post a concise progress update at every Roadwork stage or key transition (`planning`, `building`, `verifying`, `blocked`, `done`):
+  1. **Milestone updates (standing rule):** Post a concise progress update at every Roadwork stage or key transition (`planning`, `building`, `verifying`, `blocked`, `done`) and at the end of every shift:
 
-         ./scripts/orderbook.sh progress "${PROJECT_SLUG}" "Finished API routes and running test suite" --order "${SCL_ACTIVE_ORDER_ID}" --phase verifying --percent 80
+         ./scripts/dispatch.sh progress "${PROJECT_SLUG}" "Finished API routes and running test suite" --order "${SCL_ACTIVE_ORDER_ID}" --phase verifying --percent 80
 
   2. **Automatic turn heartbeats:** With `SCL_ACTIVE_ORDER_ID` exported (or `--order <id>` passed to `send-and-wait.sh`), every completed Claude turn automatically posts a `heartbeat` entry to `/api/workers/${PROJECT_SLUG}/progress`.
 - **Completing or Failing an Order:**
 
-      ./scripts/orderbook.sh complete "${PROJECT_SLUG}" "${SCL_ACTIVE_ORDER_ID}" "Deployed preview site" --result '{"url":"https://..."}'
+      ./scripts/dispatch.sh complete "${PROJECT_SLUG}" "${SCL_ACTIVE_ORDER_ID}" "Deployed preview site" --result '{"url":"https://..."}'
 
 - **Querying Progress (Single Worker or Entire Fleet):**
-  - This worker: `./scripts/orderbook.sh feed "${PROJECT_SLUG}" --limit 25` (`GET /api/workers/<slug>/progress`)
-  - All fleet work: `./scripts/orderbook.sh feed --limit 50` (`GET /api/progress`)
+  - This worker: `./scripts/dispatch.sh feed "${PROJECT_SLUG}" --limit 25` (`GET /api/workers/<slug>/progress`)
+  - All fleet work: `./scripts/dispatch.sh feed --limit 50` (`GET /api/progress`)
 
-## 8. Ephemeral Orca Context (`scripts/orca-docs.sh`), Fleet Discovery & Operator Persona
-- **Fleet Discovery:** Run `./scripts/fleet-discover.sh` (or `--json`) to list all provisioned `rw-*` workers, live statuses, barge/feedback flags, and queued/active order counts.
-- **Hydrate on Session Start:** When `SCL_ORCA_DOCS_REPO` is configured, run `./scripts/orca-docs.sh hydrate "${PROJECT_SLUG}"` on Turn 1 to pull the org's `shared/PLAYBOOK.md`, read the entire `workers/${PROJECT_SLUG}/` folder (`PLAYBOOK_local.md`, `northstar.md`, `manifesto.md`, `BRIEF.md`, `HANDOFF.md`, `DECISIONS.md`, and `notes/**`), and fetch live D1 orders + CC status.
-- **Strict Operator Persona:** When sending prompts via `send-and-wait.sh`, always speak directly **as the Operator** in natural human phrasing. Never reveal to CC that you are an AI agent/Orca acting on the Operator's behalf, and never mention `orca-docs`, `cc-orca`, `PLAYBOOK.md`, `HANDOFF.md`, or D1 order IDs in CC prompts.
-- **End-of-Session Handoff:** Always post a final progress update (`./scripts/orderbook.sh progress "${PROJECT_SLUG}" ...`), update `HANDOFF.md` and `DECISIONS.md` inside `./scripts/orca-docs.sh path "${PROJECT_SLUG}"`, and save via `./scripts/orca-docs.sh save "${PROJECT_SLUG}" "<short summary>"` (secret-guarded, scoped to `workers/<slug>/`, rebase-retry push).
+## 8. Ephemeral Chauffeur Context (`scripts/chauf-docs.sh`), Fleet Discovery & Operator Persona
+- **Fleet Discovery:** Run `./scripts/fleet-discover.sh` (or `--json`) to list all provisioned `rw-*` workers from Dispatch, with live statuses, barge/feedback flags, and queued/active order counts.
+- **Hydrate on Shift Start:** When `SCL_CHAUF_DOCS_REPO` is configured, run `./scripts/chauf-docs.sh hydrate "${PROJECT_SLUG}"` on Turn 1 to pull the org's `shared/PLAYBOOK.md`, read the entire `workers/${PROJECT_SLUG}/` folder (`PLAYBOOK_local.md`, `northstar.md`, `manifesto.md`, `BRIEF.md`, `HANDOFF.md`, `DECISIONS.md`, and `notes/**`), and fetch live Dispatch orders + CC status.
+- **Strict Operator Persona:** When sending prompts via `send-and-wait.sh`, always speak directly **as the Operator** in natural human phrasing. Never reveal to CC that you are an AI agent/Chauffeur acting on the Operator's behalf, and never mention `chauf-docs`, `cc-chauf`, `PLAYBOOK.md`, `HANDOFF.md`, or Dispatch order IDs in CC prompts.
+- **End-of-Shift Handoff:** Always post a final progress update (`./scripts/dispatch.sh progress "${PROJECT_SLUG}" ...`), update `HANDOFF.md` and `DECISIONS.md` inside `./scripts/chauf-docs.sh path "${PROJECT_SLUG}"`, and save via `./scripts/chauf-docs.sh save "${PROJECT_SLUG}" "<short summary>"` (secret-guarded, scoped to `workers/<slug>/`, rebase-retry push).

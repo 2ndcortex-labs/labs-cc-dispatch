@@ -521,7 +521,7 @@ async function main() {
   //     429 priority/quota rationing, and forwards orchestrator telemetry for the dashboard.
   const orchTool = process.env.SCL_ORCHESTRATOR_NAME
     || (process.env.CODEX_CI || process.env.CODEX_THREAD_ID || process.env.CODEX_HOME ? 'Codex' : 'AG');
-  const shortHost = String(process.env.SCL_ORCA_HOST || os.hostname() || '').replace(/\.local$/i, '').slice(0, 28);
+  const shortHost = String(process.env.SCL_CHAUF_HOST || process.env.SCL_ORCA_HOST || os.hostname() || '').replace(/\.local$/i, '').slice(0, 28);
   const orchName = (shortHost && !orchTool.includes('·') && !orchTool.includes('@'))
     ? `${orchTool} · ${shortHost}`
     : orchTool;
@@ -610,7 +610,7 @@ async function main() {
       // Best-effort automatic heartbeat progress update when working an active work order
       const activeOrderId = (process.env.SCL_ACTIVE_ORDER_ID || '').trim();
       const cfDomain = (process.env.SCL_CF_DOMAIN || '').trim().replace(/^\*\./, '');
-      const hubUrl = process.env.SCL_ORDERBOOK_URL || (cfDomain ? `https://cc-orchestrations.${cfDomain}` : '');
+      const hubUrl = process.env.SCL_DISPATCH_URL || process.env.SCL_ORDERBOOK_URL || (cfDomain ? `https://cc-dispatch.${cfDomain}` : '');
       if (activeOrderId && hubUrl && process.env.PROJECT_SLUG && res.state === 'idle') {
         const snippet = String(res.lastMessage || 'Completed Claude turn').replace(/\s+/g, ' ').trim().slice(0, 180);
         await fetch(`${hubUrl}/api/workers/${encodeURIComponent(process.env.PROJECT_SLUG)}/progress`, {

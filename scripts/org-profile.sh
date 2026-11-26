@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Manage non-secret multi-organization routing profiles for labs-cc-railway-orchestrator.
-# Profiles live at ${SCL_ORGS_DIR:-~/.config/cc-orchestrator/orgs}/<org>.env and store
+# Manage non-secret multi-organization routing profiles for labs-cc-dispatch.
+# Profiles live at ${SCL_ORGS_DIR:-~/.config/cc-dispatch/orgs}/<org>.env and store
 # ONLY routing metadata (provider, GCP project, gcloud named config, secret names) — NEVER tokens.
 #
 # Usage:
@@ -19,10 +19,14 @@ set -euo pipefail
 
 if [ -n "${SCL_ORGS_DIR:-}" ]; then
   ORGS_DIR="${SCL_ORGS_DIR}"
-elif [ -d "${HOME}/.config/cc-orchestrator/orgs" ] || [ ! -d "${HOME}/.config/cce-orchestrator/orgs" ]; then
+elif [ -d "${HOME}/.config/cc-dispatch/orgs" ]; then
+  ORGS_DIR="${HOME}/.config/cc-dispatch/orgs"
+elif [ -d "${HOME}/.config/cc-orchestrator/orgs" ]; then
   ORGS_DIR="${HOME}/.config/cc-orchestrator/orgs"
-else
+elif [ -d "${HOME}/.config/cce-orchestrator/orgs" ]; then
   ORGS_DIR="${HOME}/.config/cce-orchestrator/orgs"
+else
+  ORGS_DIR="${HOME}/.config/cc-dispatch/orgs"
 fi
 
 usage() {

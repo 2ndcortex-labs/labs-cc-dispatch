@@ -1,16 +1,16 @@
 ---
-name: cc-orchestrator-gcp-project-setup
+name: cc-dispatch-gcp-setup
 description: >-
   Walks an operator step-by-step through choosing or creating a Google account, creating a
   dedicated Google Cloud (GCP) project for an organization, enabling billing (required for
-  Secret Manager), and verifying readiness before running cc-orchestrator-org-setup. Use when
+  Secret Manager), and verifying readiness before running cc-dispatch-org-setup. Use when
   the user asks how to set up a GCP project, needs a GCP Project ID with billing enabled, or
-  invokes /cc-orchestrator-gcp-project-setup.
+  invokes /cc-dispatch-gcp-setup.
 ---
 
-# Skill: Google Account & GCP Project Setup (`cc-orchestrator-gcp-project-setup`)
+# Skill: Google Account & GCP Project Setup (`cc-dispatch-gcp-setup`)
 
-Use this skill to walk an operator step-by-step through preparing the **Google account** and **GCP Project ID (with billing enabled)** needed by `cc-orchestrator-org-setup` for a single organization. Keep every explanation in plain, jargon-free English and walk through one step at a time (waiting for the user to confirm each step if they are doing it live).
+Use this skill to walk an operator step-by-step through preparing the **Google account** and **GCP Project ID (with billing enabled)** needed by `cc-dispatch-org-setup` for a single organization. Keep every explanation in plain, jargon-free English and walk through one step at a time (waiting for the user to confirm each step if they are doing it live).
 
 ---
 

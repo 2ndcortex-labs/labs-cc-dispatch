@@ -47,7 +47,7 @@ function escapeHtml(str = '') {
     .replace(/'/g, '&#39;');
 }
 
-function cleanOrcaDocsRepo(raw) {
+function cleanChaufDocsRepo(raw) {
   const s = String(raw || '')
     .trim()
     .replace(/^https?:\/\/github\.com\//i, '')
@@ -327,9 +327,9 @@ export async function probeWorker(tunnel, env) {
     weeklyPace: null,
   };
 
-  const orcaDocsRepo = cleanOrcaDocsRepo(env.ORCA_DOCS_REPO);
-  const docsBase = orcaDocsRepo ? `https://github.com/${orcaDocsRepo}/tree/main/workers/${encodeURIComponent(tunnel.slug)}` : '';
-  const docsBlobBase = orcaDocsRepo ? `https://github.com/${orcaDocsRepo}/blob/main/workers/${encodeURIComponent(tunnel.slug)}` : '';
+  const chaufDocsRepo = cleanChaufDocsRepo(env.CHAUF_DOCS_REPO || env.ORCA_DOCS_REPO);
+  const docsBase = chaufDocsRepo ? `https://github.com/${chaufDocsRepo}/tree/main/workers/${encodeURIComponent(tunnel.slug)}` : '';
+  const docsBlobBase = chaufDocsRepo ? `https://github.com/${chaufDocsRepo}/blob/main/workers/${encodeURIComponent(tunnel.slug)}` : '';
 
   return {
     slug: tunnel.slug,
@@ -401,7 +401,7 @@ export async function handleFleetApi(env) {
       listWorkerTunnels(env),
       env.DB ? getFleetOrderbookSummary(env.DB).catch(() => ({ byWorker: new Map(), totalQueued: 0, totalActive: 0 })) : Promise.resolve({ byWorker: new Map(), totalQueued: 0, totalActive: 0 }),
     ]);
-    const orcaDocsRepo = cleanOrcaDocsRepo(env.ORCA_DOCS_REPO);
+    const chaufDocsRepo = cleanChaufDocsRepo(env.CHAUF_DOCS_REPO || env.ORCA_DOCS_REPO);
     const workers = await Promise.all(tunnels.map(async (t) => {
       const w = await probeWorker(t, env);
       const ob = obSummary.byWorker.get(w.slug) || { queuedCount: 0, activeCount: 0, activeOrder: null, latestProgress: null };
@@ -459,7 +459,7 @@ export async function handleFleetApi(env) {
       ok: true,
       org,
       domain,
-      orcaDocsRepo,
+      chaufDocsRepo,
       mode: env.MCP_BASE_SECRET ? 'full' : 'lite',
       checkedAt: new Date().toISOString(),
       onlineCount: workers.filter((w) => w.online).length,
@@ -561,7 +561,7 @@ export async function handleWorkerAction(request, env, slug, action) {
 function renderDashboardHtml(env) {
   const domain = cleanDomain(env.CF_DOMAIN) || 'mytunnels.fyi';
   const org = String(env.ORG_NAME || '').trim();
-  const baseTitle = org ? `CC Orchestrations — ${org}` : 'CC Orchestrations';
+  const baseTitle = org ? `CC Dispatch — ${org}` : 'CC Dispatch';
 
   return `<!doctype html>
 <html lang="en">
@@ -987,7 +987,7 @@ function renderDashboardHtml(env) {
   <div class="wrap">
     <header>
       <div>
-        <h1>CC Orchestrations <span id="attention-badge" class="badge warn" style="display:none"></span></h1>
+        <h1>CC Dispatch <span id="attention-badge" class="badge warn" style="display:none"></span></h1>
         <div class="sub">
           ${org ? `<span class="pill">Org: ${escapeHtml(org)}</span>` : ''}
           <span class="pill">Domain: ${escapeHtml(domain)}</span>
@@ -1064,7 +1064,7 @@ function renderDashboardHtml(env) {
   <div id="orderbook-modal" class="modal-backdrop">
     <div class="modal">
       <div class="modal-head">
-        <h2>📋 Fleet Orderbook &amp; Progress Feed <span class="pill">60d retention</span></h2>
+        <h2>📋 Dispatch Orderbook &amp; Progress Feed <span class="pill">60d retention</span></h2>
         <button type="button" data-close-modal="orderbook-modal">✕</button>
       </div>
       <div class="tabs">
@@ -1160,7 +1160,7 @@ function renderDashboardHtml(env) {
       playAlertChime();
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try {
-          new Notification('CC Orchestrations', { body: newMessages.join(' | ') });
+          new Notification('CC Dispatch', { body: newMessages.join(' | ') });
         } catch {}
       }
     }
@@ -1489,12 +1489,12 @@ function renderDashboardHtml(env) {
           ? '<div class="ticker">' + (tickerRows || '<div class="tick-empty">No recent back-and-forth turns yet</div>') + '</div>'
           : '';
 
-        // Secondary pills (Orca identity + Session + GitHub + quick docs jump)
+        // Secondary pills (Chauffeur identity + Session + GitHub + quick docs jump)
         const metaPills = [];
-        const orcaIdentity = orch.name || ob.latestProgress?.author || ob.activeOrder?.claimed_by || '';
-        if (orcaIdentity) {
-          const isCodexId = /codex/i.test(orcaIdentity);
-          metaPills.push('<span class="pill" title="Active/Last Orca session">' + (isCodexId ? '⚡ ' : '🧭 ') + esc(orcaIdentity) + '</span>');
+        const chaufIdentity = orch.name || ob.latestProgress?.author || ob.activeOrder?.claimed_by || '';
+        if (chaufIdentity) {
+          const isCodexId = /codex/i.test(chaufIdentity);
+          metaPills.push('<span class="pill" title="Active/Last Chauffeur shift">' + (isCodexId ? '⚡ ' : '🚘 ') + esc(chaufIdentity) + '</span>');
         }
         if (w.lastSessionId) metaPills.push('<span class="pill">Session: ' + esc(w.lastSessionId.slice(0, 12)) + '</span>');
         if (w.githubConnected === true) metaPills.push('<span class="badge ok">GH: ' + esc(w.githubAccount || 'OK') + '</span>');
@@ -1518,7 +1518,7 @@ function renderDashboardHtml(env) {
 
         // Stale / Orphaned Order alert strip
         const staleStripHtml = w.staleOrder
-          ? '<div class="stale-strip"><span>⚠️ <strong>Stale Order (' + esc(w.staleOrder.orderId) + ')</strong> — CC idle &amp; Orca silent for ' + esc(w.staleOrder.silentMinutes) + 'm</span><button type="button" data-copy-pickup="' + esc(w.slug) + '">📋 Copy Pickup</button></div>'
+          ? '<div class="stale-strip"><span>⚠️ <strong>Stale Order (' + esc(w.staleOrder.orderId) + ')</strong> — CC idle &amp; Chauffeur silent for ' + esc(w.staleOrder.silentMinutes) + 'm</span><button type="button" data-copy-pickup="' + esc(w.slug) + '">📋 Copy Pickup</button></div>'
           : '';
 
         // Per-worker Orderbook & latest Progress strip (clickable to open filtered Orderbook modal)
@@ -1553,7 +1553,7 @@ function renderDashboardHtml(env) {
             (w.fullStatusAvailable
               ? '<div class="split">' +
                   '<div class="side ' + leftSideCls + '">' +
-                    '<div class="side-top"><span>🧭 Orchestrator</span></div>' +
+                    '<div class="side-top"><span>🚘 Chauffeur</span></div>' +
                     '<div class="side-model" title="' + esc(orchLabel) + '">' + esc(orchLabel) + '</div>' +
                     '<div class="side-clock ' + leftClockCls + '" data-live-ts="' + esc(w.orchestrationPaused ? w.pausedAt : (fb.waiting ? fb.requestedAt : orch.lastSentAt)) + '" data-live-prefix="' + esc(w.orchestrationPaused ? 'Paused ' : (fb.waiting ? 'Waiting ' : 'Sent ')) + '" data-live-suffix="' + esc(!w.orchestrationPaused && !fb.waiting && orch.lastSentAt ? ' ago' : '') + '">' + esc(leftClockText) + '</div>' +
                     (orchSubText ? '<div class="side-sub">' + esc(orchSubText) + '</div>' : '') +
@@ -1579,7 +1579,7 @@ function renderDashboardHtml(env) {
               '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer">Control</a>' +
               '<a class="btn" href="' + esc(w.urls.githubAuth) + '" target="_blank" rel="noopener noreferrer">GitHub</a>' +
               docsBtnHtml +
-              '<button type="button" data-copy-pickup="' + esc(w.slug) + '" title="Copy pickup prompt for cc-orca">📋 Pickup</button>' +
+              '<button type="button" data-copy-pickup="' + esc(w.slug) + '" title="Copy pickup prompt for cc-chauf">📋 Pickup</button>' +
               '<button type="button" data-new-order-slug="' + esc(w.slug) + '">+ Order</button>' +
               quickToggle +
             '</div>' +
@@ -1703,7 +1703,7 @@ function renderDashboardHtml(env) {
           const orig = copyBtn.textContent;
           copyBtn.textContent = '✓ Copied';
           setTimeout(() => { copyBtn.textContent = orig; }, 1400);
-          showBanner('info', 'Copied "' + prompt + '" — paste into cc-orca (Antigravity or Codex)');
+          showBanner('info', 'Copied "' + prompt + '" — paste into cc-chauf (Antigravity or Codex)');
         } catch {
           showBanner('info', 'Pickup prompt: ' + prompt);
         }
@@ -1934,7 +1934,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === 'GET' && url.pathname === '/health') {
-      return jsonResponse({ ok: true, service: 'cc-orchestrations', d1: Boolean(env.DB), retentionDays: RETENTION_DAYS });
+      return jsonResponse({ ok: true, service: 'cc-dispatch', d1: Boolean(env.DB), retentionDays: RETENTION_DAYS });
     }
 
     if (!isAuthorizedRequest(request, env)) {

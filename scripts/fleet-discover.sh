@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Discover all provisioned CC Railway workers, their live status, and D1 orderbook counts
-# via the Fleet Dashboard API (https://cc-orchestrations.<SCL_CF_DOMAIN>/api/fleet).
+# Discover all provisioned CC Railway workers, their live status, and Dispatch orderbook counts
+# via the CC Dispatch API (https://cc-dispatch.<SCL_CF_DOMAIN>/api/fleet).
 #
 # Usage:
 #   ./scripts/fleet-discover.sh [--org <org>] [--json]
@@ -33,7 +33,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/load-env.sh"
 
 CLEAN_DOMAIN="$(printf '%s' "${SCL_CF_DOMAIN:?SCL_CF_DOMAIN required}" | tr -d '\r\n ' | sed -E 's/^\*\.//')"
-HUB_URL="${SCL_ORDERBOOK_URL:-https://cc-orchestrations.${CLEAN_DOMAIN}}"
+HUB_URL="${SCL_DISPATCH_URL:-${SCL_ORDERBOOK_URL:-https://cc-dispatch.${CLEAN_DOMAIN}}}"
 
 ADMIN_BEARER=""
 if [ -n "${SCL_ORDERBOOK_INGEST_TOKEN:-}" ]; then
@@ -72,8 +72,9 @@ fetch(url, { headers, signal: AbortSignal.timeout(12000) })
       return;
     }
     const workers = Array.isArray(data.workers) ? data.workers : [];
-    console.log(`Fleet (${data.org || 'default'} · ${data.domain || ''}) — ${data.onlineCount || 0}/${data.totalCount || workers.length} online` +
-      (data.orcaDocsRepo ? ` · Docs: https://github.com/${data.orcaDocsRepo}` : ''));
+    const docsRepo = data.chaufDocsRepo || data.orcaDocsRepo || '';
+    console.log(`Dispatch (${data.org || 'default'} · ${data.domain || ''}) — ${data.onlineCount || 0}/${data.totalCount || workers.length} online` +
+      (docsRepo ? ` · Docs: https://github.com/${docsRepo}` : ''));
     if (!workers.length) {
       console.log('  (no rw-* workers discovered)');
       return;

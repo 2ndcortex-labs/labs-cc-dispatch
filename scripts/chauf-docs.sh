@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Per-slug sparse-checkout manager for the organization-owned <org>/orca-docs repo.
-# Isolates each worker slug into its own local working tree so concurrent Orcas
+# Per-slug sparse-checkout manager for the organization-owned <org>/chauf-docs repo.
+# Isolates each worker slug into its own local working tree so concurrent Chauffeurs
 # (Antigravity & Codex on the same host) never collide on .git/index.lock.
 #
 # Usage:
-#   ./scripts/orca-docs.sh [--org <org>] path <slug>
-#   ./scripts/orca-docs.sh [--org <org>] sync <slug> [--autostash]
-#   ./scripts/orca-docs.sh [--org <org>] hydrate <slug> [--no-live] [--autostash]
-#   ./scripts/orca-docs.sh [--org <org>] save <slug> "<commit-summary>"
-#   ./scripts/orca-docs.sh [--org <org>] scaffold <slug> [--no-push]
+#   ./scripts/chauf-docs.sh [--org <org>] path <slug>
+#   ./scripts/chauf-docs.sh [--org <org>] sync <slug> [--autostash]
+#   ./scripts/chauf-docs.sh [--org <org>] hydrate <slug> [--no-live] [--autostash]
+#   ./scripts/chauf-docs.sh [--org <org>] save <slug> "<commit-summary>"
+#   ./scripts/chauf-docs.sh [--org <org>] scaffold <slug> [--no-push]
 set -euo pipefail
 
 if [ "${1:-}" = "--org" ]; then
@@ -16,11 +16,11 @@ if [ "${1:-}" = "--org" ]; then
   shift 2
 fi
 
-CMD="${1:?Usage: orca-docs.sh [--org <org>] <path|sync|hydrate|save|scaffold> <slug> ...}"
+CMD="${1:?Usage: chauf-docs.sh [--org <org>] <path|sync|hydrate|save|scaffold> <slug> ...}"
 shift
 
 if [ "${CMD}" = "-h" ] || [ "${CMD}" = "--help" ]; then
-  echo "Usage: orca-docs.sh [--org <org>] <path|sync|hydrate|save|scaffold> <slug> ..."
+  echo "Usage: chauf-docs.sh [--org <org>] <path|sync|hydrate|save|scaffold> <slug> ..."
   exit 0
 fi
 
@@ -37,13 +37,12 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/load-env.sh"
 
-RAW_REPO="${SCL_ORCA_DOCS_REPO:-}"
+RAW_REPO="${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}"
 if [ -z "${RAW_REPO}" ]; then
-  echo "ERROR: SCL_ORCA_DOCS_REPO is not configured (set in GSM 'cce-orchestrator-shared' or env, e.g. 2ndcortex-labs/orca-docs)." >&2
+  echo "ERROR: SCL_CHAUF_DOCS_REPO is not configured (set in GSM 'cce-orchestrator-shared' or env, e.g. 2ndcortex-labs/chauf-docs)." >&2
   exit 1
 fi
 
-# Normalize owner/repo -> https://github.com/owner/repo.git (preserving local paths and full URLs)
 normalize_repo_url() {
   local raw="$1"
   raw="$(printf '%s' "${raw}" | tr -d '\r\n ')"
@@ -63,11 +62,12 @@ normalize_repo_url() {
 
 REMOTE_URL="$(normalize_repo_url "${RAW_REPO}")"
 ORG_KEY="${SCL_ORG:-default}"
-CACHE_BASE="${SCL_ORCA_DOCS_CACHE_DIR:-${HOME}/.local/share/cc-orchestrator/orca-docs}"
+CACHE_BASE="${SCL_CHAUF_DOCS_CACHE_DIR:-${SCL_ORCA_DOCS_CACHE_DIR:-${HOME}/.local/share/cc-chauf/chauf-docs}}"
 WORK_DIR="${CACHE_BASE}/${ORG_KEY}/${SLUG}"
 WORKER_REL="workers/${SLUG}"
 
-# Optional zero-disk-config token auth via ephemeral GIT_ASKPASS when SCL_ORCA_DOCS_GITHUB_TOKEN is set
+# Optional zero-disk-config token auth via ephemeral GIT_ASKPASS
+CHAUF_TOKEN="${SCL_CHAUF_DOCS_GITHUB_TOKEN:-${SCL_ORCA_DOCS_GITHUB_TOKEN:-}}"
 ASKPASS_SCRIPT=""
 cleanup_askpass() {
   if [ -n "${ASKPASS_SCRIPT}" ] && [ -f "${ASKPASS_SCRIPT}" ]; then
@@ -76,14 +76,15 @@ cleanup_askpass() {
 }
 trap cleanup_askpass EXIT
 
-if [ -n "${SCL_ORCA_DOCS_GITHUB_TOKEN:-}" ]; then
+if [ -n "${CHAUF_TOKEN}" ]; then
+  export CHAUF_TOKEN
   ASKPASS_SCRIPT="$(mktemp)"
   chmod 700 "${ASKPASS_SCRIPT}"
   cat << 'ASKPASS_EOF' > "${ASKPASS_SCRIPT}"
 #!/usr/bin/env sh
 case "$1" in
   *Username*) printf '%s\n' 'x-access-token' ;;
-  *) printf '%s\n' "${SCL_ORCA_DOCS_GITHUB_TOKEN}" ;;
+  *) printf '%s\n' "${CHAUF_TOKEN}" ;;
 esac
 ASKPASS_EOF
   export GIT_ASKPASS="${ASKPASS_SCRIPT}"
@@ -195,12 +196,12 @@ for (const rel of files) {
   const st = fs.statSync(full);
   if (!st.isFile()) continue;
   if (st.size > 512 * 1024) {
-    violations.push(`${rel}: exceeds 512KB limit (${st.size} bytes) — keep binaries/large artifacts on /workspace/.orca-artifacts/`);
+    violations.push(`${rel}: exceeds 512KB limit (${st.size} bytes) — keep binaries/large artifacts on /workspace/.chauf-artifacts/`);
     continue;
   }
   const buf = fs.readFileSync(full);
   if (buf.includes(0)) {
-    violations.push(`${rel}: appears to be a binary file — keep binaries out of orca-docs`);
+    violations.push(`${rel}: appears to be a binary file — keep binaries out of chauf-docs`);
     continue;
   }
   const text = buf.toString('utf8');
@@ -212,7 +213,7 @@ for (const rel of files) {
 }
 
 if (violations.length > 0) {
-  console.error('ERROR: Secret/binary guard blocked commit in orca-docs:');
+  console.error('ERROR: Secret/binary guard blocked commit in chauf-docs:');
   for (const v of violations) console.error(`  - ${v}`);
   process.exit(4);
 }
@@ -234,7 +235,7 @@ case "${CMD}" in
       esac
     done
     sync_repo "${AUTOSTASH}"
-    echo "[orca-docs] Synced ${WORK_DIR}/${WORKER_REL}"
+    echo "[chauf-docs] Synced ${WORK_DIR}/${WORKER_REL}"
     ;;
 
   hydrate)
@@ -258,7 +259,7 @@ const workerDir = path.join(workDir, 'workers', slug);
 const sharedPlaybook = path.join(workDir, 'shared', 'PLAYBOOK.md');
 
 console.log(`========================================================================`);
-console.log(` ORCA HYDRATE: ${slug} (repo: ${rawRepo})`);
+console.log(` CHAUFFEUR HYDRATE: ${slug} (repo: ${rawRepo})`);
 console.log(` Local path: ${workerDir}`);
 console.log(`========================================================================\n`);
 
@@ -272,7 +273,7 @@ console.log('');
 
 if (!fs.existsSync(workerDir)) {
   console.log(`--- [2] WORKER FOLDER: workers/${slug}/ (NOT FOUND) ---`);
-  console.log(`Run './scripts/orca-docs.sh scaffold ${slug}' to create starter stubs from shared/templates/.`);
+  console.log(`Run './scripts/chauf-docs.sh scaffold ${slug}' to create starter stubs from shared/templates/.`);
   process.exit(0);
 }
 
@@ -324,10 +325,10 @@ console.log('');
 NODE_EOF
 
     if [ "${NO_LIVE}" != "1" ] && [ -n "${SCL_CF_DOMAIN:-}" ]; then
-      echo "--- [3] LIVE D1 ORDERBOOK & RECENT PROGRESS (${SLUG}) ---"
-      "${SCRIPT_DIR}/orderbook.sh" list "${SLUG}" --limit 10 2>/dev/null || echo "(orderbook unavailable)"
+      echo "--- [3] LIVE DISPATCH ORDERBOOK & RECENT PROGRESS (${SLUG}) ---"
+      "${SCRIPT_DIR}/dispatch.sh" list "${SLUG}" --limit 10 2>/dev/null || echo "(dispatch orderbook unavailable)"
       echo ""
-      "${SCRIPT_DIR}/orderbook.sh" feed "${SLUG}" --limit 5 2>/dev/null || echo "(progress feed unavailable)"
+      "${SCRIPT_DIR}/dispatch.sh" feed "${SLUG}" --limit 5 2>/dev/null || echo "(dispatch progress feed unavailable)"
       echo ""
       echo "--- [4] LIVE CC WORKER STATUS (${SLUG}) ---"
       "${SCRIPT_DIR}/wait-for-claude.sh" "${SLUG}" --state 2>/dev/null || echo "(worker status unavailable)"
@@ -336,7 +337,7 @@ NODE_EOF
     ;;
 
   save)
-    MSG="${1:?Usage: orca-docs.sh save <slug> \"<commit-summary>\"}"
+    MSG="${1:?Usage: chauf-docs.sh save <slug> \"<commit-summary>\"}"
     ensure_clone
     if [ ! -d "${WORK_DIR}/${WORKER_REL}" ]; then
       echo "ERROR: Worker directory '${WORK_DIR}/${WORKER_REL}' does not exist." >&2
@@ -345,12 +346,12 @@ NODE_EOF
     scan_worker_secrets
     git -C "${WORK_DIR}" add -A -- "${WORKER_REL}"
     if git -C "${WORK_DIR}" diff --cached --quiet -- "${WORKER_REL}"; then
-      echo "[orca-docs] No changes in ${WORKER_REL} to commit."
+      echo "[chauf-docs] No changes in ${WORKER_REL} to commit."
       exit 0
     fi
-    git -C "${WORK_DIR}" commit -m "orca(${SLUG}): ${MSG}" -- "${WORKER_REL}" >/dev/null
+    git -C "${WORK_DIR}" commit -m "chauf(${SLUG}): ${MSG}" -- "${WORKER_REL}" >/dev/null
     push_with_retry
-    echo "[orca-docs] Committed and pushed ${WORKER_REL} ('orca(${SLUG}): ${MSG}')."
+    echo "[chauf-docs] Committed and pushed ${WORKER_REL} ('chauf(${SLUG}): ${MSG}')."
     ;;
 
   scaffold)
@@ -367,8 +368,8 @@ NODE_EOF
     [ -f "${TARGET_DIR}/notes/.gitkeep" ] || touch "${TARGET_DIR}/notes/.gitkeep"
 
     TPL_DIR="${WORK_DIR}/shared/templates"
-    if [ ! -d "${TPL_DIR}" ] && [ -d "${REPO_ROOT}/templates/orca-docs-starter/shared/templates" ]; then
-      TPL_DIR="${REPO_ROOT}/templates/orca-docs-starter/shared/templates"
+    if [ ! -d "${TPL_DIR}" ] && [ -d "${REPO_ROOT}/templates/chauf-docs-skeleton/shared/templates" ]; then
+      TPL_DIR="${REPO_ROOT}/templates/chauf-docs-skeleton/shared/templates"
     fi
 
     for fname in northstar.md manifesto.md BRIEF.md PLAYBOOK_local.md HANDOFF.md DECISIONS.md; do
@@ -379,15 +380,15 @@ NODE_EOF
 
     git -C "${WORK_DIR}" add -A -- "${WORKER_REL}"
     if git -C "${WORK_DIR}" diff --cached --quiet -- "${WORKER_REL}"; then
-      echo "[orca-docs] Worker folder '${WORKER_REL}' is already scaffolded."
+      echo "[chauf-docs] Worker folder '${WORKER_REL}' is already scaffolded."
       exit 0
     fi
-    git -C "${WORK_DIR}" commit -m "orca(${SLUG}): scaffold worker docs from templates" -- "${WORKER_REL}" >/dev/null
+    git -C "${WORK_DIR}" commit -m "chauf(${SLUG}): scaffold worker docs from templates" -- "${WORKER_REL}" >/dev/null
     if [ "${NO_PUSH}" != "1" ]; then
       push_with_retry
-      echo "[orca-docs] Scaffolded and pushed ${WORKER_REL}."
+      echo "[chauf-docs] Scaffolded and pushed ${WORKER_REL}."
     else
-      echo "[orca-docs] Scaffolded ${WORKER_REL} locally (--no-push)."
+      echo "[chauf-docs] Scaffolded ${WORKER_REL} locally (--no-push)."
     fi
     ;;
 

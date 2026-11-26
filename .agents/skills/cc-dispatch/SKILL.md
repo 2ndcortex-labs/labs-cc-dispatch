@@ -1,25 +1,25 @@
 ---
-name: cc-orchestrator-orchestrate-claude
-description: Interactive entry-point router for CC Railway Claude Code sessions. Immediately prompts the user to choose between Operating an existing project, Bootstrapping a new isolated project, or running Fleet Discovery, then routes to the selected workflow.
+name: cc-dispatch
+description: Interactive Dispatch entry-point router for CC Railway Claude Code fleets. Immediately prompts the user to choose between Driving an existing worker, Bootstrapping a new isolated worker, or running Fleet Discovery, then routes to the selected workflow.
 ---
 
-# Skill: Orchestrate Claude (`cc-orchestrator-orchestrate-claude`)
+# Skill: CC Dispatch (`cc-dispatch`)
 
 ## Immediate Action on Invocation
 
 First check if multiple organization profiles are configured (`./scripts/org-profile.sh list`).
-- If **no org profiles** exist and `SCL_*` variables are not already set in the environment (or if the user asks to onboard a new organization), read and follow **`.agents/skills/cc-orchestrator-org-setup/SKILL.md`**.
+- If **no org profiles** exist and `SCL_*` variables are not already set in the environment (or if the user asks to onboard a new organization), read and follow **`.agents/skills/cc-dispatch-org-setup/SKILL.md`**.
 - If **multiple org profiles** exist and `SCL_ORG` is not already set (or named in the user's message), ask the user **which organization** they are working in alongside the 3 workflow options below (and `export SCL_ORG="<org>"` once chosen).
 - If **1 org profile** exists, `scripts/load-env.sh` auto-selects it automatically.
 
 When this skill is invoked (or when a session starts without an explicit `<project-slug>` command), **immediately ask the user which of the 3 operational workflows they want to run**:
 
 > **How would you like to proceed in this session?**
-> 1. **Operate an Existing Worker (`operate <worker-slug>`)** — Bind this Worker Orchestration Thread to an existing isolated Railway Claude Code container (`rw-<worker-slug>`) and interactively guide Claude Code, shell, or file tasks over its Cloudflare Tunnel. *(Use 1 separate chat thread per worker.)*
-> 2. **Bootstrap a New Isolated Worker (`bootstrap <worker-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<worker-slug>`), DNS CNAME, and standalone Railway container with its own persistent `/workspace` volume, then bind this Worker Orchestration Thread to it. *(Requires a `nexus-<worker-slug>` GitHub repository for first-run initialization—either created for you if GitHub access is available, or provided via URL.)*
-> 3. **Fleet Discovery (`list`)** — *(Master Thread view)* Query Cloudflare and Railway to list all active `rw-<worker-slug>` workers in this organization and check their `/health` status before choosing one.
+> 1. **Drive an Existing Worker (`drive <worker-slug>`)** — Bind this Chauffeur shift to an existing isolated Railway Claude Code container (`rw-<worker-slug>`) and interactively guide Claude Code, shell, or file tasks over its Cloudflare Tunnel. *(Use 1 separate chat thread per worker.)*
+> 2. **Bootstrap a New Isolated Worker (`bootstrap <worker-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<worker-slug>`), DNS CNAME, and standalone Railway container with its own persistent `/workspace` volume, then bind this shift to it. *(Requires a `nexus-<worker-slug>` GitHub repository for first-run initialization—either created for you if GitHub access is available, or provided via URL.)*
+> 3. **Fleet Discovery (`list`)** — *(Dispatch view)* Query CC Dispatch (`./scripts/fleet-discover.sh`) or Cloudflare/Railway to list all active `rw-<worker-slug>` workers in this organization and check their live status and queued orders.
 >
-> *(Need to set up or rotate an organization's orchestration environment & Secret Manager? Run **`cc-orchestrator-org-setup`** in your Master Thread.)*
+> *(Need to set up or rotate an organization's Dispatch environment & Secret Manager? Run **`cc-dispatch-org-setup`**.)*
 >
 > *Reply with **1**, **2**, or **3** (plus `<worker-slug>` if choosing **1** or **2**).*
 
@@ -40,7 +40,7 @@ Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or s
 ## Option 1: Operate an Existing Project (`operate <project-slug>`)
 
 1. If the user selected **Option 1** without naming `<project-slug>`, ask: *"Which `<project-slug>` would you like to attach to?"* (or run **Option 3: Fleet Discovery** first so they can pick from active projects).
-2. Once `<project-slug>` is known, read and follow **`.agents/skills/cc-orchestrator-operate-claude-worker/SKILL.md`**:
+2. Once `<project-slug>` is known, read and follow **`.agents/skills/cc-chauf-drive/SKILL.md`**:
    - Run `./scripts/cc-init.sh --mode operate --skip-cli --skip-validate`.
    - Derive the project token via `./scripts/derive-token.sh <project-slug>` and save session state to `/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env`.
    - Verify `https://<project-slug>.${SCL_CF_DOMAIN}/health`.
@@ -59,11 +59,11 @@ Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or s
    - **If you do NOT have GitHub access:** Explicitly tell the user that you are **unable to create a repository because you do not have GitHub access**, and ask:
      *"Please provide the repo URL for `nexus-<project-slug>` (a new repo holding **only `README.md`** on `main`—tick 'Add a README file', leave `.gitignore` and licence at None—or an existing `corhub` project)."*
    - *(If the user prefers to create the repo while Railway builds, do not block provisioning—proceed immediately and collect the URL so we can complete pre-launch GitHub FGT setup in Step 5 before first run of Claude Code.)*
-3. Proceed with **`.agents/skills/cc-orchestrator-bootstrap-railway-project/SKILL.md`**:
+3. Proceed with **`.agents/skills/cc-dispatch-bootstrap/SKILL.md`**:
    - Run `./scripts/cc-init.sh --mode bootstrap --skip-validate`.
    - Derive the bearer token (`./scripts/derive-token.sh <project-slug>`) and provision the Cloudflare Tunnel + DNS (`./scripts/provision-cf-tunnel.sh <project-slug>`).
    - Stage `templates/railway-worker/` in `mktemp -d`, create standalone Railway project `rw-<project-slug>`, attach `/workspace` volume, set variables, and deploy with `railway up --detach`.
-   - Poll `https://<project-slug>.${SCL_CF_DOMAIN}/health` until `{"ok":true}`, complete **Step 5 Pre-Launch Credentials Stand-Up** (primary `nexus-<project-slug>` Fine-Grained Token via `/github-auth` verified with `GET /github-auth/status`, plus one-time persistent `claude auth login` in `/terminal`), and then transition into **Option 1 (`cc-orchestrator-operate-claude-worker`)** to launch Claude Code with zero credential halt during `corhub` init.
+   - Poll `https://<project-slug>.${SCL_CF_DOMAIN}/health` until `{"ok":true}`, complete **Step 5 Pre-Launch Credentials Stand-Up** (primary `nexus-<project-slug>` Fine-Grained Token via `/github-auth` verified with `GET /github-auth/status`, plus one-time persistent `claude auth login` in `/terminal`), and then transition into **Option 1 (`cc-chauf-drive`)** to launch Claude Code with zero credential halt during `corhub` init.
 
 ---
 

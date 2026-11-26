@@ -172,16 +172,16 @@ case "${DO_SHARED}" in
     CF_DOMAIN="$(printf '%s' "${CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's#^https?://##; s#^\*\.##; s#/*$##')"
     CF_ACCESS_ID="$(prompt_plain "SCL_CF_ACCESS_CLIENT_ID (Service Token Client ID, ends in .access)")"
     CF_ACCESS_SECRET="$(prompt_secret "SCL_CF_ACCESS_CLIENT_SECRET (Service Token Secret, prefixed cfast_)")"
-    ORCA_DOCS_REPO="$(prompt_plain "SCL_ORCA_DOCS_REPO (org Orca docs repo, e.g. ${ORG}/orca-docs — Enter to skip)" "${ORG}/orca-docs")"
-    ORCA_DOCS_REPO="$(printf '%s' "${ORCA_DOCS_REPO}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
+    CHAUF_DOCS_REPO="$(prompt_plain "SCL_CHAUF_DOCS_REPO (org Chauffeur docs repo, e.g. ${ORG}/chauf-docs — Enter to skip)" "${ORG}/chauf-docs")"
+    CHAUF_DOCS_REPO="$(printf '%s' "${CHAUF_DOCS_REPO}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
 
     SHARED_PAYLOAD="$(printf 'SCL_CF_DOMAIN=%s\nSCL_CF_ACCESS_CLIENT_ID=%s\nSCL_CF_ACCESS_CLIENT_SECRET=%s' \
       "${CF_DOMAIN}" "${CF_ACCESS_ID}" "${CF_ACCESS_SECRET}")"
-    if [ -n "${ORCA_DOCS_REPO}" ]; then
-      SHARED_PAYLOAD="$(printf '%s\nSCL_ORCA_DOCS_REPO=%s' "${SHARED_PAYLOAD}" "${ORCA_DOCS_REPO}")"
+    if [ -n "${CHAUF_DOCS_REPO}" ]; then
+      SHARED_PAYLOAD="$(printf '%s\nSCL_CHAUF_DOCS_REPO=%s' "${SHARED_PAYLOAD}" "${CHAUF_DOCS_REPO}")"
     fi
     upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-shared" "${SHARED_PAYLOAD}"
-    unset CF_DOMAIN CF_ACCESS_ID CF_ACCESS_SECRET ORCA_DOCS_REPO SHARED_PAYLOAD
+    unset CF_DOMAIN CF_ACCESS_ID CF_ACCESS_SECRET CHAUF_DOCS_REPO SHARED_PAYLOAD
     ;;
 esac
 

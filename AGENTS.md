@@ -1,4 +1,4 @@
-# CC Railway Orchestrator — Agent Operating Directives
+# CC Dispatch — Agent Operating Directives
 
 This repository supports both **Antigravity / Gemini CLI** (using Google Cloud Secret Manager via `SCL_GCP_PROJECT`) and **Codex Cloud** (using Codex Cloud Environment & Personal Vault). Identify your current context below and follow ONLY that section:
 
@@ -45,7 +45,7 @@ Ensure the CLI path and secrets (`SCL_*` from Google Secret Manager or shell env
 **Strict Operational Rules:**
 - **1 Chat Session = 1 Target Railway Project (`<project-slug>`) within 1 Organization (`SCL_ORG`, if multi-org profiles are configured).**
 - **1 `<project-slug>` = 1 Standalone Railway Project (`rw-<project-slug>`)** with its own persistent `/workspace` volume and dedicated Cloudflare Tunnel (`https://<project-slug>.${SCL_CF_DOMAIN}`).
-- **Never Mutate This Orchestrator Repo:** Never clone user application code or write project files into `/workspace/labs-cc-railway-orchestrator`. Store per-chat state in `/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env` and execute all coding/file tasks remotely on the target Railway container.
+- **Never Mutate This Orchestrator Repo:** Never clone user application code or write project files into `/workspace/labs-cc-dispatch`. Store per-chat state in `/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env` and execute all coding/file tasks remotely on the target Railway container.
 
 ---
 
