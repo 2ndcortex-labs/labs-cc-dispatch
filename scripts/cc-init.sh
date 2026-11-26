@@ -56,7 +56,7 @@ fi
 export PATH="${ONBOARDING_BIN}:${LOCAL_BIN}:${PATH}"
 
 echo "========================================================================"
-echo " CCE Orchestrator Automated Setup & Pre-Flight (Mode: ${MODE})"
+echo " CC Orchestrator Automated Setup & Pre-Flight (Mode: ${MODE})"
 echo "========================================================================"
 
 # 1. Persist PATH in shell rc files (Idempotent across restarts)
@@ -68,10 +68,10 @@ fi
 for rc_file in "${RC_FILES[@]}"; do
   if [ -f "${rc_file}" ]; then
     if ! grep -Fq "/workspace/.onboarding/bin" "${rc_file}" 2>/dev/null; then
-      printf "\n# Added by cce-init.sh\n%s\n" "${PATH_LINE}" >> "${rc_file}"
+      printf "\n# Added by cc-init.sh\n%s\n" "${PATH_LINE}" >> "${rc_file}"
     fi
   else
-    printf "# Added by cce-init.sh\n%s\n" "${PATH_LINE}" > "${rc_file}"
+    printf "# Added by cc-init.sh\n%s\n" "${PATH_LINE}" > "${rc_file}"
   fi
 done
 

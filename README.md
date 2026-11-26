@@ -1,4 +1,4 @@
-# CCE Railway Multi-Project Orchestrator
+# CC Railway Multi-Project Orchestrator
 
 Control plane for provisioning and operating isolated **Claude Code** worker environments on **Railway** from **Antigravity / Gemini CLI** (with Google Cloud Secret Manager) or **Codex Cloud**.
 
@@ -60,7 +60,7 @@ Each `<project-slug>` worker container runs `entrypoint.sh`, which launches four
 All scripts automatically source `scripts/load-env.sh`, which resolves `SCL_*` variables in precedence order:
 1. **Existing shell environment variables** (Codex Cloud vaults, CI, or manual exports — always wins)
 2. **Google Cloud Secret Manager** (when `SCL_GCP_PROJECT` is set or `SCL_USE_GSM=1`)
-3. **Optional local private `.env`** (`SCL_ENV_FILE` or `~/.config/cce-orchestrator/.env`, `chmod 600`)
+3. **Optional local private `.env`** (`SCL_ENV_FILE` or `~/.config/cc-orchestrator/.env`, `chmod 600`)
 
 ### Option A: Antigravity / Gemini CLI + Google Cloud Secret Manager (Recommended)
 
@@ -96,7 +96,7 @@ Antigravity natively discovers `AGENTS.md` and `.agents/skills/*/SKILL.md` in th
    ```
 3. **Run idempotent setup** (installs Railway CLI for macOS or Linux outside the git checkout, validates scripts, and verifies Secret Manager variables):
    ```bash
-   ./scripts/cce-init.sh
+   ./scripts/cc-init.sh
    ```
 4. **(Optional) Register a worker's `/tmux` and `/files` as native MCP servers** (zero secrets stored in `mcp_config.json`):
    ```bash
@@ -125,18 +125,18 @@ To manage profiles manually without the wizard:
 ./scripts/org-profile.sh list
 ```
 
-- Profiles live at `~/.config/cce-orchestrator/orgs/<org>.env` (`chmod 600`) and store **only routing metadata** (`SCL_SECRET_PROVIDER`, `SCL_GCP_PROJECT`, `CLOUDSDK_ACTIVE_CONFIG_NAME`, secret names)—never secrets.
-- Select an org per session (`export SCL_ORG=acme`) or per command (`./scripts/cce-init.sh --org acme --mode bootstrap`, `./scripts/mcp-call.sh --org acme ...`, `./scripts/mcp-config.sh --org acme ... --write`).
-- Session files (`/tmp/cce-session-<org>-<slug>.env`) and MCP server names (`rw-<org>-<slug>-tmux`, `rw-<org>-<slug>-files`) are namespaced by org so identical project slugs across organizations never collide.
+- Profiles live at `~/.config/cc-orchestrator/orgs/<org>.env` (`chmod 600`) and store **only routing metadata** (`SCL_SECRET_PROVIDER`, `SCL_GCP_PROJECT`, `CLOUDSDK_ACTIVE_CONFIG_NAME`, secret names)—never secrets.
+- Select an org per session (`export SCL_ORG=acme`) or per command (`./scripts/cc-init.sh --org acme --mode bootstrap`, `./scripts/mcp-call.sh --org acme ...`, `./scripts/mcp-config.sh --org acme ... --write`).
+- Session files (`/tmp/cc-session-<org>-<slug>.env`) and MCP server names (`rw-<org>-<slug>-tmux`, `rw-<org>-<slug>-files`) are namespaced by org so identical project slugs across organizations never collide.
 - Organizations share no secrets, accounts, containers, or project data; each worker container simply installs the standard read-only `2ndcortex-labs/corhub` template onto its own private `/workspace` volume.
 
 ### Option B: One-Time Codex Cloud Environment Setup
 
 When a Codex Cloud container boots (or when the Setup Agent initializes the environment), it runs a single idempotent command:
 
-    ./scripts/cce-init.sh
+    ./scripts/cc-init.sh
 
-What `./scripts/cce-init.sh` does automatically during environment setup:
+What `./scripts/cc-init.sh` does automatically during environment setup:
 - Verifies the native Node.js runtime (`>=22` required; Node 22 and Node 24 are natively supported without extra `npm` runtime installs).
 - Installs the pinned `@railway/cli` (`v5.75.0`) binary outside the git checkout (`~/.local/bin` or `/workspace/.onboarding/bin`) and persists `PATH` in `~/.bashrc`, `~/.profile`, and (on macOS) `~/.zshrc` so the git worktree remains 100% clean.
 - Runs `./scripts/validate.sh` to verify executable script permissions (`100755`), Bash/Node syntax, `gateway.mjs` HTTP/WebSocket auth routing smoke tests, deterministic token derivation, `load-env.sh`, and `mcp-config.sh`.
@@ -175,10 +175,10 @@ Must be saved as **`Environment variables`** (never `Network secrets`, which inj
 
 - `AGENTS.md` — Dual-context directives for Antigravity / Gemini CLI and Codex Cloud.
 - `scripts/load-env.sh` — Safe shared secret loader (shell env -> optional org profile -> Google Cloud Secret Manager via `gsm-fetch.mjs` REST or `gcloud` -> optional local `.env`).
-- `scripts/org-profile.sh <list|show|path|init>` — Manages non-secret multi-org routing profiles under `~/.config/cce-orchestrator/orgs/<org>.env`.
+- `scripts/org-profile.sh <list|show|path|init>` — Manages non-secret multi-org routing profiles under `~/.config/cc-orchestrator/orgs/<org>.env`.
 - `scripts/org-setup-gsm.sh [org] [gcp-project]` — Interactive local terminal wizard that sets up an org's `gcloud` config, Secret Manager secrets (hidden input, zero disk writes), org profile, and verification.
 - `scripts/gsm-fetch.mjs` — Zero-dependency Node.js REST fetcher for Google Cloud Secret Manager (lets Codex Cloud or minimal containers share Secret Manager without installing `gcloud`).
-- `scripts/cce-init.sh` — Idempotent environment setup, cross-platform (macOS + Linux) Railway CLI installer trigger, validator runner, and secret pre-flight checker (`--mode setup|check|operate|bootstrap`).
+- `scripts/cc-init.sh` — Idempotent environment setup, cross-platform (macOS + Linux) Railway CLI installer trigger, validator runner, and secret pre-flight checker (`--mode setup|check|operate|bootstrap`).
 - `scripts/install-railway-cli.sh` — Installs pinned Railway CLI (`v5.75.0`) for macOS (`apple-darwin`) or Linux (`linux-musl`) outside the git checkout.
 - `scripts/derive-token.sh <project-slug>` — Derives the deterministic HMAC-SHA256 bearer token for `<project-slug>`.
 - `scripts/provision-cf-tunnel.sh <project-slug>` — Idempotently creates/updates Cloudflare Tunnel `rw-<project-slug>` and DNS CNAME `<project-slug>.<SCL_CF_DOMAIN>`.

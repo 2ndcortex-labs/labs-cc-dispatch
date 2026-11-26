@@ -1,4 +1,4 @@
-# CCE Railway Orchestrator — Agent Operating Directives
+# CC Railway Orchestrator — Agent Operating Directives
 
 This repository supports both **Antigravity / Gemini CLI** (using Google Cloud Secret Manager via `SCL_GCP_PROJECT`) and **Codex Cloud** (using Codex Cloud Environment & Personal Vault). Identify your current context below and follow ONLY that section:
 
@@ -14,7 +14,7 @@ This repository supports both **Antigravity / Gemini CLI** (using Google Cloud S
 1. **Single-Command Idempotent Setup:**
    Execute the automated setup entrypoint from the repository root:
 
-       ./scripts/cce-init.sh
+       ./scripts/cc-init.sh
 
    This single script automatically handles the entire onboarding pipeline:
    - Verifies the native Node.js runtime (`>=22` required; Node 22 and Node 24 are natively supported—NEVER install a separate `node@22` package via `npm`).
@@ -24,7 +24,7 @@ This repository supports both **Antigravity / Gemini CLI** (using Google Cloud S
 
 2. **Strict Non-Mutation Rule (Clean Worktree):**
    - Do NOT run `chmod`, `npm install`, or modify any tracked files in the git checkout during setup.
-   - Once `./scripts/cce-init.sh` exits `0` and `git status --porcelain` is empty, environment setup is complete. Stop immediately and report readiness.
+   - Once `./scripts/cc-init.sh` exits `0` and `git status --porcelain` is empty, environment setup is complete. Stop immediately and report readiness.
 
 ---
 
@@ -40,12 +40,12 @@ Ensure the CLI path and secrets (`SCL_*` from Google Secret Manager or shell env
 
     export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
     source ./scripts/load-env.sh
-    command -v railway >/dev/null 2>&1 || ./scripts/cce-init.sh --skip-validate
+    command -v railway >/dev/null 2>&1 || ./scripts/cc-init.sh --skip-validate
 
 **Strict Operational Rules:**
 - **1 Chat Session = 1 Target Railway Project (`<project-slug>`) within 1 Organization (`SCL_ORG`, if multi-org profiles are configured).**
 - **1 `<project-slug>` = 1 Standalone Railway Project (`rw-<project-slug>`)** with its own persistent `/workspace` volume and dedicated Cloudflare Tunnel (`https://<project-slug>.${SCL_CF_DOMAIN}`).
-- **Never Mutate This Orchestrator Repo:** Never clone user application code or write project files into `/workspace/labs-cce-railway-orchestrator`. Store per-chat state in `/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env` and execute all coding/file tasks remotely on the target Railway container.
+- **Never Mutate This Orchestrator Repo:** Never clone user application code or write project files into `/workspace/labs-cc-railway-orchestrator`. Store per-chat state in `/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env` and execute all coding/file tasks remotely on the target Railway container.
 
 ---
 
@@ -77,7 +77,7 @@ Use this workflow whenever the user names an existing `<project-slug>` or asks t
 1. **Bind the Chat Session to `<project-slug>`:**
 
        export PROJECT_SLUG="<project-slug>"
-       ./scripts/cce-init.sh --mode operate --skip-cli --skip-validate
+       ./scripts/cc-init.sh --mode operate --skip-cli --skip-validate
        source ./scripts/load-env.sh
        CLEAN_DOMAIN=$(printf '%s' "${SCL_CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's/^\*\.//')
        export WORKER_HOST="${PROJECT_SLUG}.${CLEAN_DOMAIN}"
@@ -87,7 +87,7 @@ Use this workflow whenever the user names an existing `<project-slug>` or asks t
        else
          export WORKER_TOKEN="${SCL_MCP_BEARER_TOKEN}"
        fi
-       SESSION_FILE="/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
+       SESSION_FILE="/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
        cat <<EOF> "${SESSION_FILE}"
        export SCL_ORG="${SCL_ORG:-}"
        export PROJECT_SLUG="${PROJECT_SLUG}"
@@ -98,7 +98,7 @@ Use this workflow whenever the user names an existing `<project-slug>` or asks t
 
 2. **Verify Worker Reachability & Health:**
 
-       source "/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
+       source "/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
        curl -fsSL "${WORKER_URL}/health" \
          -H "CF-Access-Client-Id: ${SCL_CF_ACCESS_CLIENT_ID}" \
          -H "CF-Access-Client-Secret: ${SCL_CF_ACCESS_CLIENT_SECRET}"
@@ -128,7 +128,7 @@ Use this workflow when the user asks to create, spin up, or bootstrap a new `<pr
 1. **Verify Admin Credentials & Railway CLI Authentication:**
 
        export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
-       ./scripts/cce-init.sh --mode bootstrap --skip-validate
+       ./scripts/cc-init.sh --mode bootstrap --skip-validate
 
 2. **Derive Per-Project Bearer Token & Provision Cloudflare Tunnel + DNS:**
 

@@ -1,6 +1,6 @@
 ---
 name: cc-orchestrator-orchestrate-claude
-description: Interactive entry-point router for CCE Railway Claude Code sessions. Immediately prompts the user to choose between Operating an existing project, Bootstrapping a new isolated project, or running Fleet Discovery, then routes to the selected workflow.
+description: Interactive entry-point router for CC Railway Claude Code sessions. Immediately prompts the user to choose between Operating an existing project, Bootstrapping a new isolated project, or running Fleet Discovery, then routes to the selected workflow.
 ---
 
 # Skill: Orchestrate Claude (`cc-orchestrator-orchestrate-claude`)
@@ -33,7 +33,7 @@ Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or s
 
     export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
     source ./scripts/load-env.sh
-    command -v railway >/dev/null 2>&1 || ./scripts/cce-init.sh --skip-validate
+    command -v railway >/dev/null 2>&1 || ./scripts/cc-init.sh --skip-validate
 
 ---
 
@@ -41,8 +41,8 @@ Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or s
 
 1. If the user selected **Option 1** without naming `<project-slug>`, ask: *"Which `<project-slug>` would you like to attach to?"* (or run **Option 3: Fleet Discovery** first so they can pick from active projects).
 2. Once `<project-slug>` is known, read and follow **`.agents/skills/cc-orchestrator-operate-claude-worker/SKILL.md`**:
-   - Run `./scripts/cce-init.sh --mode operate --skip-cli --skip-validate`.
-   - Derive the project token via `./scripts/derive-token.sh <project-slug>` and save session state to `/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env`.
+   - Run `./scripts/cc-init.sh --mode operate --skip-cli --skip-validate`.
+   - Derive the project token via `./scripts/derive-token.sh <project-slug>` and save session state to `/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env`.
    - Verify `https://<project-slug>.${SCL_CF_DOMAIN}/health`.
    - Execute all tasks remotely via `./scripts/mcp-call.sh <project-slug> tmux ...` and `./scripts/mcp-call.sh <project-slug> files ...`.
 
@@ -60,7 +60,7 @@ Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or s
      *"Please provide the repo URL for `nexus-<project-slug>` (a new repo holding **only `README.md`** on `main`—tick 'Add a README file', leave `.gitignore` and licence at None—or an existing `corhub` project)."*
    - *(If the user prefers to create the repo while Railway builds, do not block provisioning—proceed immediately and collect the URL so we can complete pre-launch GitHub FGT setup in Step 5 before first run of Claude Code.)*
 3. Proceed with **`.agents/skills/cc-orchestrator-bootstrap-railway-project/SKILL.md`**:
-   - Run `./scripts/cce-init.sh --mode bootstrap --skip-validate`.
+   - Run `./scripts/cc-init.sh --mode bootstrap --skip-validate`.
    - Derive the bearer token (`./scripts/derive-token.sh <project-slug>`) and provision the Cloudflare Tunnel + DNS (`./scripts/provision-cf-tunnel.sh <project-slug>`).
    - Stage `templates/railway-worker/` in `mktemp -d`, create standalone Railway project `rw-<project-slug>`, attach `/workspace` volume, set variables, and deploy with `railway up --detach`.
    - Poll `https://<project-slug>.${SCL_CF_DOMAIN}/health` until `{"ok":true}`, complete **Step 5 Pre-Launch Credentials Stand-Up** (primary `nexus-<project-slug>` Fine-Grained Token via `/github-auth` verified with `GET /github-auth/status`, plus one-time persistent `claude auth login` in `/terminal`), and then transition into **Option 1 (`cc-orchestrator-operate-claude-worker`)** to launch Claude Code with zero credential halt during `corhub` init.

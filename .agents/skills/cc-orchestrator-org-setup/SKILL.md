@@ -3,7 +3,7 @@ name: cc-orchestrator-org-setup
 description: >-
   Guides a user step-by-step through onboarding a new organization (or rotating an existing
   organization's secrets) onto its own isolated Google Cloud Secret Manager and gcloud config
-  for labs-cce-railway-orchestrator. Use when the user asks to set up a new organization,
+  for labs-cc-railway-orchestrator. Use when the user asks to set up a new organization,
   onboard an org, configure Secret Manager for an org, or invokes /cc-orchestrator-org-setup.
 ---
 
@@ -27,8 +27,8 @@ Locate the repository root (`REPO_ROOT`) and check local tool readiness and any 
 export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
 if [ -x "./scripts/org-setup-gsm.sh" ]; then
   REPO_ROOT="$(pwd)"
-elif [ -x "./labs-cce-railway-orchestrator/scripts/org-setup-gsm.sh" ]; then
-  REPO_ROOT="$(pwd)/labs-cce-railway-orchestrator"
+elif [ -x "./labs-cc-railway-orchestrator/scripts/org-setup-gsm.sh" ]; then
+  REPO_ROOT="$(pwd)/labs-cc-railway-orchestrator"
 else
   REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 fi
@@ -124,7 +124,7 @@ Once the user confirms the wizard completed:
    ```
 2. Run the orchestrator pre-flight check (use `--mode operate` if the user skipped admin secrets):
    ```bash
-   "${REPO_ROOT}/scripts/cce-init.sh" --org "${SCL_ORG}" --mode bootstrap --skip-validate
+   "${REPO_ROOT}/scripts/cc-init.sh" --org "${SCL_ORG}" --mode bootstrap --skip-validate
    ```
 3. Confirm:
    - `Organization: <org-name>`

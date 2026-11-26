@@ -103,7 +103,7 @@ upsert_secret() {
 }
 
 echo "========================================================================"
-echo " CCE Orchestrator — Organization Google Secret Manager Setup Wizard"
+echo " CC Orchestrator — Organization Google Secret Manager Setup Wizard"
 echo "========================================================================"
 
 ORG="${1:-}"
@@ -221,7 +221,7 @@ echo "--- Step 5: Save Non-Secret Org Profile & Verify ---"
 
 echo ""
 echo "Running pre-flight check (mode: ${VERIFY_MODE})..."
-"${SCRIPT_DIR}/cce-init.sh" --org "${ORG}" --mode "${VERIFY_MODE}" --skip-validate
+"${SCRIPT_DIR}/cc-init.sh" --org "${ORG}" --mode "${VERIFY_MODE}" --skip-validate
 
 echo ""
 echo "========================================================================"

@@ -16,7 +16,7 @@ Per `corhub` (`README.md` / `CLAUDE.md`), the Claude Code session launched insid
   - **Strict `corhub` consistency:** The token at stand-up MUST be fine-grained, scoped **only** to `<owner>/nexus-<project-slug>`, with **Contents: Read and write** and an expiry (do **not** add Target Repos during stand-up — `corhub` adds Target Repos later via `/corhub-target-repo-setup`). Submitting via `/github-auth` writes only to `/workspace/.config/` (`gh auth login --with-token` + `corhub-github-auth --hookup` + `git ls-remote`), leaving `/workspace/corhub/` clean, `nexus/` untouched (`.gitkeep` only), and `.nexus-git/` absent so `corhub` Launch Checks L1–L8 and Initialization Step 1(b) pass on the first try with zero halt.
 - **Step 0a — Confirm `<project-slug>`:** If `<project-slug>` is not yet known, ask the user for it first (lowercase letters, numbers, and hyphens).
 - **Step 0b — Resolve `nexus-<project-slug>` Repo (Check GitHub Access First):**
-  - If the user already provided the `nexus-<project-slug>` GitHub repository URL, export `NEXUS_GIT_REMOTE="<url>"` so it is persisted in `/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env` for Step 4.
+  - If the user already provided the `nexus-<project-slug>` GitHub repository URL, export `NEXUS_GIT_REMOTE="<url>"` so it is persisted in `/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env` for Step 4.
   - Otherwise, check whether you have authenticated GitHub access in this environment (`gh auth status`, a connected GitHub MCP/tool, **or** `git credential fill` for `host=github.com` verified against `https://api.github.com/user` — never print tokens):
     - **If GitHub access IS available:** Ask the user: *"Should I create a new GitHub repository called `nexus-<project-slug>` (private, initialized with only `README.md` on `main`) under `<login>`, or please provide the repo URL?"* If they choose creation, confirm the GitHub owner/org (if ambiguous), create it via `gh repo create <owner>/nexus-<project-slug> --private --add-readme` (or GitHub REST API `POST /user/repos` / `POST /orgs/<org>/repos` with `{"name":"nexus-<project-slug>","private":true,"auto_init":true}`, no `.gitignore`, no licence), verify `default_branch` is `main` (required by `corhub`), export `NEXUS_GIT_REMOTE="<created-url>"`, and let the user know we will connect a fine-grained GitHub PAT scoped **only** to `<owner>/nexus-<project-slug>` (`Contents: Read and write`, with an expiry) during Step 5 as soon as the container comes online (before launching Claude Code). If creation fails with `403`, mention that the current GitHub token cannot create repositories and ask them to provide the repo URL.
     - **If GitHub access is NOT available:** Explicitly inform the user that you are **unable to create a repository because you don't have GitHub access**, and ask: *"Please provide the repo URL for `nexus-<project-slug>` (a new repo holding only `README.md` on `main`—tick 'Add a README file', leave `.gitignore` and licence at None—or an existing `corhub` project)."*
@@ -27,7 +27,7 @@ Ensure the CLI path is active, load secrets (`SCL_*` from Google Secret Manager 
 
     export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
     source ./scripts/load-env.sh
-    ./scripts/cce-init.sh --mode bootstrap --skip-validate
+    ./scripts/cc-init.sh --mode bootstrap --skip-validate
 
 ## 2. Derive Token & Provision Cloudflare Tunnel + DNS
 Set `PROJECT_SLUG` (lowercase alphanumeric + hyphens) and provision its tunnel and DNS CNAME (`<project-slug>.${SCL_CF_DOMAIN}`):
@@ -80,7 +80,7 @@ Wait for Railway to finish building and starting the worker container (typically
       sleep 5
     done
 
-    cat <<EOF2 > "/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
+    cat <<EOF2 > "/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
     export SCL_ORG="${SCL_ORG:-}"
     export PROJECT_SLUG="${PROJECT_SLUG}"
     export WORKER_HOST="${WORKER_HOST}"

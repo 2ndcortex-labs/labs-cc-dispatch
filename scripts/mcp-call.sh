@@ -16,13 +16,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/load-env.sh"
 
-SESSION_FILE="/tmp/cce-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
+SESSION_FILE="/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env"
 if [ -f "${SESSION_FILE}" ]; then
   # shellcheck disable=SC1090
   source "${SESSION_FILE}"
-elif [ -z "${SCL_ORG:-}" ] && [ -f "/tmp/cce-session-${PROJECT_SLUG}.env" ]; then
+elif [ -z "${SCL_ORG:-}" ] && [ -f "/tmp/cc-session-${PROJECT_SLUG}.env" ]; then
   # shellcheck disable=SC1090
-  source "/tmp/cce-session-${PROJECT_SLUG}.env"
+  source "/tmp/cc-session-${PROJECT_SLUG}.env"
 else
   CLEAN_DOMAIN=$(printf '%s' "${SCL_CF_DOMAIN:?SCL_CF_DOMAIN required}" | tr -d '\r\n ' | sed -E 's/^\*\.//')
   export WORKER_URL="https://${PROJECT_SLUG}.${CLEAN_DOMAIN}"
@@ -87,7 +87,7 @@ async function main() {
               params: {
                 protocolVersion: "2024-11-05",
                 capabilities: {},
-                clientInfo: { name: "cce-orchestrator", version: "1.0.0" }
+                clientInfo: { name: "cc-orchestrator", version: "1.0.0" }
               }
             })
           });

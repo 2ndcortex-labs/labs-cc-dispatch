@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "1. Checking Node.js runtime version (>=22 required)..."
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
@@ -10,7 +11,7 @@ fi
 
 echo "2. Checking executable bits on repository scripts..."
 for script in \
-  scripts/cce-init.sh \
+  scripts/cc-init.sh \
   scripts/load-env.sh \
   scripts/org-profile.sh \
   scripts/org-setup-gsm.sh \
@@ -38,7 +39,7 @@ done
 
 echo "3. Checking Bash syntax..."
 bash -n \
-  scripts/cce-init.sh \
+  scripts/cc-init.sh \
   scripts/load-env.sh \
   scripts/org-profile.sh \
   scripts/org-setup-gsm.sh \
@@ -399,7 +400,7 @@ import path from 'node:path';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'send-wait-test-'));
 const stateFile = path.join(tmpDir, 'claude-state.json');
-const sessionFile = `/tmp/cce-session-unit-test-sw-demo-sw.env`;
+const sessionFile = `/tmp/cc-session-unit-test-sw-demo-sw.env`;
 
 process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
 process.env.CLAUDE_STATE_FILE = stateFile;
@@ -725,7 +726,7 @@ for skill in ("cc-orchestration-barge", "cc-orchestration-resume"):
 PY_EOF
 rm -rf "${TMP_CLAUDE_CFG}"
 
-# cce-init.sh --mode bootstrap must succeed without SCL_CLAUDE_CODE_OAUTH_TOKEN
+# cc-init.sh --mode bootstrap must succeed without SCL_CLAUDE_CODE_OAUTH_TOKEN
 TMP_BOOTSTRAP_HOME="$(mktemp -d)"
 mkdir -p "${TMP_BOOTSTRAP_HOME}/.local/bin"
 printf '#!/bin/sh\necho "railway 4.3.0"\nexit 0\n' > "${TMP_BOOTSTRAP_HOME}/.local/bin/railway"
@@ -745,7 +746,7 @@ SCL_CF_ZONE_ID="zone123" \
 SCL_CF_API_TOKEN="cftok" \
 SCL_RAILWAY_API_TOKEN="rwtok" \
 SCL_CLAUDE_CODE_OAUTH_TOKEN="" \
-  ./scripts/cce-init.sh --mode bootstrap --skip-validate >/dev/null
+  ./scripts/cc-init.sh --mode bootstrap --skip-validate >/dev/null
 rm -rf "${TMP_BOOTSTRAP_HOME}"
 echo "Persistent Claude auth default tests passed!"
 
@@ -762,7 +763,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'barge-test-'));
 const stateFile = path.join(tmpDir, 'claude-state.json');
 const lockFile = path.join(tmpDir, 'orchestration-lock.json');
 const ticketFile = path.join(tmpDir, 'ag-tickets.json');
-const sessionFile = `/tmp/cce-session-unit-test-barge-demo-barge.env`;
+const sessionFile = `/tmp/cc-session-unit-test-barge-demo-barge.env`;
 
 process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
 process.env.PROJECT_SLUG = 'demo-barge';
@@ -1366,7 +1367,7 @@ const lastSessionFile = path.join(tmpDir, 'last-session.json');
 const telemetryFile = path.join(tmpDir, 'telemetry.json');
 const feedbackFile = path.join(tmpDir, 'operator-feedback.json');
 const policyFile = path.join(tmpDir, 'ration-policy.json');
-const sessionFile = `/tmp/cce-session-unit-test-ration-demo-ration.env`;
+const sessionFile = `/tmp/cc-session-unit-test-ration-demo-ration.env`;
 
 process.env.MCP_BEARER_TOKEN = 'test-secret-token-12345';
 process.env.PROJECT_SLUG = 'demo-ration';

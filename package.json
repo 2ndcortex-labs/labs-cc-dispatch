@@ -1,5 +1,5 @@
 {
-  "name": "labs-cce-railway-orchestrator",
+  "name": "labs-cc-railway-orchestrator",
   "private": true,
   "type": "module",
   "engines": {
@@ -7,7 +7,7 @@
   },
   "scripts": {
     "validate": "./scripts/validate.sh",
-    "check": "./scripts/cce-init.sh --mode check",
-    "check:strict": "./scripts/cce-init.sh --mode check --strict"
+    "check": "./scripts/cc-init.sh --mode check",
+    "check:strict": "./scripts/cc-init.sh --mode check --strict"
   }
 }
