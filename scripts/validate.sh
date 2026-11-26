@@ -25,6 +25,9 @@ for script in \
   scripts/send-and-wait.sh \
   scripts/request-feedback.sh \
   scripts/orderbook.sh \
+  scripts/orca-docs.sh \
+  scripts/fleet-discover.sh \
+  scripts/sync-cc-orca.sh \
   scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
@@ -53,6 +56,9 @@ bash -n \
   scripts/send-and-wait.sh \
   scripts/request-feedback.sh \
   scripts/orderbook.sh \
+  scripts/orca-docs.sh \
+  scripts/fleet-discover.sh \
+  scripts/sync-cc-orca.sh \
   scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
@@ -1668,6 +1674,200 @@ assert.ok(db.sqlite.prepare("SELECT id FROM work_orders WHERE id = 'ord_old_queu
 assert.ok(db.sqlite.prepare("SELECT id FROM work_orders WHERE id = ?").get(o2.id), 'recent completed order must remain');
 
 console.log('D1 Orderbook, Progress Feed, isolation, & 60-day retention tests passed!');
+NODE_EOF
+
+echo "21. Testing orca-docs.sh (sparse clones, scaffold, hydrate, secret guard, rebase-retry), fleet-discover.sh, & Dashboard bonuses..."
+ORCA_TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "${ORCA_TEST_DIR}"' EXIT
+git init --bare -b main "${ORCA_TEST_DIR}/remote.git" >/dev/null 2>&1
+git clone "${ORCA_TEST_DIR}/remote.git" "${ORCA_TEST_DIR}/seed" >/dev/null 2>&1
+cp -R templates/orca-docs-starter/. "${ORCA_TEST_DIR}/seed/"
+mkdir -p "${ORCA_TEST_DIR}/seed/workers"
+touch "${ORCA_TEST_DIR}/seed/workers/.gitkeep"
+git -C "${ORCA_TEST_DIR}/seed" config user.name "Test"
+git -C "${ORCA_TEST_DIR}/seed" config user.email "test@example.com"
+git -C "${ORCA_TEST_DIR}/seed" add -A
+git -C "${ORCA_TEST_DIR}/seed" commit -m "Initial starter" >/dev/null
+git -C "${ORCA_TEST_DIR}/seed" push -u origin main >/dev/null 2>&1
+
+export SCL_ORCA_DOCS_REPO="${ORCA_TEST_DIR}/remote.git"
+export SCL_ORCA_DOCS_CACHE_DIR="${ORCA_TEST_DIR}/cache"
+
+# Scaffold alpha & beta into isolated per-slug sparse clones
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/orca-docs.sh scaffold alpha >/dev/null
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/orca-docs.sh scaffold beta >/dev/null
+
+ALPHA_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/orca-docs.sh path alpha)"
+BETA_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/orca-docs.sh path beta)"
+[ -f "${ALPHA_DIR}/northstar.md" ] && [ -f "${ALPHA_DIR}/manifesto.md" ] && [ -f "${ALPHA_DIR}/PLAYBOOK_local.md" ]
+[ ! -d "$(dirname "${ALPHA_DIR}")/beta" ] || { echo "ERROR: sparse checkout leaked beta into alpha clone" >&2; exit 1; }
+
+# Add a nested working note and verify hydrate reads shared/PLAYBOOK.md + canonical files + notes/**
+printf '# Extra Spec\nUnique note marker 9482\n' > "${ALPHA_DIR}/notes/spec.md"
+# First verify dirty-worktree guard blocks hydrate with exit 3
+set +e
+SCL_SECRET_PROVIDER=shell ./scripts/orca-docs.sh hydrate alpha --no-live >/dev/null 2>&1
+DIRTY_RC=$?
+set -e
+[ "${DIRTY_RC}" -eq 3 ] || { echo "ERROR: expected exit 3 on dirty worktree, got ${DIRTY_RC}" >&2; exit 1; }
+
+# Verify secret guard blocks accidental API key commit with exit 4
+printf 'leaked=ghp_1234567890abcdef1234567890abcdef1234\n' > "${ALPHA_DIR}/notes/bad.md"
+set +e
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/orca-docs.sh save alpha "should fail" >/dev/null 2>&1
+SEC_RC=$?
+set -e
+[ "${SEC_RC}" -eq 4 ] || { echo "ERROR: expected exit 4 from secret guard, got ${SEC_RC}" >&2; exit 1; }
+rm -f "${ALPHA_DIR}/notes/bad.md"
+
+# Simulate concurrent push from beta before alpha saves (must auto-rebase and push cleanly!)
+printf '\n- Beta update\n' >> "${BETA_DIR}/HANDOFF.md"
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/orca-docs.sh save beta "concurrent beta handoff" >/dev/null
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/orca-docs.sh save alpha "add alpha note" >/dev/null
+
+HYDRATE_OUT="$(SCL_SECRET_PROVIDER=shell ./scripts/orca-docs.sh hydrate alpha --no-live)"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "Organization Orca Playbook"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: workers/alpha/northstar.md"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: workers/alpha/manifesto.md"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: workers/alpha/PLAYBOOK_local.md"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "Unique note marker 9482"
+unset SCL_ORCA_DOCS_REPO SCL_ORCA_DOCS_CACHE_DIR
+
+# Verify fleet-discover.sh + Dashboard Worker bonuses (ORCA_DOCS_REPO, staleOrder, Pickup, Alerts, Payload drawer)
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { DatabaseSync } from 'node:sqlite';
+const execFileAsync = promisify(execFile);
+import fs from 'node:fs';
+import worker from './templates/fleet-dashboard/worker.mjs';
+import * as obMod from './templates/fleet-dashboard/orderbook.mjs';
+
+const schemaSql = fs.readFileSync('./templates/fleet-dashboard/schema.sql', 'utf8');
+function makeD1() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(schemaSql);
+  return {
+    sqlite,
+    prepare(sql) {
+      let args = [];
+      const stmt = sqlite.prepare(sql);
+      return {
+        bind(...b) { args = b; return this; },
+        async first() { return stmt.get(...args) ?? null; },
+        async all() { return { results: stmt.all(...args) }; },
+        async run() {
+          const info = stmt.run(...args);
+          return { success: true, meta: { changes: Number(info.changes || 0) } };
+        },
+      };
+    },
+  };
+}
+
+const db = makeD1();
+const staleTs = new Date(Date.now() - 25 * 60 * 1000).toISOString();
+db.sqlite.prepare(
+  "INSERT INTO work_orders (id, worker_slug, title, priority, status, payload_json, created_at, updated_at, claimed_at, claimed_by) VALUES ('ord_stale1', 'demo-site', 'Build landing', 1, 'in_progress', '{\"url\":\"https://preview.example\"}', ?, ?, ?, 'Codex · Mac-Mini')"
+).run(staleTs, staleTs, staleTs);
+
+const origFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  if (u.includes('/cfd_tunnel')) {
+    return new Response(JSON.stringify({ success: true, result: [{ id: 't1', name: 'rw-demo-site', status: 'healthy' }] }), { status: 200 });
+  }
+  if (u.endsWith('/health')) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  if (u.endsWith('/orchestration/status')) {
+    return new Response(JSON.stringify({
+      ok: true,
+      state: 'idle',
+      claudeActivity: 'idle',
+      orchestrationPaused: false,
+      telemetry: { orchestrator: { name: 'Codex · Mac-Mini', lastSentAt: staleTs }, claude: { lastReplyAt: staleTs } },
+    }), { status: 200 });
+  }
+  if (u.endsWith('/github-auth/status')) return new Response(JSON.stringify({ ok: true, connected: true, account: 'bot' }), { status: 200 });
+  return new Response('{}', { status: 404 });
+};
+
+const env = {
+  CF_ACCOUNT_ID: 'acc',
+  CF_DOMAIN: 'mytunnels.fyi',
+  CF_API_TOKEN: 'tok',
+  CF_ACCESS_CLIENT_ID: 'cid',
+  CF_ACCESS_CLIENT_SECRET: 'csec',
+  MCP_BASE_SECRET: 'base-secret-test',
+  ORG_NAME: '2ndcortex-labs',
+  ORCA_DOCS_REPO: 'https://github.com/2ndcortex-labs/orca-docs.git',
+  DB: db,
+};
+
+try {
+  const fleetRes = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/api/fleet', {
+    headers: { 'cf-access-jwt-assertion': 'test-jwt' },
+  }), env);
+  assert.equal(fleetRes.status, 200);
+  const fleet = await fleetRes.json();
+  assert.equal(fleet.orcaDocsRepo, '2ndcortex-labs/orca-docs');
+  assert.equal(fleet.workers.length, 1);
+  const w = fleet.workers[0];
+  assert.equal(w.urls.docs, 'https://github.com/2ndcortex-labs/orca-docs/tree/main/workers/demo-site');
+  assert.equal(w.urls.handoff, 'https://github.com/2ndcortex-labs/orca-docs/blob/main/workers/demo-site/HANDOFF.md');
+  assert.ok(w.staleOrder && w.staleOrder.orderId === 'ord_stale1' && w.staleOrder.silentMinutes >= 24);
+  assert.equal(fleet.attentionCount, 1, 'stale order must increment attentionCount');
+
+  const htmlRes = await worker.fetch(new Request('https://cc-orchestrations.mytunnels.fyi/', {
+    headers: { 'cf-access-jwt-assertion': 'test-jwt' },
+  }), env);
+  const html = await htmlRes.text();
+  assert.ok(html.includes('alerts-toggle-btn'));
+  assert.ok(html.includes('data-copy-pickup'));
+  assert.ok(html.includes('data-open-ob-slug'));
+  assert.ok(html.includes('Payload JSON'));
+  assert.ok(html.includes('Result JSON'));
+} finally {
+  globalThis.fetch = origFetch;
+}
+
+// Test fleet-discover.sh against a real local HTTP mock
+const srv = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({
+    ok: true,
+    org: 'demo-org',
+    domain: 'mytunnels.fyi',
+    orcaDocsRepo: 'demo-org/orca-docs',
+    onlineCount: 1,
+    totalCount: 1,
+    workers: [{ slug: 'demo-site', online: true, claudeActivity: 'idle', rationing: { priority: 'P1' }, orderbook: { queuedCount: 2, activeOrder: null }, urls: { terminal: 'https://demo-site.mytunnels.fyi/terminal' } }],
+  }));
+});
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const port = srv.address().port;
+try {
+  const { stdout: out } = await execFileAsync('./scripts/fleet-discover.sh', [], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      SCL_SECRET_PROVIDER: 'shell',
+      SCL_CF_DOMAIN: 'mytunnels.fyi',
+      SCL_ORDERBOOK_URL: `http://127.0.0.1:${port}`,
+    },
+  });
+  assert.ok(out.includes('demo-site') && out.includes('2 queued') && out.includes('demo-org/orca-docs'));
+} finally {
+  srv.close();
+}
+
+console.log('orca-docs.sh, fleet-discover.sh, and Dashboard bonus tests passed!');
 NODE_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

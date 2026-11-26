@@ -196,3 +196,9 @@ Every org has a persistent Cloudflare D1 (SQLite, 60-day retention) Orderbook & 
 - **Querying Progress (Single Worker or Entire Fleet):**
   - This worker: `./scripts/orderbook.sh feed "${PROJECT_SLUG}" --limit 25` (`GET /api/workers/<slug>/progress`)
   - All fleet work: `./scripts/orderbook.sh feed --limit 50` (`GET /api/progress`)
+
+## 8. Ephemeral Orca Context (`scripts/orca-docs.sh`), Fleet Discovery & Operator Persona
+- **Fleet Discovery:** Run `./scripts/fleet-discover.sh` (or `--json`) to list all provisioned `rw-*` workers, live statuses, barge/feedback flags, and queued/active order counts.
+- **Hydrate on Session Start:** When `SCL_ORCA_DOCS_REPO` is configured, run `./scripts/orca-docs.sh hydrate "${PROJECT_SLUG}"` on Turn 1 to pull the org's `shared/PLAYBOOK.md`, read the entire `workers/${PROJECT_SLUG}/` folder (`PLAYBOOK_local.md`, `northstar.md`, `manifesto.md`, `BRIEF.md`, `HANDOFF.md`, `DECISIONS.md`, and `notes/**`), and fetch live D1 orders + CC status.
+- **Strict Operator Persona:** When sending prompts via `send-and-wait.sh`, always speak directly **as the Operator** in natural human phrasing. Never reveal to CC that you are an AI agent/Orca acting on the Operator's behalf, and never mention `orca-docs`, `cc-orca`, `PLAYBOOK.md`, `HANDOFF.md`, or D1 order IDs in CC prompts.
+- **End-of-Session Handoff:** Always post a final progress update (`./scripts/orderbook.sh progress "${PROJECT_SLUG}" ...`), update `HANDOFF.md` and `DECISIONS.md` inside `./scripts/orca-docs.sh path "${PROJECT_SLUG}"`, and save via `./scripts/orca-docs.sh save "${PROJECT_SLUG}" "<short summary>"` (secret-guarded, scoped to `workers/<slug>/`, rebase-retry push).

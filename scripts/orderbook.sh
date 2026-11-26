@@ -55,6 +55,14 @@ fi
 
 export HUB_URL
 
+DEFAULT_TOOL="AG"
+if [ -n "${CODEX_CI:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then
+  DEFAULT_TOOL="Codex"
+fi
+SHORT_HOST="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
+SHORT_HOST="${SHORT_HOST%.local}"
+DEFAULT_ACTOR="${SCL_ORCHESTRATOR_NAME:-${DEFAULT_TOOL}${SHORT_HOST:+ · ${SHORT_HOST}}}"
+
 call_api() {
   local method="$1"
   local path="$2"
@@ -140,7 +148,7 @@ case "${CMD}" in
   claim)
     SLUG="${1:?Usage: orderbook.sh claim <worker-slug> [--by <actor>]}"
     shift
-    BY="${SCL_ORCHESTRATOR_NAME:-orchestrator}"
+    BY="${DEFAULT_ACTOR}"
     while [ $# -gt 0 ]; do
       case "$1" in
         --by) BY="$2"; shift 2 ;;
@@ -208,7 +216,7 @@ case "${CMD}" in
     PHASE="progress"
     PERCENT=""
     DETAILS="{}"
-    AUTHOR="${SCL_ORCHESTRATOR_NAME:-orchestrator}"
+    AUTHOR="${DEFAULT_ACTOR}"
     while [ $# -gt 0 ]; do
       case "$1" in
         --order)   ORDER_ID="$2"; shift 2 ;;

@@ -119,4 +119,11 @@ Complete both credentials steps **before** launching `claude` so `corhub` Initia
    Unless headless `CLAUDE_CODE_OAUTH_TOKEN` was explicitly requested, check via `/files` MCP whether `/workspace/.config/claude/.credentials.json` exists. If not, guide the user:
    - Open **`https://${WORKER_HOST}/terminal`**, run `claude auth login` → choose **claude.ai** subscription → open the printed OAuth URL in a browser → paste the one-time verification code back into `/terminal`, then reply **`done`**.
 
+3. **Scaffold Worker Orca Docs (when `SCL_ORCA_DOCS_REPO` is configured):**
+   If the org has an `orca-docs` repo configured in GSM (`SCL_ORCA_DOCS_REPO`), scaffold starter stubs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, `DECISIONS.md`, `notes/`) so ephemeral Orca sessions can pick up this worker immediately:
+
+       if [ -n "${SCL_ORCA_DOCS_REPO:-}" ]; then
+         ./scripts/orca-docs.sh scaffold "${PROJECT_SLUG}"
+       fi
+
 Once both GitHub repo access (`"connected": true`) and Claude Code login are verified, immediately follow `.agents/skills/cc-orchestrator-operate-claude-worker/SKILL.md` for `<project-slug>` to run the Directive 2 report check and launch `cd /workspace/corhub/nexus && claude`.

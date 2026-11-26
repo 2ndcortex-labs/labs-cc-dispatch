@@ -47,6 +47,43 @@ function escapeHtml(str = '') {
     .replace(/'/g, '&#39;');
 }
 
+function cleanOrcaDocsRepo(raw) {
+  const s = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s) ? s : '';
+}
+
+const STALE_ORDER_MS = 15 * 60 * 1000;
+
+function computeStaleOrder(worker, ob, nowMs = Date.now()) {
+  const ao = ob?.activeOrder;
+  if (!ao || (ao.status !== 'in_progress' && ao.status !== 'claimed')) return null;
+  if (worker.claudeActivity === 'working' || worker.orchestrationPaused || worker.operatorFeedback?.waiting) {
+    return null;
+  }
+  const candidates = [
+    ao.updated_at,
+    ao.claimed_at,
+    ao.created_at,
+    ob?.latestProgress?.created_at,
+    worker.telemetry?.orchestrator?.lastSentAt,
+    worker.telemetry?.claude?.lastReplyAt,
+  ].map((t) => (t ? Date.parse(t) : NaN)).filter((n) => Number.isFinite(n));
+  if (!candidates.length) return null;
+  const freshestMs = Math.max(...candidates);
+  const silentMs = nowMs - freshestMs;
+  if (silentMs < STALE_ORDER_MS) return null;
+  return {
+    orderId: ao.id,
+    title: ao.title,
+    silentMinutes: Math.floor(silentMs / 60000),
+    lastActivityAt: new Date(freshestMs).toISOString(),
+  };
+}
+
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
@@ -290,6 +327,10 @@ export async function probeWorker(tunnel, env) {
     weeklyPace: null,
   };
 
+  const orcaDocsRepo = cleanOrcaDocsRepo(env.ORCA_DOCS_REPO);
+  const docsBase = orcaDocsRepo ? `https://github.com/${orcaDocsRepo}/tree/main/workers/${encodeURIComponent(tunnel.slug)}` : '';
+  const docsBlobBase = orcaDocsRepo ? `https://github.com/${orcaDocsRepo}/blob/main/workers/${encodeURIComponent(tunnel.slug)}` : '';
+
   return {
     slug: tunnel.slug,
     tunnelName: tunnel.tunnelName,
@@ -313,13 +354,19 @@ export async function probeWorker(tunnel, env) {
       terminal: `${workerBase}/terminal`,
       control: `${workerBase}/control`,
       githubAuth: `${workerBase}/github-auth`,
+      ...(docsBase ? {
+        docs: docsBase,
+        handoff: `${docsBlobBase}/HANDOFF.md`,
+        northstar: `${docsBlobBase}/northstar.md`,
+        playbookLocal: `${docsBlobBase}/PLAYBOOK_local.md`,
+      } : {}),
     },
   };
 }
 
 function workerUrgencyRank(w) {
   if (!w.online) return 5;
-  if (w.operatorFeedback?.waiting || w.claudeState === 'waiting_operator' || w.claudeActivity === 'waiting_permission' || w.claudeActivity === 'waiting_input') {
+  if (w.operatorFeedback?.waiting || w.claudeState === 'waiting_operator' || w.claudeActivity === 'waiting_permission' || w.claudeActivity === 'waiting_input' || Boolean(w.staleOrder)) {
     return 0;
   }
   if (w.claudeActivity === 'working' && !w.orchestrationPaused) return 1;
@@ -354,10 +401,12 @@ export async function handleFleetApi(env) {
       listWorkerTunnels(env),
       env.DB ? getFleetOrderbookSummary(env.DB).catch(() => ({ byWorker: new Map(), totalQueued: 0, totalActive: 0 })) : Promise.resolve({ byWorker: new Map(), totalQueued: 0, totalActive: 0 }),
     ]);
+    const orcaDocsRepo = cleanOrcaDocsRepo(env.ORCA_DOCS_REPO);
     const workers = await Promise.all(tunnels.map(async (t) => {
       const w = await probeWorker(t, env);
       const ob = obSummary.byWorker.get(w.slug) || { queuedCount: 0, activeCount: 0, activeOrder: null, latestProgress: null };
-      return { ...w, orderbook: ob };
+      const staleOrder = computeStaleOrder(w, ob);
+      return { ...w, orderbook: ob, staleOrder };
     }));
     workers.sort((a, b) => {
       const ra = workerUrgencyRank(a);
@@ -410,6 +459,7 @@ export async function handleFleetApi(env) {
       ok: true,
       org,
       domain,
+      orcaDocsRepo,
       mode: env.MCP_BASE_SECRET ? 'full' : 'lite',
       checkedAt: new Date().toISOString(),
       onlineCount: workers.filter((w) => w.online).length,
@@ -896,6 +946,41 @@ function renderDashboardHtml(env) {
       font-size: 12.5px;
     }
     .ob-item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ob-strip.clickable { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+    .ob-strip.clickable:hover { border-color: #388bfd; background: #131c2e; }
+    .stale-strip {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #2b2111;
+      border: 1px solid #d29922;
+      color: #f0c674;
+      font-size: 12px;
+    }
+    .ob-details { margin-top: 4px; }
+    .ob-details summary { cursor: pointer; color: #79c0ff; font-size: 11.5px; user-select: none; }
+    .ob-json {
+      margin: 6px 0 0;
+      padding: 8px 10px;
+      border-radius: 7px;
+      background: #090c10;
+      border: 1px solid #21262d;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #c9d1d9;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 220px;
+      overflow: auto;
+    }
+    .ob-json a { color: #58a6ff; text-decoration: underline; }
+    .docs-links { display: inline-flex; gap: 6px; align-items: center; font-size: 11px; color: #8b949e; }
+    .docs-links a { color: #79c0ff; text-decoration: none; }
+    .docs-links a:hover { text-decoration: underline; }
+    .alert-btn.active { background: #1f6feb33; border-color: #388bfd; color: #79c0ff; }
   </style>
 </head>
 <body>
@@ -915,6 +1000,7 @@ function renderDashboardHtml(env) {
       <div class="controls">
         <button id="open-new-order-btn" class="primary" type="button">+ New Order</button>
         <button id="open-orderbook-btn" type="button">📋 Orderbook &amp; Progress</button>
+        <button id="alerts-toggle-btn" class="alert-btn" type="button" title="Desktop notifications & subtle chime for Operator Feedback or Stale Orders">🔕 Alerts</button>
         <label class="toggle-label">
           <input id="auto-refresh" type="checkbox" checked />
           Live AJAX
@@ -1015,7 +1101,75 @@ function renderDashboardHtml(env) {
     const obBodyEl = document.getElementById('ob-modal-body');
     const tabOrdersBtn = document.getElementById('tab-orders');
     const tabProgressBtn = document.getElementById('tab-progress');
+    const alertsToggleBtn = document.getElementById('alerts-toggle-btn');
     let activeObTab = 'orders';
+    let alertsEnabled = false;
+    try { alertsEnabled = localStorage.getItem('cc_orch_alerts_enabled') === '1'; } catch {}
+    const seenAlertKeys = new Set();
+    let hasInitialFleetLoad = false;
+
+    function syncAlertsBtn() {
+      if (!alertsToggleBtn) return;
+      alertsToggleBtn.classList.toggle('active', alertsEnabled);
+      alertsToggleBtn.textContent = alertsEnabled ? '🔔 Alerts: ON' : '🔕 Alerts';
+    }
+    syncAlertsBtn();
+
+    function playAlertChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(660, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.06, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.26);
+      } catch {}
+    }
+
+    function notifyNewAlerts(workers) {
+      const currentKeys = new Set();
+      const newMessages = [];
+      for (const w of workers) {
+        if (w.online && (w.operatorFeedback?.waiting || w.claudeState === 'waiting_operator')) {
+          const k = 'fb:' + w.slug + ':' + (w.operatorFeedback?.id || w.operatorFeedback?.requestedAt || '1');
+          currentKeys.add(k);
+          if (hasInitialFleetLoad && !seenAlertKeys.has(k)) {
+            newMessages.push(w.slug + ' needs Operator feedback' + (w.operatorFeedback?.question ? ': ' + w.operatorFeedback.question.slice(0, 80) : ''));
+          }
+        }
+        if (w.online && w.staleOrder) {
+          const k = 'stale:' + w.slug + ':' + w.staleOrder.orderId;
+          currentKeys.add(k);
+          if (hasInitialFleetLoad && !seenAlertKeys.has(k)) {
+            newMessages.push(w.slug + ' has a stale order (' + w.staleOrder.orderId + ', silent ' + w.staleOrder.silentMinutes + 'm)');
+          }
+        }
+      }
+      seenAlertKeys.clear();
+      currentKeys.forEach((k) => seenAlertKeys.add(k));
+      hasInitialFleetLoad = true;
+      if (!alertsEnabled || newMessages.length === 0) return;
+      playAlertChime();
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          new Notification('CC Orchestrations', { body: newMessages.join(' | ') });
+        } catch {}
+      }
+    }
+
+    function formatJsonWithLinks(obj) {
+      if (!obj || (typeof obj === 'object' && Object.keys(obj).length === 0)) return '';
+      const raw = esc(JSON.stringify(obj, null, 2));
+      return raw.replace(/https?:\/\/[^\s"&<>]+/g, (u) => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>');
+    }
 
     let latestData = null;
     let lastSyncedMs = 0;
@@ -1170,6 +1324,9 @@ function renderDashboardHtml(env) {
       if (w.orchestrationPaused) {
         return { cardCls: 'state-barge', dotCls: 'purple', badgeCls: 'purple', badgeText: 'Barge-In' + (w.pausedReason ? ' (' + w.pausedReason + ')' : '') };
       }
+      if (w.staleOrder) {
+        return { cardCls: 'state-attention', dotCls: 'amber pulse', badgeCls: 'warn', badgeText: 'Stale Order · ' + w.staleOrder.silentMinutes + 'm' };
+      }
       if (w.claudeActivity === 'working') {
         return { cardCls: 'state-working', dotCls: 'green pulse', badgeCls: 'ok', badgeText: 'Claude Working' };
       }
@@ -1209,6 +1366,7 @@ function renderDashboardHtml(env) {
       slugsListEl.innerHTML = workers.map((w) => '<option value="' + esc(w.slug) + '"></option>').join('');
       obFilterSlugEl.innerHTML = '<option value="">All Workers</option>' + workers.map((w) => '<option value="' + esc(w.slug) + '"' + (w.slug === prevFilter ? ' selected' : '') + '>' + esc(w.slug) + '</option>').join('');
       renderPlanBar(data);
+      notifyNewAlerts(workers);
 
       if (workers.length === 0) {
         gridEl.innerHTML = '<div class="empty">No active <code>rw-*</code> tunnels found in this Cloudflare account yet.</div>';
@@ -1222,6 +1380,7 @@ function renderDashboardHtml(env) {
         const cc = tel.claude || {};
         const roll = tel.rolling || {};
         const fb = w.operatorFeedback || {};
+        const ob = w.orderbook || { queuedCount: 0, activeOrder: null, latestProgress: null };
         const rat = w.rationing || { priority: 'P2', planMode: 'normal', throttled: false, boosted: false, turns1h: 0, effectiveMaxTurnsPerHour: 20 };
         const prio = rat.priority || 'P2';
         const msgs = Array.isArray(tel.recentMessages) ? tel.recentMessages.slice(-4) : [];
@@ -1330,12 +1489,26 @@ function renderDashboardHtml(env) {
           ? '<div class="ticker">' + (tickerRows || '<div class="tick-empty">No recent back-and-forth turns yet</div>') + '</div>'
           : '';
 
-        // Secondary pills (Session + GitHub)
+        // Secondary pills (Orca identity + Session + GitHub + quick docs jump)
         const metaPills = [];
+        const orcaIdentity = orch.name || ob.latestProgress?.author || ob.activeOrder?.claimed_by || '';
+        if (orcaIdentity) {
+          const isCodexId = /codex/i.test(orcaIdentity);
+          metaPills.push('<span class="pill" title="Active/Last Orca session">' + (isCodexId ? '⚡ ' : '🧭 ') + esc(orcaIdentity) + '</span>');
+        }
         if (w.lastSessionId) metaPills.push('<span class="pill">Session: ' + esc(w.lastSessionId.slice(0, 12)) + '</span>');
         if (w.githubConnected === true) metaPills.push('<span class="badge ok">GH: ' + esc(w.githubAccount || 'OK') + '</span>');
         else if (w.githubConnected === false) metaPills.push('<span class="badge warn">GH: Not Connected</span>');
         if (!w.fullStatusAvailable) metaPills.push('<span class="pill">Tunnel: ' + esc(w.tunnelStatus) + '</span>');
+        if (w.urls?.handoff) {
+          metaPills.push(
+            '<span class="docs-links">📄 ' +
+              '<a href="' + esc(w.urls.handoff) + '" target="_blank" rel="noopener noreferrer">HANDOFF</a> · ' +
+              '<a href="' + esc(w.urls.northstar) + '" target="_blank" rel="noopener noreferrer">northstar</a> · ' +
+              '<a href="' + esc(w.urls.playbookLocal) + '" target="_blank" rel="noopener noreferrer">PLAYBOOK_local</a>' +
+            '</span>'
+          );
+        }
 
         const quickToggle = (w.online && w.fullStatusAvailable)
           ? (w.orchestrationPaused
@@ -1343,8 +1516,12 @@ function renderDashboardHtml(env) {
               : '<button type="button" class="pause" data-toggle="pause" data-slug="' + esc(w.slug) + '">⏸ Pause AG</button>')
           : '';
 
-        // Per-worker Orderbook & latest Progress strip
-        const ob = w.orderbook || { queuedCount: 0, activeOrder: null, latestProgress: null };
+        // Stale / Orphaned Order alert strip
+        const staleStripHtml = w.staleOrder
+          ? '<div class="stale-strip"><span>⚠️ <strong>Stale Order (' + esc(w.staleOrder.orderId) + ')</strong> — CC idle &amp; Orca silent for ' + esc(w.staleOrder.silentMinutes) + 'm</span><button type="button" data-copy-pickup="' + esc(w.slug) + '">📋 Copy Pickup</button></div>'
+          : '';
+
+        // Per-worker Orderbook & latest Progress strip (clickable to open filtered Orderbook modal)
         let obStripHtml = '';
         if (ob.activeOrder || ob.queuedCount > 0 || ob.latestProgress) {
           const ao = ob.activeOrder;
@@ -1353,7 +1530,7 @@ function renderDashboardHtml(env) {
             ? '<span class="badge blue">' + ob.queuedCount + ' queued</span>'
             : '<span class="pill">0 queued</span>';
           obStripHtml =
-            '<div class="ob-strip' + (ob.queuedCount > 0 ? ' has-queued' : '') + '">' +
+            '<div class="ob-strip clickable' + (ob.queuedCount > 0 ? ' has-queued' : '') + '" data-open-ob-slug="' + esc(w.slug) + '" title="Click to view orders & progress for ' + esc(w.slug) + '">' +
               '<div class="ob-row">' +
                 '<span class="ob-title">' + (ao ? '📦 ' + esc(ao.id) + ': ' + esc(ao.title) : '📦 No active order') + '</span>' +
                 (ao ? '<span class="badge ok">' + esc(ao.status) + '</span>' : '') +
@@ -1362,6 +1539,10 @@ function renderDashboardHtml(env) {
               (lp ? '<div class="ob-prog">📣 [' + esc(lp.phase) + (lp.percent !== null ? ' ' + lp.percent + '%' : '') + '] ' + esc(lp.summary) + ' · ' + fmtElapsed(lp.created_at) + ' ago</div>' : '') +
             '</div>';
         }
+
+        const docsBtnHtml = w.urls?.docs
+          ? '<a class="btn" href="' + esc(w.urls.docs) + '" target="_blank" rel="noopener noreferrer" title="Open workers/' + esc(w.slug) + ' in GitHub">📄 Docs</a>'
+          : '';
 
         return (
           '<section class="card ' + st.cardCls + '">' +
@@ -1386,6 +1567,7 @@ function renderDashboardHtml(env) {
                 '</div>'
               : '') +
             rationStripHtml +
+            staleStripHtml +
             toolStripHtml +
             feedbackBoxHtml +
             obStripHtml +
@@ -1396,6 +1578,8 @@ function renderDashboardHtml(env) {
               '<a class="btn primary" href="' + esc(w.urls.terminal) + '" target="_blank" rel="noopener noreferrer">Open Terminal</a>' +
               '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer">Control</a>' +
               '<a class="btn" href="' + esc(w.urls.githubAuth) + '" target="_blank" rel="noopener noreferrer">GitHub</a>' +
+              docsBtnHtml +
+              '<button type="button" data-copy-pickup="' + esc(w.slug) + '" title="Copy pickup prompt for cc-orca">📋 Pickup</button>' +
               '<button type="button" data-new-order-slug="' + esc(w.slug) + '">+ Order</button>' +
               quickToggle +
             '</div>' +
@@ -1510,6 +1694,33 @@ function renderDashboardHtml(env) {
     });
 
     gridEl.addEventListener('click', async (e) => {
+      const copyBtn = e.target.closest('button[data-copy-pickup]');
+      if (copyBtn) {
+        const slug = copyBtn.dataset.copyPickup;
+        const prompt = 'Pick up ' + slug;
+        try {
+          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(prompt);
+          const orig = copyBtn.textContent;
+          copyBtn.textContent = '✓ Copied';
+          setTimeout(() => { copyBtn.textContent = orig; }, 1400);
+          showBanner('info', 'Copied "' + prompt + '" — paste into cc-orca (Antigravity or Codex)');
+        } catch {
+          showBanner('info', 'Pickup prompt: ' + prompt);
+        }
+        return;
+      }
+
+      const openObStrip = e.target.closest('[data-open-ob-slug]');
+      if (openObStrip && !e.target.closest('button, a')) {
+        obFilterSlugEl.value = openObStrip.dataset.openObSlug;
+        activeObTab = 'orders';
+        tabOrdersBtn.classList.add('active');
+        tabProgressBtn.classList.remove('active');
+        orderbookModal.classList.add('open');
+        loadOrderbookModal();
+        return;
+      }
+
       const newOrdBtn = e.target.closest('button[data-new-order-slug]');
       if (newOrdBtn) {
         document.getElementById('ord-slug').value = newOrdBtn.dataset.newOrderSlug;
@@ -1586,10 +1797,16 @@ function renderDashboardHtml(env) {
               : (o.status === 'failed' || o.status === 'cancelled'
                   ? '<button type="button" data-ob-status="queued" data-ob-slug="' + esc(o.worker_slug) + '" data-ob-id="' + esc(o.id) + '">Requeue</button>'
                   : '');
+            const payloadHtml = formatJsonWithLinks(o.payload);
+            const resultHtml = formatJsonWithLinks(o.result);
+            const drawers =
+              (payloadHtml ? '<details class="ob-details"><summary>Payload JSON</summary><pre class="ob-json">' + payloadHtml + '</pre></details>' : '') +
+              (resultHtml ? '<details class="ob-details"><summary>Result JSON</summary><pre class="ob-json">' + resultHtml + '</pre></details>' : '');
             return '<div class="ob-item">' +
               '<div class="ob-item-head"><strong>📦 ' + esc(o.id) + ' · ' + esc(o.title) + '</strong><div style="display:flex;gap:6px;align-items:center"><span class="pill">' + esc(o.worker_slug) + '</span><span class="pill">P' + esc(o.priority) + '</span><span class="badge ' + stCls + '">' + esc(o.status) + '</span>' + actBtns + '</div></div>' +
               (o.result_summary ? '<div style="color:#9da7b3">' + esc(o.result_summary) + '</div>' : '') +
               '<div style="font-size:11px;color:#6e7681">Created ' + fmtElapsed(o.created_at) + ' ago' + (o.claimed_by ? ' · Claimed by ' + esc(o.claimed_by) : '') + (o.external_ref ? ' · Ref: ' + esc(o.external_ref) : '') + '</div>' +
+              drawers +
             '</div>';
           }).join('');
         } else {
@@ -1600,16 +1817,33 @@ function renderDashboardHtml(env) {
             obBodyEl.innerHTML = '<div class="tick-empty">No progress updates yet.</div>';
             return;
           }
-          obBodyEl.innerHTML = items.map((p) => (
-            '<div class="ob-item">' +
+          obBodyEl.innerHTML = items.map((p) => {
+            const detHtml = formatJsonWithLinks(p.details);
+            return '<div class="ob-item">' +
               '<div class="ob-item-head"><span>📣 <strong>' + esc(p.worker_slug) + '</strong>' + (p.order_id ? ' · <code>' + esc(p.order_id) + '</code>' : '') + '</span><div style="display:flex;gap:6px"><span class="badge blue">' + esc(p.phase) + (p.percent !== null ? ' ' + p.percent + '%' : '') + '</span><span class="pill">' + esc(p.author) + '</span><span class="tick-age">' + fmtElapsed(p.created_at) + ' ago</span></div></div>' +
               '<div>' + esc(p.summary) + '</div>' +
-            '</div>'
-          )).join('');
+              (detHtml ? '<details class="ob-details"><summary>Details JSON</summary><pre class="ob-json">' + detHtml + '</pre></details>' : '') +
+            '</div>';
+          }).join('');
         }
       } catch (err) {
         obBodyEl.innerHTML = '<div class="tick-empty">Error: ' + esc(err && err.message ? err.message : err) + '</div>';
       }
+    }
+
+    if (alertsToggleBtn) {
+      alertsToggleBtn.addEventListener('click', async () => {
+        alertsEnabled = !alertsEnabled;
+        if (alertsEnabled && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+          try { await Notification.requestPermission(); } catch {}
+        }
+        try { localStorage.setItem('cc_orch_alerts_enabled', alertsEnabled ? '1' : '0'); } catch {}
+        syncAlertsBtn();
+        if (alertsEnabled) {
+          playAlertChime();
+          showBanner('info', 'Desktop alerts & chime enabled for Operator Feedback and Stale Orders.');
+        }
+      });
     }
 
     document.getElementById('open-new-order-btn').addEventListener('click', () => {

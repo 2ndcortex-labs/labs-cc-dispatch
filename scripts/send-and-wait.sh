@@ -519,8 +519,12 @@ async function main() {
   // 1b. Register a single-use AG prompt ticket so UserPromptSubmit knows this prompt
   //     came from AG (not a human Remote Control barge-in). Also enforces hard 423 lock,
   //     429 priority/quota rationing, and forwards orchestrator telemetry for the dashboard.
-  const orchName = process.env.SCL_ORCHESTRATOR_NAME
+  const orchTool = process.env.SCL_ORCHESTRATOR_NAME
     || (process.env.CODEX_CI || process.env.CODEX_THREAD_ID || process.env.CODEX_HOME ? 'Codex' : 'AG');
+  const shortHost = String(process.env.SCL_ORCA_HOST || os.hostname() || '').replace(/\.local$/i, '').slice(0, 28);
+  const orchName = (shortHost && !orchTool.includes('·') && !orchTool.includes('@'))
+    ? `${orchTool} · ${shortHost}`
+    : orchTool;
   const orchModel = process.env.SCL_ORCHESTRATOR_MODEL || '';
   const orchEffort = process.env.SCL_ORCHESTRATOR_EFFORT || '';
   const orchUsage = readLocalCodexUsage();
