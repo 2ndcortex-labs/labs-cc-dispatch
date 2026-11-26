@@ -89,7 +89,7 @@ fetch(url, { headers, signal: AbortSignal.timeout(12000) })
       const ob = w.orderbook || {};
       const activeStr = ob.activeOrder ? `${ob.activeOrder.id}:${ob.activeOrder.title.slice(0, 36)}` : 'none';
       const queuedStr = `${Number(ob.queuedCount || 0)} queued`;
-      console.log(`  - ${w.slug} | ${state} | P${w.rationing?.priority ?? 2} | order=${activeStr} (${queuedStr}) | ${w.urls?.terminal || ''}`);
+      console.log(`  - ${w.slug} | ${state} | ${w.rationing?.priority ?? 'P2'} | order=${activeStr} (${queuedStr}) | ${w.urls?.terminal || ''}`);
     }
   })
   .catch((err) => {
