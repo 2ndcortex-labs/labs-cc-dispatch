@@ -1834,6 +1834,10 @@ try {
   assert.ok(html.includes('data-open-ob-slug'));
   assert.ok(html.includes('Payload JSON'));
   assert.ok(html.includes('Result JSON'));
+  // Syntax-check rendered client <script> so template-literal escaping bugs never ship
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch && scriptMatch[1].length > 100, 'dashboard HTML must include client script');
+  new Function(scriptMatch[1]);
 } finally {
   globalThis.fetch = origFetch;
 }

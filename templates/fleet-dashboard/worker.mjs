@@ -1168,7 +1168,7 @@ function renderDashboardHtml(env) {
     function formatJsonWithLinks(obj) {
       if (!obj || (typeof obj === 'object' && Object.keys(obj).length === 0)) return '';
       const raw = esc(JSON.stringify(obj, null, 2));
-      return raw.replace(/https?:\/\/[^\s"&<>]+/g, (u) => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>');
+      return raw.replace(new RegExp('https?://[^\\\\s"&<>]+', 'g'), (u) => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>');
     }
 
     let latestData = null;
