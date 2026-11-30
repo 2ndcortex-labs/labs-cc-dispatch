@@ -88,9 +88,11 @@ fetch(url, { headers, signal: AbortSignal.timeout(12000) })
                 ? 'waiting_operator'
                 : (w.claudeActivity || 'idle')));
       const ob = w.orderbook || {};
+      const bilMode = w.billing?.mode || 'interactive';
+      const bilTag = bilMode === 'openrouter' ? 'OR' : (bilMode === 'anthropic-api' ? 'API' : (bilMode === 'custom-api' ? 'GW' : 'Sub'));
       const activeStr = ob.activeOrder ? `${ob.activeOrder.id}:${ob.activeOrder.title.slice(0, 36)}` : 'none';
       const queuedStr = `${Number(ob.queuedCount || 0)} queued`;
-      console.log(`  - ${w.slug} | ${state} | ${w.rationing?.priority ?? 'P2'} | order=${activeStr} (${queuedStr}) | ${w.urls?.terminal || ''}`);
+      console.log(`  - ${w.slug} | ${state} | ${bilTag} | ${w.rationing?.priority ?? 'P2'} | order=${activeStr} (${queuedStr}) | ${w.urls?.terminal || ''}`);
     }
   })
   .catch((err) => {

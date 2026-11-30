@@ -79,8 +79,24 @@ NODE_EOF
 
 ARGS=()
 
-# Enable --remote-control by default when interactive OAuth credentials exist and headless token is unset
-if [ "${USE_RC}" -eq 1 ] && [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -f "${CLAUDE_CONFIG_DIR}/.credentials.json" ]; then
+BILLING_MODE="interactive"
+if [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; then
+  case "${ANTHROPIC_BASE_URL}" in
+    *openrouter*|*OpenRouter*) BILLING_MODE="openrouter" ;;
+    *) BILLING_MODE="custom-api" ;;
+  esac
+  # OpenRouter requires ANTHROPIC_API_KEY to be explicitly empty
+  export ANTHROPIC_API_KEY=""
+elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+  BILLING_MODE="anthropic-api"
+elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+  BILLING_MODE="oauth-token"
+fi
+
+echo "[cc-launch] Billing mode: ${BILLING_MODE}${ANTHROPIC_BASE_URL:+ (${ANTHROPIC_BASE_URL})}" >&2
+
+# Enable --remote-control ONLY in interactive claude.ai OAuth mode (never in API/OpenRouter/headless modes)
+if [ "${USE_RC}" -eq 1 ] && [ "${BILLING_MODE}" = "interactive" ] && [ -f "${CLAUDE_CONFIG_DIR}/.credentials.json" ]; then
   ARGS+=(--remote-control)
 fi
 

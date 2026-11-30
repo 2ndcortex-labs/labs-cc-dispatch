@@ -548,17 +548,23 @@ function renderControlPage() {
   const st = readClaudeState();
   const paused = Boolean(st.orchestrationPaused);
   const activity = st.claudeActivity || st.state || 'unknown';
+  const billing = st.billing || { mode: 'interactive', providerHost: 'claude.ai', sessionCostUsd: null };
+  const billingPillText = billing.mode === 'openrouter'
+    ? `🔀 OpenRouter${billing.sessionCostUsd !== null && billing.sessionCostUsd !== undefined ? ` · $${Number(billing.sessionCostUsd).toFixed(2)}` : ''}`
+    : (billing.mode === 'anthropic-api' || billing.mode === 'custom-api'
+        ? `💳 ${billing.mode === 'anthropic-api' ? 'Anthropic API' : billing.providerHost}${billing.sessionCostUsd !== null && billing.sessionCostUsd !== undefined ? ` · $${Number(billing.sessionCostUsd).toFixed(2)}` : ''}`
+        : '🔑 Sub (claude.ai)');
   const badgeClass = paused ? 'badge warn' : 'badge ok';
-  const badgeText = paused ? 'Paused by Human (Barge-In Active)' : 'AG Orchestration Active';
+  const badgeText = paused ? 'Paused by Human (Barge-In Active)' : 'Chauffeur Active';
   const btnClass = paused ? 'btn-resume' : 'btn-pause';
   const btnText = paused
-    ? `Resume AG Orchestration on ${slug}`
-    : `Suspend AG Orchestration on ${slug}`;
+    ? `Resume Chauffeur on ${slug}`
+    : `Pause Chauffeur on ${slug}`;
   const lastSessionId = st.lastSessionId || '';
   const sessionPillText = lastSessionId ? `Session: ${lastSessionId.slice(0, 12)}` : 'Session: none yet';
   const detailLine = paused
-    ? `Suspended${st.pausedReason ? ` (${st.pausedReason})` : ''}${st.pausedAt ? ` since ${st.pausedAt}` : ''}. AG writes to /tmux are locked until resumed.`
-    : `AG can drive this worker normally. Any direct human prompt (Remote Control or /terminal) automatically suspends AG until resumed.`;
+    ? `Suspended${st.pausedReason ? ` (${st.pausedReason})` : ''}${st.pausedAt ? ` since ${st.pausedAt}` : ''}. Chauffeur writes to /tmux are locked until resumed.`
+    : `Chauffeur can drive this worker normally. Any direct human prompt (Remote Control or /terminal) automatically suspends Chauffeur until resumed.`;
   const resumeHintHtml = lastSessionId
     ? `After a restart, run <code>cc-launch</code> (auto-resumes <code>claude --resume ${escapeHtml(lastSessionId)}</code>) or <code>cc-launch --fresh</code> for a new session.`
     : `Run <code>cc-launch</code> in <code>/terminal</code> to start Claude Code (automatically resumes the last session after future restarts).`;
@@ -568,7 +574,7 @@ function renderControlPage() {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(slug)} — Orchestration Control</title>
+  <title>${escapeHtml(slug)} — Chauffeur Control</title>
   <style>
     :root { color-scheme: dark; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0d1117; color: #e6edf3; margin: 0; padding: 32px 16px; display: flex; justify-content: center; }
@@ -601,15 +607,16 @@ function renderControlPage() {
 </head>
 <body>
   <main class="card">
-    <h1>Orchestration Control — ${escapeHtml(slug)}</h1>
+    <h1>Chauffeur Control — ${escapeHtml(slug)}</h1>
     <div class="meta">
       <span class="pill">Worker: ${escapeHtml(slug)}</span>
+      <span id="billing-pill" class="pill">${escapeHtml(billingPillText)}</span>
       <span id="activity-pill" class="pill">Claude: ${escapeHtml(activity)}</span>
       <span id="session-pill" class="pill">${escapeHtml(sessionPillText)}</span>
       <span id="status-badge" class="${badgeClass}">${escapeHtml(badgeText)}</span>
     </div>
     <p id="detail-line">${escapeHtml(detailLine)}</p>
-    <p>In Claude Remote Control or <code>/terminal</code>, you can also send <code>/cc-orchestration-barge</code> or <code>/cc-orchestration-resume</code> directly in chat.</p>
+    <p>In Claude Remote Control or <code>/terminal</code>, you can also send <code>/cc-chauf-barge</code> or <code>/cc-chauf-resume</code> directly in chat.</p>
     <p id="resume-hint">${resumeHintHtml}</p>
     <div class="actions">
       <button id="toggle-btn" class="${btnClass}" data-paused="${paused ? '1' : '0'}">${escapeHtml(btnText)}</button>
@@ -638,17 +645,17 @@ function renderControlPage() {
       toggleBtn.dataset.paused = paused ? '1' : '0';
       toggleBtn.className = paused ? 'btn-resume' : 'btn-pause';
       toggleBtn.textContent = paused
-        ? 'Resume AG Orchestration on ' + slug
-        : 'Suspend AG Orchestration on ' + slug;
+        ? 'Resume Chauffeur on ' + slug
+        : 'Pause Chauffeur on ' + slug;
       badgeEl.className = paused ? 'badge warn' : 'badge ok';
-      badgeEl.textContent = paused ? 'Paused by Human (Barge-In Active)' : 'AG Orchestration Active';
+      badgeEl.textContent = paused ? 'Paused by Human (Barge-In Active)' : 'Chauffeur Active';
       activityEl.textContent = 'Claude: ' + activity;
       if (sessionEl) {
         sessionEl.textContent = sid ? 'Session: ' + sid.slice(0, 12) : 'Session: none yet';
       }
       detailEl.textContent = paused
-        ? 'Suspended' + (st.pausedReason ? ' (' + st.pausedReason + ')' : '') + (st.pausedAt ? ' since ' + st.pausedAt : '') + '. AG writes to /tmux are locked until resumed.'
-        : 'AG can drive this worker normally. Any direct human prompt (Remote Control or /terminal) automatically suspends AG until resumed.';
+        ? 'Suspended' + (st.pausedReason ? ' (' + st.pausedReason + ')' : '') + (st.pausedAt ? ' since ' + st.pausedAt : '') + '. Chauffeur writes to /tmux are locked until resumed.'
+        : 'Chauffeur can drive this worker normally. Any direct human prompt (Remote Control or /terminal) automatically suspends Chauffeur until resumed.';
     }
 
     toggleBtn.addEventListener('click', async () => {
@@ -726,8 +733,8 @@ function handleOrchestrationToggle(req, res, paused) {
       claudeActivity: merged.claudeActivity,
       seq: merged.seq,
       message: paused
-        ? `AG orchestration suspended on worker '${slug}'. AG /tmux writes are now blocked until resumed.`
-        : `AG orchestration resumed on worker '${slug}'. Antigravity can now control this session again.`,
+        ? `Chauffeur suspended on worker '${slug}'. Automated /tmux writes are now blocked until resumed.`
+        : `Chauffeur resumed on worker '${slug}'. Chauffeur can now drive this session again.`,
     }));
   });
 }
@@ -752,7 +759,7 @@ function handleExpectPrompt(req, res) {
       pausedAt: lock.pausedAt,
       pausedReason: lock.pausedReason,
       seq: merged.seq,
-      message: `Orchestration is suspended on worker '${slug}' (human barge-in active${lock.pausedReason ? `: ${lock.pausedReason}` : ''}). Wait for /cc-orchestration-resume or resume via /control.`,
+      message: `Chauffeur is suspended on worker '${slug}' (human barge-in active${lock.pausedReason ? `: ${lock.pausedReason}` : ''}). Wait for /cc-chauf-resume or resume via /control.`,
     }));
   }
 
@@ -1157,7 +1164,7 @@ export const server = http.createServer((req, res) => {
             id: info.id,
             error: {
               code: -32001,
-              message: `ORCHESTRATION_PAUSED: Human barge-in is active on worker '${slug}'${lock.pausedReason ? ` (${lock.pausedReason})` : ''}${lock.pausedAt ? ` since ${lock.pausedAt}` : ''}. Read-only inspection is allowed; wait for /cc-orchestration-resume or resume via /control.`,
+              message: `ORCHESTRATION_PAUSED: Human barge-in is active on worker '${slug}'${lock.pausedReason ? ` (${lock.pausedReason})` : ''}${lock.pausedAt ? ` since ${lock.pausedAt}` : ''}. Read-only inspection is allowed; wait for /cc-chauf-resume or resume via /control.`,
             },
           }));
         }

@@ -115,9 +115,9 @@ Complete both credentials steps **before** launching `claude` so `corhub` Initia
      - Wait for the green banner confirming **`Worker '<project-slug>' now has verified access to <owner>/nexus-<project-slug>`**, then reply **`done`**.
    - Re-run `GET ${WORKER_URL}/github-auth/status` after they say `done` to confirm `"connected": true` before proceeding. *(This writes only to `/workspace/.config/`—`/workspace/corhub/`, `nexus/`, and `.nexus-git/` remain untouched and 100% consistent with `corhub` Launch Checks L1–L8.)*
 
-2. **One-Time Persistent Claude Code Login (Default — Remote Control Ready):**
-   Unless headless `CLAUDE_CODE_OAUTH_TOKEN` was explicitly requested, check via `/files` MCP whether `/workspace/.config/claude/.credentials.json` exists. If not, guide the user:
-   - Open **`https://${WORKER_HOST}/terminal`**, run `claude auth login` → choose **claude.ai** subscription → open the printed OAuth URL in a browser → paste the one-time verification code back into `/terminal`, then reply **`done`**.
+2. **Claude Billing / Auth Mode (Default: Persistent Interactive OAuth):**
+   - **Default (`interactive` — Remote Control Ready):** Check via `/files` MCP whether `/workspace/.config/claude/.credentials.json` exists. If not, guide the user to open **`https://${WORKER_HOST}/terminal`**, run `claude auth login` → choose **claude.ai** subscription → complete the OAuth login, then reply **`done`**.
+   - **Pay-as-you-go API / OpenRouter (`anthropic-api` or `openrouter`):** If the user wants metered API billing (e.g., for recurring/automated workers), skip `claude auth login` and run `./scripts/worker-billing.sh set "${PROJECT_SLUG}" openrouter` (or `anthropic-api`, optionally `--model <id>`). This pulls `SCL_OPENROUTER_API_KEY` / `SCL_ANTHROPIC_API_KEY` from GSM, sets the Railway env vars cleanly, parks any `.credentials.json` on `/workspace`, disables `--remote-control`, and verifies the live billing badge on Dispatch.
 
 3. **Scaffold Worker Chauffeur Docs (when `SCL_CHAUF_DOCS_REPO` is configured):**
    If the org has a `chauf-docs` repo configured in GSM (`SCL_CHAUF_DOCS_REPO`), scaffold starter stubs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, `DECISIONS.md`, `notes/`) so ephemeral Chauffeur shifts can pick up this worker immediately:

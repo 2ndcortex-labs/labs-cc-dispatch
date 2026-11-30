@@ -28,6 +28,7 @@ for script in \
   scripts/chauf-docs.sh \
   scripts/fleet-discover.sh \
   scripts/sync-cc-chauf.sh \
+  scripts/worker-billing.sh \
   scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
@@ -59,6 +60,7 @@ bash -n \
   scripts/chauf-docs.sh \
   scripts/fleet-discover.sh \
   scripts/sync-cc-chauf.sh \
+  scripts/worker-billing.sh \
   scripts/deploy-fleet-dashboard.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
@@ -726,7 +728,7 @@ assert cfg.get("remoteControlAtStartup") is True, "remoteControlAtStartup must d
 assert cfg.get("statusLine", {}).get("command") == "node /app/claude-statusline.mjs", "statusLine collector must be configured"
 for ev in ("UserPromptSubmit", "PreToolUse", "Stop", "PermissionRequest", "Notification"):
     assert ev in cfg.get("hooks", {}), f"missing hook {ev}"
-for skill in ("cc-orchestration-barge", "cc-orchestration-resume"):
+for skill in ("cc-chauf-barge", "cc-chauf-resume"):
     p = os.path.join(cfg_dir, "skills", skill, "SKILL.md")
     assert os.path.isfile(p), f"missing user-level skill {p}"
 PY_EOF
@@ -756,7 +758,7 @@ SCL_CLAUDE_CODE_OAUTH_TOKEN="" \
 rm -rf "${TMP_BOOTSTRAP_HOME}"
 echo "Persistent Claude auth default tests passed!"
 
-echo "15. Testing Auto-Barge, /cc-orchestration-barge & /resume, /control web toggle, and 423 tmux write lock..."
+echo "15. Testing Auto-Barge, /cc-chauf-barge & /cc-chauf-resume, /control web toggle, and 423 tmux write lock..."
 node --input-type=module << 'NODE_EOF'
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -852,8 +854,8 @@ try {
   assert.equal(bargeTurn.state.orchestrationPaused, true);
   assert.equal(bargeTurn.state.pausedReason, 'auto-barge');
   assert.ok(bargeTurn.hookOutput, 'first auto-barge transition must emit hook notice');
-  assert.ok(bargeTurn.hookOutput.systemMessage.includes('AG orchestration suspended'));
-  assert.ok(bargeTurn.hookOutput.hookSpecificOutput.additionalContext.includes('/cc-orchestration-resume'));
+  assert.ok(bargeTurn.hookOutput.systemMessage.includes('Chauffeur suspended'));
+  assert.ok(bargeTurn.hookOutput.hookSpecificOutput.additionalContext.includes('/cc-chauf-resume'));
 
   // 3. Follow-up human message while already paused -> stays paused, NO repeated banner spam
   const followUp = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Also inspect invoice.ts' });
@@ -910,14 +912,14 @@ try {
   assert.equal(swParsed.state, 'paused_by_human');
   assert.equal(tmuxWriteCount, 0);
 
-  // 5. Async /claude-state/wait?mode=resume wakes up immediately on /cc-orchestration-resume
+  // 5. Async /claude-state/wait?mode=resume wakes up immediately on /cc-chauf-resume
   const resumeWait = fetch(`${base}/claude-state/wait?mode=resume&timeout=5`, {
     headers: { Authorization: 'Bearer test-secret-token-12345' },
   }).then((r) => r.json());
   setTimeout(() => {
-    const resTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-orchestration-resume' });
+    const resTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-chauf-resume' });
     assert.equal(resTurn.state.orchestrationPaused, false);
-    assert.ok(resTurn.hookOutput.systemMessage.includes('AG orchestration resumed'));
+    assert.ok(resTurn.hookOutput.systemMessage.includes('Chauffeur resumed'));
   }, 150);
   const resumed = await resumeWait;
   assert.equal(resumed.timedOut, false);
@@ -927,8 +929,9 @@ try {
   const ctrlRes = await fetch(`${base}/control`, { headers: cfHeaders });
   assert.equal(ctrlRes.status, 200);
   const ctrlHtml = await ctrlRes.text();
-  assert.ok(ctrlHtml.includes('Orchestration Control — demo-barge'));
-  assert.ok(ctrlHtml.includes('Suspend AG Orchestration on demo-barge'));
+  assert.ok(ctrlHtml.includes('Chauffeur Control — demo-barge'));
+  assert.ok(ctrlHtml.includes('Pause Chauffeur on demo-barge'));
+  assert.ok(ctrlHtml.includes('/cc-chauf-barge'));
 
   const csrfFail = await fetch(`${base}/orchestration/pause`, { method: 'POST', headers: cfHeaders });
   assert.equal(csrfFail.status, 403);
@@ -952,13 +955,13 @@ try {
   const webResumeJson = await webResume.json();
   assert.equal(webResumeJson.paused, false);
 
-  // 7. Explicit /cc-orchestration-barge with inline instruction
-  const explicitBarge = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-orchestration-barge check auth.ts' });
+  // 7. Explicit /cc-chauf-barge with inline instruction
+  const explicitBarge = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-chauf-barge check auth.ts' });
   assert.equal(explicitBarge.state.orchestrationPaused, true);
   assert.equal(explicitBarge.state.pausedReason, 'slash-command');
   assert.ok(explicitBarge.hookOutput.hookSpecificOutput.additionalContext.includes('addressing the user'));
 
-  console.log('Auto-Barge, /cc-orchestration-barge & /resume, /control, and 423 lock tests passed!');
+  console.log('Auto-Barge, /cc-chauf-barge & /cc-chauf-resume, /control, and 423 lock tests passed!');
 } finally {
   server.close();
   mockTmux.close();
@@ -1873,6 +1876,91 @@ try {
 }
 
 console.log('chauf-docs.sh, fleet-discover.sh, and Dispatch bonus tests passed!');
+NODE_EOF
+
+echo "22. Testing worker billing modes (interactive/anthropic-api/openrouter), OAuth parking, cost capture, & API rationing bypass..."
+TMP_BILL_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_BILL_DIR}"' EXIT
+mkdir -p "${TMP_BILL_DIR}/ws/corhub/nexus" "${TMP_BILL_DIR}/cfg/skills/cc-orchestration-barge"
+printf '{"oauth":"fake"}\n' > "${TMP_BILL_DIR}/cfg/.credentials.json"
+printf '# old\n' > "${TMP_BILL_DIR}/cfg/skills/cc-orchestration-barge/SKILL.md"
+printf '#!/bin/sh\nprintf "ARGS:%%s\\n" "$*"\n' > "${TMP_BILL_DIR}/fake-claude"
+chmod +x "${TMP_BILL_DIR}/fake-claude"
+
+# Extract configure_claude_hooks and verify OpenRouter mode parks .credentials.json, sets remoteControlAtStartup=false, and removes legacy skills
+HOOK_FN_FILE="${TMP_BILL_DIR}/hook-fn.sh"
+awk '/^configure_claude_hooks\(\)/{f=1} f{print} f && /^NODE_EOF$/{seen=1} seen && /^}$/{exit}' templates/railway-worker/entrypoint.sh > "${HOOK_FN_FILE}"
+CLAUDE_CONFIG_DIR="${TMP_BILL_DIR}/cfg" ANTHROPIC_BASE_URL="https://openrouter.ai/api" ANTHROPIC_AUTH_TOKEN="sk-or-test" ANTHROPIC_API_KEY="" \
+  bash -c "source '${HOOK_FN_FILE}'; configure_claude_hooks"
+[ ! -f "${TMP_BILL_DIR}/cfg/.credentials.json" ] || { echo "ERROR: .credentials.json must be parked in OpenRouter mode" >&2; exit 1; }
+[ -f "${TMP_BILL_DIR}/cfg/.credentials.json.paused" ] || { echo "ERROR: .credentials.json.paused missing" >&2; exit 1; }
+[ ! -d "${TMP_BILL_DIR}/cfg/skills/cc-orchestration-barge" ] || { echo "ERROR: legacy skill dir must be removed" >&2; exit 1; }
+[ -f "${TMP_BILL_DIR}/cfg/skills/cc-chauf-barge/SKILL.md" ] && [ -f "${TMP_BILL_DIR}/cfg/skills/cc-chauf-resume/SKILL.md" ]
+
+# Verify cc-launch skips --remote-control in OpenRouter mode even if credentials exist
+OR_LAUNCH="$(WORKSPACE_DIR="${TMP_BILL_DIR}/ws" CLAUDE_CONFIG_DIR="${TMP_BILL_DIR}/cfg" CLAUDE_BIN="${TMP_BILL_DIR}/fake-claude" \
+  ANTHROPIC_BASE_URL="https://openrouter.ai/api" ANTHROPIC_AUTH_TOKEN="sk-or-test" ANTHROPIC_API_KEY="" \
+  ./templates/railway-worker/cc-launch 2>&1)"
+printf '%s' "${OR_LAUNCH}" | grep -Fq "Billing mode: openrouter"
+! printf '%s' "${OR_LAUNCH}" | grep -Fq -- "--remote-control"
+
+# Verify switching back to interactive restores .credentials.json and re-enables remoteControlAtStartup
+CLAUDE_CONFIG_DIR="${TMP_BILL_DIR}/cfg" ANTHROPIC_BASE_URL="" ANTHROPIC_AUTH_TOKEN="" ANTHROPIC_API_KEY="" CLAUDE_CODE_OAUTH_TOKEN="" \
+  bash -c "source '${HOOK_FN_FILE}'; configure_claude_hooks"
+[ -f "${TMP_BILL_DIR}/cfg/.credentials.json" ] || { echo "ERROR: .credentials.json must be restored in interactive mode" >&2; exit 1; }
+[ ! -f "${TMP_BILL_DIR}/cfg/.credentials.json.paused" ]
+
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { detectWorkerBilling, evaluateRationing, readTelemetry } from './templates/railway-worker/orchestration-control.mjs';
+import { processStatusLinePayload } from './templates/railway-worker/claude-statusline.mjs';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-bill-test-'));
+try {
+  const bInt = detectWorkerBilling({}, tmpDir);
+  assert.equal(bInt.mode, 'interactive');
+  assert.equal(bInt.isApiBilled, false);
+
+  const bApi = detectWorkerBilling({ ANTHROPIC_API_KEY: 'sk-ant-test' }, tmpDir);
+  assert.equal(bApi.mode, 'anthropic-api');
+  assert.equal(bApi.isApiBilled, true);
+
+  const bOr = detectWorkerBilling({ ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', ANTHROPIC_AUTH_TOKEN: 'sk-or-test', ANTHROPIC_API_KEY: '' }, tmpDir);
+  assert.equal(bOr.mode, 'openrouter');
+  assert.equal(bOr.isApiBilled, true);
+  assert.equal(bOr.providerHost, 'openrouter.ai');
+
+  // Verify statusLine captures cost.total_cost_usd and prints OR cost
+  const telFile = path.join(tmpDir, 'telemetry.json');
+  process.env.ANTHROPIC_BASE_URL = 'https://openrouter.ai/api';
+  process.env.ANTHROPIC_AUTH_TOKEN = 'sk-or-test';
+  process.env.ANTHROPIC_API_KEY = '';
+  const line = processStatusLinePayload({
+    model: { display_name: 'Claude Sonnet' },
+    context_window: { used_percentage: 22 },
+    cost: { total_cost_usd: 0.42 },
+  }, telFile);
+  assert.ok(line.includes('OR $0.42'), `expected OR $0.42 in '${line}'`);
+  assert.equal(readTelemetry(telFile).claude.sessionCostUsd, 0.42);
+
+  // Verify evaluateRationing bypasses consumer hard_cap / conservation on API-billed workers
+  const rat = evaluateRationing({
+    policy: { priority: 'P3', maxTurnsPerHour: 0, maxTokensPerHour: 0, boostUntil: '' },
+    telemetry: { claude: { planUsage: { fiveHourPct: 99, sevenDayPct: 99 } }, rolling: { turns1h: 50, tokens1h: 0 } },
+    billing: bOr,
+  });
+  assert.equal(rat.planMode, 'api_payg');
+  assert.equal(rat.allowed, true);
+} finally {
+  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.ANTHROPIC_AUTH_TOKEN;
+  delete process.env.ANTHROPIC_API_KEY;
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+console.log('Worker billing modes, OAuth parking, cost capture, and API rationing bypass tests passed!');
 NODE_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

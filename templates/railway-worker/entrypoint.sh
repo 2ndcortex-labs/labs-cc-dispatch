@@ -169,57 +169,84 @@ if (!cfg.statusLine || typeof cfg.statusLine !== 'object') {
   cfg.statusLine = { type: 'command', command: 'node /app/claude-statusline.mjs' };
 }
 
-// Default remoteControlAtStartup: true in persistent interactive auth mode (respects explicit false)
-if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+// Default remoteControlAtStartup: true ONLY in persistent interactive claude.ai OAuth mode
+const hasApiKey = Boolean(String(process.env.ANTHROPIC_API_KEY || '').trim());
+const hasGatewayAuth = Boolean(String(process.env.ANTHROPIC_BASE_URL || '').trim() && String(process.env.ANTHROPIC_AUTH_TOKEN || '').trim());
+const isApiBilled = hasApiKey || hasGatewayAuth;
+if (isApiBilled || process.env.CLAUDE_CODE_OAUTH_TOKEN) {
   cfg.remoteControlAtStartup = false;
 } else if (process.env.CLAUDE_REMOTE_CONTROL === '0') {
   cfg.remoteControlAtStartup = false;
-} else if (cfg.remoteControlAtStartup === undefined) {
+} else {
   cfg.remoteControlAtStartup = true;
 }
 
 fs.writeFileSync(settingsFile, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
 NODE_EOF
 
-  # Install user-level orchestration barge/resume slash-command skills in ${CLAUDE_CONFIG_DIR}/skills/
+  # Park consumer OAuth .credentials.json in API/OpenRouter mode so Claude Code can NEVER
+  # silently fall back to a personal claude.ai subscription; restore it automatically in interactive mode.
+  local is_api_billed=0
+  if [ -n "${ANTHROPIC_API_KEY:-}" ] || { [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; }; then
+    is_api_billed=1
+  fi
+  if [ "${is_api_billed}" -eq 1 ]; then
+    if [ -f "${config_dir}/.credentials.json" ]; then
+      mv -f "${config_dir}/.credentials.json" "${config_dir}/.credentials.json.paused"
+      chmod 600 "${config_dir}/.credentials.json.paused" 2>/dev/null || true
+    fi
+  elif [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    if [ ! -f "${config_dir}/.credentials.json" ] && [ -f "${config_dir}/.credentials.json.paused" ]; then
+      mv -f "${config_dir}/.credentials.json.paused" "${config_dir}/.credentials.json"
+      chmod 600 "${config_dir}/.credentials.json" 2>/dev/null || true
+    fi
+  fi
+
+  # Install user-level Chauffeur barge/resume slash-command skills in ${CLAUDE_CONFIG_DIR}/skills/
   # (strictly outside /workspace/corhub/ so corhub's git worktree stays clean).
-  mkdir -p "${config_dir}/skills/cc-orchestration-barge" "${config_dir}/skills/cc-orchestration-resume"
+  # Cleanly remove any legacy cc-orchestration-{barge,resume} skill folders on persistent volumes.
+  rm -rf "${config_dir}/skills/cc-orchestration-barge" "${config_dir}/skills/cc-orchestration-resume"
+  mkdir -p "${config_dir}/skills/cc-chauf-barge" "${config_dir}/skills/cc-chauf-resume"
 
-  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-orchestration-barge/SKILL.md"
+  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-chauf-barge/SKILL.md"
 ---
-name: cc-orchestration-barge
-description: Suspend Antigravity orchestration so you can steer this Claude Code session manually (from Remote Control or /terminal) without interference.
+name: cc-chauf-barge
+description: Suspend Chauffeur driving so you can steer this Claude Code session manually (from Remote Control or /terminal) without interference.
 ---
 
-The UserPromptSubmit hook has ALREADY activated the Antigravity orchestration suspension lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
+The UserPromptSubmit hook has ALREADY activated the Chauffeur suspension lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
 
-- If the user passed only `/cc-orchestration-barge` with no extra instructions, reply concisely with ONLY:
-  `⏸ AG orchestration suspended — send /cc-orchestration-resume to hand control back.`
-- If the user included an instruction after `/cc-orchestration-barge`, start your reply with that exact one-line banner and then handle their request normally.
+- If the user passed only `/cc-chauf-barge` with no extra instructions, reply concisely with ONLY:
+  `⏸ Chauffeur suspended — send /cc-chauf-resume to hand control back.`
+- If the user included an instruction after `/cc-chauf-barge`, start your reply with that exact one-line banner and then handle their request normally.
 SKILL_EOF
 
-  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-orchestration-resume/SKILL.md"
+  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-chauf-resume/SKILL.md"
 ---
-name: cc-orchestration-resume
-description: Resume Antigravity orchestration after a manual barge-in session.
+name: cc-chauf-resume
+description: Resume Chauffeur driving after a manual barge-in session.
 ---
 
-The UserPromptSubmit hook has ALREADY cleared the Antigravity orchestration suspension lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
+The UserPromptSubmit hook has ALREADY cleared the Chauffeur suspension lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
 
-- If the user passed only `/cc-orchestration-resume`, reply concisely with ONLY:
-  `▶ AG orchestration resumed — Antigravity can now control this session again.`
-- If the user included a note after `/cc-orchestration-resume`, start your reply with that exact one-line banner and acknowledge their note briefly.
+- If the user passed only `/cc-chauf-resume`, reply concisely with ONLY:
+  `▶ Chauffeur resumed — Chauffeur can now drive this session again.`
+- If the user included a note after `/cc-chauf-resume`, start your reply with that exact one-line banner and acknowledge their note briefly.
 SKILL_EOF
 }
 
 configure_claude_hooks
 
-if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-  echo "[entrypoint] Claude auth mode: headless CLAUDE_CODE_OAUTH_TOKEN is set (Remote Control unavailable while set)."
+if [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; then
+  echo "[entrypoint] Claude billing mode: gateway/OpenRouter (${ANTHROPIC_BASE_URL}; Remote Control disabled; consumer OAuth parked)."
+elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+  echo "[entrypoint] Claude billing mode: Anthropic API key (pay-as-you-go; Remote Control disabled; consumer OAuth parked)."
+elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+  echo "[entrypoint] Claude billing mode: headless CLAUDE_CODE_OAUTH_TOKEN (Remote Control unavailable while set)."
 elif [ -f "${CLAUDE_CONFIG_DIR}/.credentials.json" ]; then
-  echo "[entrypoint] Claude auth mode: persistent interactive OAuth found in ${CLAUDE_CONFIG_DIR} (Remote Control ready)."
+  echo "[entrypoint] Claude billing mode: interactive claude.ai OAuth found in ${CLAUDE_CONFIG_DIR} (Remote Control ready)."
 else
-  echo "[entrypoint] Claude auth mode: persistent interactive OAuth (${CLAUDE_CONFIG_DIR}, Remote Control ready). Run 'claude auth login' once in /terminal to sign in."
+  echo "[entrypoint] Claude billing mode: interactive claude.ai OAuth (${CLAUDE_CONFIG_DIR}, Remote Control ready). Run 'claude auth login' once in /terminal to sign in."
 fi
 
 # ---------------------------------------------------------------------------

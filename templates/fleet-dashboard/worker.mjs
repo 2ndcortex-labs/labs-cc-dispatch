@@ -331,6 +331,16 @@ export async function probeWorker(tunnel, env) {
   const docsBase = chaufDocsRepo ? `https://github.com/${chaufDocsRepo}/tree/main/workers/${encodeURIComponent(tunnel.slug)}` : '';
   const docsBlobBase = chaufDocsRepo ? `https://github.com/${chaufDocsRepo}/blob/main/workers/${encodeURIComponent(tunnel.slug)}` : '';
 
+  const billing = orchData?.billing || {
+    mode: 'interactive',
+    isApiBilled: false,
+    providerHost: 'claude.ai',
+    defaultModel: '',
+    sessionCostUsd: null,
+    credentialsPresent: false,
+    credentialsParked: false,
+  };
+
   return {
     slug: tunnel.slug,
     tunnelName: tunnel.tunnelName,
@@ -345,6 +355,7 @@ export async function probeWorker(tunnel, env) {
     lastSessionId: orchData?.lastSessionId || '',
     promptMessage: orchData?.promptMessage || '',
     operatorFeedback,
+    billing,
     policy,
     rationing,
     telemetry,
@@ -1330,7 +1341,7 @@ function renderDashboardHtml(env) {
       if (w.claudeActivity === 'working') {
         return { cardCls: 'state-working', dotCls: 'green pulse', badgeCls: 'ok', badgeText: 'Claude Working' };
       }
-      return { cardCls: 'state-idle', dotCls: 'blue', badgeCls: 'blue', badgeText: 'AG Active · ' + (w.claudeActivity || 'idle') };
+      return { cardCls: 'state-idle', dotCls: 'blue', badgeCls: 'blue', badgeText: 'Chauffeur Ready · ' + (w.claudeActivity || 'idle') };
     }
 
     function renderWorkers(data) {
@@ -1489,8 +1500,21 @@ function renderDashboardHtml(env) {
           ? '<div class="ticker">' + (tickerRows || '<div class="tick-empty">No recent back-and-forth turns yet</div>') + '</div>'
           : '';
 
-        // Secondary pills (Chauffeur identity + Session + GitHub + quick docs jump)
+        // Secondary pills (Billing mode + Chauffeur identity + Session + GitHub + quick docs jump)
         const metaPills = [];
+        const bil = w.billing || { mode: 'interactive', isApiBilled: false, providerHost: 'claude.ai', sessionCostUsd: null };
+        if (w.fullStatusAvailable) {
+          const costStr = (bil.sessionCostUsd !== null && bil.sessionCostUsd !== undefined)
+            ? ' · $' + Number(bil.sessionCostUsd).toFixed(2)
+            : '';
+          if (bil.mode === 'openrouter') {
+            metaPills.push('<span class="badge ok" title="Pay-as-you-go via OpenRouter (' + esc(bil.providerHost || 'openrouter.ai') + (bil.defaultModel ? ' · ' + bil.defaultModel : '') + ')">🔀 OpenRouter' + esc(costStr) + '</span>');
+          } else if (bil.mode === 'anthropic-api' || bil.mode === 'custom-api') {
+            metaPills.push('<span class="badge blue" title="Pay-as-you-go API (' + esc(bil.providerHost || 'api.anthropic.com') + ')">💳 ' + (bil.mode === 'anthropic-api' ? 'Anthropic API' : esc(bil.providerHost || 'Custom API')) + esc(costStr) + '</span>');
+          } else {
+            metaPills.push('<span class="pill" title="Interactive claude.ai subscription OAuth">🔑 Sub (claude.ai)</span>');
+          }
+        }
         const chaufIdentity = orch.name || ob.latestProgress?.author || ob.activeOrder?.claimed_by || '';
         if (chaufIdentity) {
           const isCodexId = /codex/i.test(chaufIdentity);
@@ -1512,8 +1536,8 @@ function renderDashboardHtml(env) {
 
         const quickToggle = (w.online && w.fullStatusAvailable)
           ? (w.orchestrationPaused
-              ? '<button type="button" class="resume" data-toggle="resume" data-slug="' + esc(w.slug) + '">▶ Resume AG</button>'
-              : '<button type="button" class="pause" data-toggle="pause" data-slug="' + esc(w.slug) + '">⏸ Pause AG</button>')
+              ? '<button type="button" class="resume" data-toggle="resume" data-slug="' + esc(w.slug) + '">▶ Resume Chauffeur</button>'
+              : '<button type="button" class="pause" data-toggle="pause" data-slug="' + esc(w.slug) + '">⏸ Pause Chauffeur</button>')
           : '';
 
         // Stale / Orphaned Order alert strip

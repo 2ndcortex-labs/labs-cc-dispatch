@@ -7,7 +7,7 @@
  * Responsibilities:
  *  1. Atomically updates /tmp/claude-state.json so gateway.mjs serves deterministic
  *     GET /claude-state and GET /claude-state/wait.
- *  2. Handles /cc-orchestration-barge, /cc-orchestration-resume, and automatic
+ *  2. Handles /cc-chauf-barge, /cc-chauf-resume, and automatic
  *     human barge-in detection on UserPromptSubmit (via single-use AG prompt tickets).
  *  3. Records lightweight live telemetry in ${CLAUDE_CONFIG_DIR}/telemetry.json:
  *     live PreToolUse activity, model/effort, per-turn token usage, context fill %,
@@ -43,8 +43,8 @@ import {
 export const DEFAULT_STATE_FILE = getClaudeStateFile();
 const MAX_MESSAGE_CHARS = 16384;
 
-const BARGE_BANNER = '⏸ AG orchestration suspended — send /cc-orchestration-resume to hand control back.';
-const RESUME_BANNER = '▶ AG orchestration resumed — Antigravity can now control this session again.';
+const BARGE_BANNER = '⏸ Chauffeur suspended — send /cc-chauf-resume to hand control back.';
+const RESUME_BANNER = '▶ Chauffeur resumed — Chauffeur can now drive this session again.';
 
 function extractTextFromContent(content) {
   if (typeof content === 'string') return content;
@@ -250,32 +250,32 @@ export function processHookPayload(payload, options = {}) {
           promptSender = 'human';
           setOrchestrationPaused(true, {
             reason: 'slash-command',
-            source: '/cc-orchestration-barge',
+            source: '/cc-chauf-barge',
             syncState: false,
             lockFile,
             feedbackFile,
           });
-          promptMessage = 'AG orchestration suspended (/cc-orchestration-barge)';
+          promptMessage = 'Chauffeur suspended (/cc-chauf-barge)';
           hookOutput = buildHookNotice(
             BARGE_BANNER,
             slash.remainder
-              ? `Antigravity orchestration lock is ALREADY active (set by the hook; do not run shell commands to toggle it). Begin your reply with this exact single line before addressing the user's request: "${BARGE_BANNER}"`
-              : `Antigravity orchestration lock is ALREADY active (set by the hook; do not run shell commands). Reply concisely with ONLY this line: "${BARGE_BANNER}"`
+              ? `Chauffeur suspension lock is ALREADY active (set by the hook; do not run shell commands to toggle it). Begin your reply with this exact single line before addressing the user's request: "${BARGE_BANNER}"`
+              : `Chauffeur suspension lock is ALREADY active (set by the hook; do not run shell commands). Reply concisely with ONLY this line: "${BARGE_BANNER}"`
           );
         } else if (slash?.command === 'resume') {
           promptSender = 'human';
           setOrchestrationPaused(false, {
-            source: '/cc-orchestration-resume',
+            source: '/cc-chauf-resume',
             syncState: false,
             lockFile,
             feedbackFile,
           });
-          promptMessage = 'AG orchestration resumed (/cc-orchestration-resume)';
+          promptMessage = 'Chauffeur resumed (/cc-chauf-resume)';
           hookOutput = buildHookNotice(
             RESUME_BANNER,
             slash.remainder
-              ? `Antigravity orchestration lock has ALREADY been cleared (by the hook; do not run shell commands to toggle it). Begin your reply with this exact single line before addressing the user's note: "${RESUME_BANNER}"`
-              : `Antigravity orchestration lock has ALREADY been cleared (by the hook; do not run shell commands). Reply concisely with ONLY this line: "${RESUME_BANNER}"`
+              ? `Chauffeur suspension lock has ALREADY been cleared (by the hook; do not run shell commands to toggle it). Begin your reply with this exact single line before addressing the user's note: "${RESUME_BANNER}"`
+              : `Chauffeur suspension lock has ALREADY been cleared (by the hook; do not run shell commands). Reply concisely with ONLY this line: "${RESUME_BANNER}"`
           );
         } else if (autoBargeEnabled) {
           const matchedTicket = consumeAgPromptTicket(promptText, ticketFile);
@@ -288,11 +288,11 @@ export function processHookPayload(payload, options = {}) {
               lockFile,
               feedbackFile,
             });
-            promptMessage = 'AG orchestration suspended (human auto-barge)';
+            promptMessage = 'Chauffeur suspended (human auto-barge)';
             if (res.changed) {
               hookOutput = buildHookNotice(
                 BARGE_BANNER,
-                `Notice: Antigravity orchestration was just auto-suspended because the human barged in directly. The lock is ALREADY active (do not run shell commands to pause it). Begin your reply with this exact single line on its own line before answering the user: "${BARGE_BANNER}"`
+                `Notice: Chauffeur was just auto-suspended because the human barged in directly. The lock is ALREADY active (do not run shell commands to pause it). Begin your reply with this exact single line on its own line before answering the user: "${BARGE_BANNER}"`
               );
             }
           }

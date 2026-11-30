@@ -52,11 +52,11 @@ The CC session agent must **never** know you are an AI agent acting on the Opera
 
 ## 4. Barge Operations & Operator Feedback
 
-The human Operator can grab the wheel directly in CC at any moment (via web terminal, Claude Remote Control, `/control`, or `/cc-orchestration-barge`).
+The human Operator can grab the wheel directly in CC at any moment (via web terminal, Claude Remote Control, `/control`, or `/cc-chauf-barge`).
 
 - **Auto-Barge (`human_barged` / HTTP `423 Locked` / `send-and-wait.sh` exit `42`):** Any human input into CC immediately locks automated `/tmux` writes.
 - **Stand down immediately:** If a worker is barged or returns `423` / exit `42`, **stop all CC writes immediately**. Never retry in a loop, attempt to bypass the lock, or self-resume control.
-- **Wait for explicit hand-back:** Do not resume driving CC until the Operator explicitly releases the barge (via `/control` or `/cc-orchestration-resume`) and/or confirms hand-back.
+- **Wait for explicit hand-back:** Do not resume driving CC until the Operator explicitly releases the barge (via `/control` or `/cc-chauf-resume`) and/or confirms hand-back.
 - **Re-sync after a barge:** Before sending your first message after control returns, inspect recent CC state/output to absorb everything the human Operator changed or decided during the barge — then record any new rulings in `DECISIONS.md`.
 - **Operator Feedback Pause:** When you hit an ambiguity, risk, or judgment call requiring a human ruling (per `shared/PLAYBOOK.md` / `PLAYBOOK_local.md`), pause the worker via `./scripts/request-feedback.sh` and update `HANDOFF.md`.
 

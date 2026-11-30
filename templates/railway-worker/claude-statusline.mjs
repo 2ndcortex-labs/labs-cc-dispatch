@@ -11,7 +11,7 @@
  */
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { getTelemetryFile, updateTelemetry } from './orchestration-control.mjs';
+import { detectWorkerBilling, getTelemetryFile, updateTelemetry } from './orchestration-control.mjs';
 
 function normalizeResetIso(raw) {
   if (raw === null || raw === undefined || raw === '') return '';
@@ -44,6 +44,11 @@ export function processStatusLinePayload(payload, telemetryFile = getTelemetryFi
   const fiveReset = normalizeResetIso(payload?.rate_limits?.five_hour?.resets_at);
   const sevenPct = toFinitePct(payload?.rate_limits?.seven_day?.used_percentage);
   const sevenReset = normalizeResetIso(payload?.rate_limits?.seven_day?.resets_at);
+  const rawCost = payload?.cost?.total_cost_usd;
+  const sessionCostUsd = (rawCost !== null && rawCost !== undefined && rawCost !== '' && Number.isFinite(Number(rawCost)))
+    ? Math.max(0, Math.round(Number(rawCost) * 10000) / 10000)
+    : null;
+  const billing = detectWorkerBilling();
   const nowIso = new Date().toISOString();
 
   updateTelemetry((t) => {
@@ -52,6 +57,9 @@ export function processStatusLinePayload(payload, telemetryFile = getTelemetryFi
     }
     if (ctxPct !== null) {
       t.claude.contextPct = Math.round(ctxPct);
+    }
+    if (sessionCostUsd !== null) {
+      t.claude.sessionCostUsd = sessionCostUsd;
     }
     if (fivePct !== null || sevenPct !== null || fiveReset || sevenReset) {
       if (fivePct !== null) t.claude.planUsage.fiveHourPct = fivePct;
@@ -65,12 +73,19 @@ export function processStatusLinePayload(payload, telemetryFile = getTelemetryFi
 
   const parts = [];
   if (process.env.PROJECT_SLUG) parts.push(process.env.PROJECT_SLUG);
+  if (billing.mode === 'openrouter') {
+    parts.push(sessionCostUsd !== null ? `OR $${sessionCostUsd.toFixed(2)}` : 'OR');
+  } else if (billing.mode === 'anthropic-api' || billing.mode === 'custom-api') {
+    parts.push(sessionCostUsd !== null ? `API $${sessionCostUsd.toFixed(2)}` : 'API');
+  }
   if (modelName) parts.push(modelName);
   if (ctxPct !== null) parts.push(`ctx ${Math.round(ctxPct)}%`);
-  const limits = [];
-  if (fivePct !== null) limits.push(`5h ${Math.round(fivePct)}%`);
-  if (sevenPct !== null) limits.push(`7d ${Math.round(sevenPct)}%`);
-  if (limits.length) parts.push(limits.join(' · '));
+  if (!billing.isApiBilled) {
+    const limits = [];
+    if (fivePct !== null) limits.push(`5h ${Math.round(fivePct)}%`);
+    if (sevenPct !== null) limits.push(`7d ${Math.round(sevenPct)}%`);
+    if (limits.length) parts.push(limits.join(' · '));
+  }
   return parts.join(' | ');
 }
 

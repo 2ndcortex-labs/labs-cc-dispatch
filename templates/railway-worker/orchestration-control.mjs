@@ -17,6 +17,52 @@ function getDefaultConfigDir() {
     || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'claude');
 }
 
+export function detectWorkerBilling(env = process.env, configDir = getDefaultConfigDir()) {
+  const baseUrl = String(env.ANTHROPIC_BASE_URL || '').trim();
+  const authToken = String(env.ANTHROPIC_AUTH_TOKEN || '').trim();
+  const apiKey = String(env.ANTHROPIC_API_KEY || '').trim();
+  const oauthToken = String(env.CLAUDE_CODE_OAUTH_TOKEN || '').trim();
+  const defaultModel = String(
+    env.ANTHROPIC_DEFAULT_SONNET_MODEL
+    || env.ANTHROPIC_MODEL
+    || env.ANTHROPIC_DEFAULT_OPUS_MODEL
+    || ''
+  ).trim();
+
+  let providerHost = 'claude.ai';
+  if (baseUrl) {
+    try {
+      providerHost = new URL(baseUrl).host || baseUrl;
+    } catch {
+      providerHost = baseUrl;
+    }
+  }
+
+  let mode = 'interactive';
+  if (baseUrl && authToken) {
+    mode = /openrouter/i.test(baseUrl) ? 'openrouter' : 'custom-api';
+  } else if (apiKey) {
+    mode = 'anthropic-api';
+    providerHost = baseUrl ? providerHost : 'api.anthropic.com';
+  } else if (oauthToken) {
+    mode = 'oauth-token';
+    providerHost = 'claude.ai';
+  }
+
+  const isApiBilled = mode === 'openrouter' || mode === 'anthropic-api' || mode === 'custom-api';
+  const credentialsPresent = fs.existsSync(path.join(configDir, '.credentials.json'));
+  const credentialsParked = fs.existsSync(path.join(configDir, '.credentials.json.paused'));
+
+  return {
+    mode,
+    isApiBilled,
+    providerHost,
+    defaultModel,
+    credentialsPresent,
+    credentialsParked,
+  };
+}
+
 export function getClaudeStateFile() {
   return process.env.CLAUDE_STATE_FILE || '/tmp/claude-state.json';
 }
@@ -185,6 +231,7 @@ function emptyTelemetry() {
         cacheCreation: 0,
         total: 0,
       },
+      sessionCostUsd: null,
       planUsage: emptyPlanUsage(),
     },
     turnHistory: [],
@@ -345,10 +392,16 @@ export function writeRationPolicy(updates = {}, policyFile = getRationPolicyFile
   return next;
 }
 
-export function evaluateRationing({ policy = readRationPolicy(), telemetry = summarizeTelemetry(), nowMs = Date.now() } = {}) {
+export function evaluateRationing({
+  policy = readRationPolicy(),
+  telemetry = summarizeTelemetry(),
+  billing = detectWorkerBilling(),
+  nowMs = Date.now(),
+} = {}) {
   const prio = VALID_PRIORITIES.has(policy?.priority) ? policy.priority : 'P2';
   const plan = telemetry?.claude?.planUsage || emptyPlanUsage();
   const roll = telemetry?.rolling || { turns1h: 0, tokens1h: 0 };
+  const isApiBilled = Boolean(billing?.isApiBilled);
 
   const fiveHourPct = Number.isFinite(Number(plan.fiveHourPct)) && plan.fiveHourPct !== null ? Number(plan.fiveHourPct) : null;
   const sevenDayPct = Number.isFinite(Number(plan.sevenDayPct)) && plan.sevenDayPct !== null ? Number(plan.sevenDayPct) : null;
@@ -357,7 +410,7 @@ export function evaluateRationing({ policy = readRationPolicy(), telemetry = sum
 
   let weeklyPace = null;
   let hoursUntilSevenDayReset = null;
-  if (sevenDayPct !== null && Number.isFinite(sevenResetMs) && sevenResetMs > nowMs) {
+  if (!isApiBilled && sevenDayPct !== null && Number.isFinite(sevenResetMs) && sevenResetMs > nowMs) {
     hoursUntilSevenDayReset = Math.max(0, (sevenResetMs - nowMs) / 3_600_000);
     const elapsedHours = Math.max(0, Math.min(168, 168 - hoursUntilSevenDayReset));
     const expectedPct = Math.round((elapsedHours / 168) * 1000) / 10;
@@ -370,26 +423,30 @@ export function evaluateRationing({ policy = readRationPolicy(), telemetry = sum
     };
   }
 
-  let planMode = 'normal';
-  if ((fiveHourPct !== null && fiveHourPct >= 95) || (sevenDayPct !== null && sevenDayPct >= 97)) {
-    planMode = 'hard_cap';
-  } else if (
-    hoursUntilSevenDayReset !== null
-    && hoursUntilSevenDayReset <= 24
-    && sevenDayPct !== null
-    && sevenDayPct < 85
-    && (fiveHourPct === null || fiveHourPct < 88)
-  ) {
-    planMode = 'sprint';
-  } else if (
-    (fiveHourPct !== null && fiveHourPct >= 80)
-    || (weeklyPace && weeklyPace.deltaPct >= 15)
-  ) {
-    planMode = 'conserve';
+  let planMode = isApiBilled ? 'api_payg' : 'normal';
+  if (!isApiBilled) {
+    if ((fiveHourPct !== null && fiveHourPct >= 95) || (sevenDayPct !== null && sevenDayPct >= 97)) {
+      planMode = 'hard_cap';
+    } else if (
+      hoursUntilSevenDayReset !== null
+      && hoursUntilSevenDayReset <= 24
+      && sevenDayPct !== null
+      && sevenDayPct < 85
+      && (fiveHourPct === null || fiveHourPct < 88)
+    ) {
+      planMode = 'sprint';
+    } else if (
+      (fiveHourPct !== null && fiveHourPct >= 80)
+      || (weeklyPace && weeklyPace.deltaPct >= 15)
+    ) {
+      planMode = 'conserve';
+    }
   }
 
   const defaultTurns = { P0: 0, P1: 40, P2: 20, P3: 8 };
-  let effectiveMaxTurnsPerHour = policy.maxTurnsPerHour > 0 ? policy.maxTurnsPerHour : defaultTurns[prio];
+  let effectiveMaxTurnsPerHour = isApiBilled
+    ? (policy.maxTurnsPerHour > 0 ? policy.maxTurnsPerHour : 0)
+    : (policy.maxTurnsPerHour > 0 ? policy.maxTurnsPerHour : defaultTurns[prio]);
   const effectiveMaxTokensPerHour = policy.maxTokensPerHour > 0 ? policy.maxTokensPerHour : 0;
 
   let effectiveCooldownSec = 0;
@@ -610,7 +667,11 @@ export function readMergedClaudeState(
   const feedback = readOperatorFeedback(feedbackFile);
   const telemetry = summarizeTelemetry(readTelemetry(telemetryFile));
   const policy = readRationPolicy(policyFile);
-  const rationing = evaluateRationing({ policy, telemetry });
+  const billing = {
+    ...detectWorkerBilling(),
+    sessionCostUsd: telemetry?.claude?.sessionCostUsd ?? null,
+  };
+  const rationing = evaluateRationing({ policy, telemetry, billing });
 
   const claudeActivity = st.claudeActivity
     || (st.state === 'paused_by_human' || st.state === 'waiting_operator' ? 'idle' : st.state || 'unknown');
@@ -637,6 +698,7 @@ export function readMergedClaudeState(
     pausedSource: lock.pausedSource,
     resumedAt: lock.resumedAt,
     operatorFeedback: feedback,
+    billing,
     policy,
     rationing,
     telemetry,
@@ -695,8 +757,8 @@ export function setOrchestrationPaused(
       pausedSource: nextLock.pausedSource,
       resumedAt: nextLock.resumedAt,
       promptMessage: paused
-        ? `AG orchestration suspended (${nextLock.pausedReason || 'human-barge'})`
-        : 'AG orchestration resumed',
+        ? `Chauffeur suspended (${nextLock.pausedReason || 'human-barge'})`
+        : 'Chauffeur resumed',
     };
     writeAtomicJson(stateFile, nextState);
   }
@@ -758,11 +820,11 @@ export function consumeAgPromptTicket(promptText, ticketFile = getAgTicketFile()
 
 export function parseOrchestrationSlashCommand(promptText = '') {
   const trimmed = String(promptText || '').trim();
-  const bargeMatch = trimmed.match(/^\/cc-orchestration-barge(?:\s+([\s\S]*))?$/i);
+  const bargeMatch = trimmed.match(/^\/cc-chauf-barge(?:\s+([\s\S]*))?$/i);
   if (bargeMatch) {
     return { command: 'barge', remainder: (bargeMatch[1] || '').trim() };
   }
-  const resumeMatch = trimmed.match(/^\/cc-orchestration-resume(?:\s+([\s\S]*))?$/i);
+  const resumeMatch = trimmed.match(/^\/cc-chauf-resume(?:\s+([\s\S]*))?$/i);
   if (resumeMatch) {
     return { command: 'resume', remainder: (resumeMatch[1] || '').trim() };
   }
