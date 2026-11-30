@@ -1963,4 +1963,221 @@ try {
 console.log('Worker billing modes, OAuth parking, cost capture, and API rationing bypass tests passed!');
 NODE_EOF
 
+echo "23. Verifying context-aware /terminal status bar, auto-launch, safety guards, and ?raw=1 escape hatch..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-term-test-'));
+const claudeDir = path.join(tmpDir, 'claude');
+const wsDir = path.join(tmpDir, 'ws');
+fs.mkdirSync(claudeDir, { recursive: true });
+fs.mkdirSync(path.join(wsDir, 'corhub/nexus'), { recursive: true });
+fs.writeFileSync(path.join(wsDir, 'corhub/nexus/.gitkeep'), '');
+
+const tmuxLogFile = path.join(tmpDir, 'tmux.log');
+const scenarioFile = path.join(tmpDir, 'scenario.json');
+const mockTmux = path.join(tmpDir, 'mock-tmux');
+const mockPs = path.join(tmpDir, 'mock-ps');
+
+fs.writeFileSync(mockTmux, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const scenario = JSON.parse(fs.readFileSync(${JSON.stringify(scenarioFile)}, 'utf8'));
+if (args[0] === 'list-panes') {
+  if (!scenario.paneLine) process.exit(1);
+  process.stdout.write(scenario.paneLine + '\\n');
+  process.exit(0);
+}
+if (args[0] === 'capture-pane') {
+  process.stdout.write((scenario.capture || '') + '\\n');
+  process.exit(0);
+}
+if (args[0] === 'send-keys') {
+  fs.appendFileSync(${JSON.stringify(tmuxLogFile)}, JSON.stringify(args) + '\\n');
+  process.exit(0);
+}
+process.exit(0);
+`, { mode: 0o755 });
+
+fs.writeFileSync(mockPs, `#!/usr/bin/env node
+const fs = require('node:fs');
+const scenario = JSON.parse(fs.readFileSync(${JSON.stringify(scenarioFile)}, 'utf8'));
+process.stdout.write((scenario.psOut || '') + '\\n');
+process.exit(0);
+`, { mode: 0o755 });
+
+// Mock ttyd backend
+const mockTtyd = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end('RAW_TTYD_OK:' + req.url);
+});
+await new Promise((resolve) => mockTtyd.listen(0, '127.0.0.1', resolve));
+const ttydPort = mockTtyd.address().port;
+
+process.env.MCP_BEARER_TOKEN = 'term-test-token';
+process.env.PROJECT_SLUG = 'term-demo';
+process.env.CLAUDE_CONFIG_DIR = claudeDir;
+process.env.WORKSPACE_DIR = wsDir;
+process.env.TMUX_BIN = mockTmux;
+process.env.PS_BIN = mockPs;
+process.env.TTYD_PORT = String(ttydPort);
+process.env.TERMINAL_AUTOLAUNCH_DEBOUNCE_MS = '60000';
+process.env.GH_BIN = '/bin/false';
+
+const gwMod = await import('./templates/railway-worker/gateway.mjs?termtest=' + Date.now());
+const gwServer = gwMod.server;
+await new Promise((resolve) => gwServer.listen(0, '127.0.0.1', resolve));
+const gwPort = gwServer.address().port;
+const baseUrl = `http://127.0.0.1:${gwPort}`;
+const authHeaders = { 'CF-Access-Jwt-Assertion': 'test-jwt' };
+
+function readTmuxLog() {
+  if (!fs.existsSync(tmuxLogFile)) return [];
+  return fs.readFileSync(tmuxLogFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+}
+function clearTmuxLog() {
+  if (fs.existsSync(tmuxLogFile)) fs.unlinkSync(tmuxLogFile);
+}
+
+try {
+  // Case 1: Idle shell + interactive authenticated + lastSessionId -> GET /terminal auto-sends cc-launch (auto-resumes!)
+  fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{}');
+  fs.writeFileSync(path.join(claudeDir, 'last-session.json'), JSON.stringify({ sessionId: 'sess-abc-123' }));
+  fs.writeFileSync(scenarioFile, JSON.stringify({
+    paneLine: '%0|1|bash|/workspace/corhub/nexus|100',
+    capture: 'root@box:/workspace/corhub/nexus# ',
+    psOut: '100 1 bash /bin/bash',
+  }));
+  clearTmuxLog();
+  gwMod.resetAutoLaunchDebounce();
+
+  const termRes = await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
+  assert.equal(termRes.status, 200);
+  const termHtml = await termRes.text();
+  assert.ok(termHtml.includes('id="bar"'), 'wrapper should render status bar');
+  assert.ok(termHtml.includes('src="/terminal/?embed=1"'), 'wrapper should embed raw ttyd');
+  assert.ok(termHtml.includes('href="/terminal/?raw=1"'), 'wrapper should include Raw escape hatch link');
+  assert.ok(termHtml.includes('Auto-resuming last Claude session'), 'wrapper should announce auto-resume');
+
+  // Verify embedded client JS parses cleanly with zero syntax errors
+  const scriptMatch = termHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'terminal wrapper should contain inline script');
+  new Function(scriptMatch[1]);
+
+  const log1 = readTmuxLog();
+  assert.equal(log1.length, 2, 'expected send-keys -l + Enter');
+  assert.equal(log1[0][log1[0].length - 1], 'cc-launch');
+  assert.equal(log1[1][log1[1].length - 1], 'Enter');
+
+  // Case 2: Debounce prevents double-send on immediate refresh
+  clearTmuxLog();
+  const termRes2 = await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
+  assert.equal(termRes2.status, 200);
+  assert.equal(readTmuxLog().length, 0, 'debounce should prevent double-sending cc-launch');
+
+  // Case 3: Idle shell + interactive unauthenticated -> sends claude auth login && cc-launch
+  fs.unlinkSync(path.join(claudeDir, '.credentials.json'));
+  clearTmuxLog();
+  gwMod.resetAutoLaunchDebounce();
+  const termResLogin = await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
+  assert.equal(termResLogin.status, 200);
+  const logLogin = readTmuxLog();
+  assert.equal(logLogin.length, 2);
+  assert.equal(logLogin[0][logLogin[0].length - 1], 'claude auth login && cc-launch');
+
+  // Case 4: Idle shell + OpenRouter API mode (no .credentials.json) -> sends cc-launch (NOT auth login)
+  process.env.ANTHROPIC_BASE_URL = 'https://openrouter.ai/api';
+  process.env.ANTHROPIC_AUTH_TOKEN = 'sk-or-test';
+  clearTmuxLog();
+  gwMod.resetAutoLaunchDebounce();
+  await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
+  const logOr = readTmuxLog();
+  assert.equal(logOr.length, 2);
+  assert.equal(logOr[0][logOr[0].length - 1], 'cc-launch');
+  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.ANTHROPIC_AUTH_TOKEN;
+
+  // Case 5: Partial half-typed input on shell prompt -> auto-launch backs off
+  fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{}');
+  fs.writeFileSync(scenarioFile, JSON.stringify({
+    paneLine: '%0|1|bash|/workspace/corhub/nexus|100',
+    capture: 'root@box:/workspace/corhub/nexus# git st',
+    psOut: '100 1 bash /bin/bash',
+  }));
+  clearTmuxLog();
+  gwMod.resetAutoLaunchDebounce();
+  await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
+  assert.equal(readTmuxLog().length, 0, 'partial input must block auto-launch');
+
+  // Case 6: Claude already running (child process) -> auto-launch sends NOTHING and POST /terminal/launch returns 409
+  fs.writeFileSync(scenarioFile, JSON.stringify({
+    paneLine: '%0|1|node|/workspace/corhub/nexus|100',
+    capture: 'Claude Code >',
+    psOut: '100 1 bash /bin/bash\n200 100 node node /usr/local/bin/claude --remote-control',
+  }));
+  clearTmuxLog();
+  gwMod.resetAutoLaunchDebounce();
+  await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
+  assert.equal(readTmuxLog().length, 0, 'running Claude must never receive auto-launch keys');
+
+  const stRes = await fetch(`${baseUrl}/terminal/status`, { headers: authHeaders });
+  assert.equal(stRes.status, 200);
+  const stData = await stRes.json();
+  assert.equal(stData.terminal.paneStatus, 'claude_running');
+  assert.equal(stData.lastSessionId, 'sess-abc-123');
+
+  const conflictRes = await fetch(`${baseUrl}/terminal/launch`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ mode: 'auto' }),
+  });
+  assert.equal(conflictRes.status, 409, 'launching while Claude is running should return 409');
+
+  // Case 7: ?raw=1 escape hatch skips wrapper AND skips auto-launch
+  fs.writeFileSync(scenarioFile, JSON.stringify({
+    paneLine: '%0|1|bash|/workspace/corhub/nexus|100',
+    capture: 'root@box:/workspace/corhub/nexus# ',
+    psOut: '100 1 bash /bin/bash',
+  }));
+  clearTmuxLog();
+  gwMod.resetAutoLaunchDebounce();
+  const rawRedirect = await fetch(`${baseUrl}/terminal?raw=1`, { headers: authHeaders, redirect: 'manual' });
+  assert.equal(rawRedirect.status, 302);
+  assert.equal(rawRedirect.headers.get('location'), '/terminal/?raw=1');
+  assert.equal(readTmuxLog().length, 0, '?raw=1 redirect must not auto-launch');
+
+  const rawRes = await fetch(`${baseUrl}/terminal/?raw=1`, { headers: authHeaders });
+  assert.equal(rawRes.status, 200);
+  assert.equal(await rawRes.text(), 'RAW_TTYD_OK:/terminal/');
+  assert.equal(readTmuxLog().length, 0, '/terminal/?raw=1 must not auto-launch');
+
+  // Case 8: POST /terminal/launch CSRF guard + fresh mode
+  const noCsrf = await fetch(`${baseUrl}/terminal/launch`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'fresh' }),
+  });
+  assert.equal(noCsrf.status, 403, 'browser POST /terminal/launch must require X-Requested-With: fetch');
+
+  const freshRes = await fetch(`${baseUrl}/terminal/launch`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ mode: 'fresh' }),
+  });
+  assert.equal(freshRes.status, 200);
+  const freshLog = readTmuxLog();
+  assert.equal(freshLog.length, 2);
+  assert.equal(freshLog[0][freshLog[0].length - 1], 'cc-launch --fresh');
+} finally {
+  await new Promise((resolve) => gwServer.close(resolve));
+  await new Promise((resolve) => mockTtyd.close(resolve));
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+console.log('Context-aware /terminal status bar, auto-launch, safety guards, and ?raw=1 tests passed!');
+NODE_EOF
+
 echo "VALIDATION PASSED SUCCESSFULLY."

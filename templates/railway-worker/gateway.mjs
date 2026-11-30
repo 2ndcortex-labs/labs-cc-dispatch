@@ -936,6 +936,873 @@ function handleFeedbackReply(req, res) {
   });
 }
 
+const SHELL_PROCESS_NAMES = new Set(['bash', 'sh', 'zsh', 'dash', 'ash', '-bash', '-sh', '-zsh']);
+let lastAutoLaunchAtMs = 0;
+
+export function resetAutoLaunchDebounce() {
+  lastAutoLaunchAtMs = 0;
+}
+
+function listProcessDescendants(rootPid) {
+  const pidNum = Number.parseInt(String(rootPid || ''), 10);
+  if (!Number.isFinite(pidNum) || pidNum <= 0) return [];
+  const psBin = process.env.PS_BIN || 'ps';
+  const psRes = spawnSync(psBin, ['-eo', 'pid=,ppid=,comm=,args='], { encoding: 'utf8', timeout: 2000 });
+  if (psRes.error || psRes.status !== 0 || !psRes.stdout) return [];
+
+  const byParent = new Map();
+  for (const rawLine of psRes.stdout.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = line.match(/^(\d+)\s+(\d+)\s+(\S+)(?:\s+(.*))?$/);
+    if (!match) continue;
+    const entry = {
+      pid: Number.parseInt(match[1], 10),
+      ppid: Number.parseInt(match[2], 10),
+      comm: match[3] || '',
+      args: match[4] || match[3] || '',
+    };
+    if (!byParent.has(entry.ppid)) byParent.set(entry.ppid, []);
+    byParent.get(entry.ppid).push(entry);
+  }
+
+  const descendants = [];
+  const queue = [pidNum];
+  const seen = new Set([pidNum]);
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    const children = byParent.get(cur) || [];
+    for (const child of children) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      descendants.push(child);
+      queue.push(child.pid);
+    }
+  }
+  return descendants;
+}
+
+function isNexusInitialized() {
+  const workspaceDir = process.env.WORKSPACE_DIR || '/workspace';
+  const nexusDir = path.join(workspaceDir, 'corhub/nexus');
+  try {
+    if (!fs.existsSync(nexusDir)) return false;
+    const entries = fs.readdirSync(nexusDir).filter((name) => name !== '.gitkeep');
+    return entries.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function inspectTerminalPane() {
+  const tmuxBin = process.env.TMUX_BIN || 'tmux';
+  const session = process.env.TMUX_SESSION || 'claude-work';
+  const listRes = spawnSync(
+    tmuxBin,
+    ['list-panes', '-t', session, '-F', '#{pane_id}|#{pane_active}|#{pane_current_command}|#{pane_current_path}|#{pane_pid}'],
+    { encoding: 'utf8', timeout: 2000 }
+  );
+
+  if (listRes.error || listRes.status !== 0 || !listRes.stdout.trim()) {
+    return {
+      ok: false,
+      session,
+      paneId: '',
+      paneStatus: listRes.error ? 'unavailable' : 'no_session',
+      currentCommand: '',
+      foregroundCommand: '',
+      currentPath: '',
+      panePid: null,
+      hasPartialInput: false,
+      nexusInitialized: isNexusInitialized(),
+    };
+  }
+
+  const panes = listRes.stdout
+    .trim()
+    .split('\n')
+    .map((line) => line.split('|'))
+    .filter((parts) => parts.length >= 5)
+    .map(([paneId, active, cmd, cwd, pid]) => ({
+      paneId: paneId || '',
+      active: active === '1',
+      currentCommand: (cmd || '').trim(),
+      currentPath: (cwd || '').trim(),
+      panePid: Number.parseInt(pid || '', 10) || null,
+    }));
+
+  const pane = panes.find((p) => p.active) || panes[0];
+  if (!pane) {
+    return {
+      ok: false,
+      session,
+      paneId: '',
+      paneStatus: 'no_session',
+      currentCommand: '',
+      foregroundCommand: '',
+      currentPath: '',
+      panePid: null,
+      hasPartialInput: false,
+      nexusInitialized: isNexusInitialized(),
+    };
+  }
+
+  const descendants = pane.panePid ? listProcessDescendants(pane.panePid) : [];
+  const cmdLower = pane.currentCommand.toLowerCase();
+  const claudeDescendant = descendants.find((p) => (
+    /(?:^|\/)claude(?:\s|$)/i.test(p.args)
+    || /(?:^|\/)cc-launch(?:\s|$)/i.test(p.args)
+    || /@anthropic-ai\/claude-code/i.test(p.args)
+    || p.comm.toLowerCase() === 'claude'
+  ));
+  const isClaudeRunning = cmdLower === 'claude' || Boolean(claudeDescendant);
+  const isShell = SHELL_PROCESS_NAMES.has(cmdLower);
+
+  let paneStatus = 'busy';
+  let foregroundCommand = pane.currentCommand;
+  if (isClaudeRunning) {
+    paneStatus = 'claude_running';
+    foregroundCommand = 'claude';
+  } else if (isShell && descendants.length === 0) {
+    paneStatus = 'shell_idle';
+    foregroundCommand = pane.currentCommand;
+  } else if (descendants.length > 0) {
+    foregroundCommand = descendants[descendants.length - 1].comm || pane.currentCommand;
+  }
+
+  let hasPartialInput = false;
+  if (paneStatus === 'shell_idle') {
+    const capRes = spawnSync(tmuxBin, ['capture-pane', '-t', pane.paneId || session, '-p', '-S', '-6'], {
+      encoding: 'utf8',
+      timeout: 2000,
+    });
+    if (!capRes.error && capRes.status === 0 && capRes.stdout) {
+      const lines = capRes.stdout
+        .split('\n')
+        .map((l) => l.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').trimEnd())
+        .filter((l) => l.trim().length > 0);
+      const lastLine = lines.length > 0 ? lines[lines.length - 1] : '';
+      if (lastLine && !/[#$%>]\s*$/.test(lastLine)) {
+        hasPartialInput = true;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    session,
+    paneId: pane.paneId,
+    paneStatus,
+    currentCommand: pane.currentCommand,
+    foregroundCommand,
+    currentPath: pane.currentPath,
+    panePid: pane.panePid,
+    hasPartialInput,
+    nexusInitialized: isNexusInitialized(),
+  };
+}
+
+export function maybeLaunchClaudeInTerminal({ mode = 'auto', trigger = 'auto-open' } = {}) {
+  const pane = inspectTerminalPane();
+  if (!pane.ok || pane.paneStatus !== 'shell_idle') {
+    return {
+      launched: false,
+      reason: pane.paneStatus || 'unavailable',
+      action: '',
+      command: '',
+      terminal: pane,
+    };
+  }
+
+  if (trigger === 'auto-open' && pane.hasPartialInput) {
+    return {
+      launched: false,
+      reason: 'partial_input',
+      action: '',
+      command: '',
+      terminal: pane,
+    };
+  }
+
+  const debounceMs = Number.parseInt(process.env.TERMINAL_AUTOLAUNCH_DEBOUNCE_MS || '8000', 10);
+  const now = Date.now();
+  if (trigger === 'auto-open' && Number.isFinite(debounceMs) && debounceMs > 0 && (now - lastAutoLaunchAtMs) < debounceMs) {
+    return {
+      launched: false,
+      reason: 'debounced',
+      action: '',
+      command: '',
+      terminal: pane,
+    };
+  }
+
+  const st = readClaudeState();
+  const billing = st.billing || { mode: 'interactive', isApiBilled: false, credentialsPresent: false };
+  const lastSessionId = String(st.lastSessionId || '').trim();
+  const needsInteractiveLogin = billing.mode === 'interactive' && !billing.credentialsPresent;
+
+  let command = 'cc-launch';
+  let action = lastSessionId ? 'resume' : 'launch';
+  if (mode === 'login' || (mode === 'auto' && needsInteractiveLogin)) {
+    command = 'claude auth login && cc-launch';
+    action = 'login-and-launch';
+  } else if (mode === 'fresh') {
+    command = 'cc-launch --fresh';
+    action = 'fresh';
+  }
+
+  const tmuxBin = process.env.TMUX_BIN || 'tmux';
+  const targetPane = pane.paneId || pane.session;
+  const sendText = spawnSync(tmuxBin, ['send-keys', '-t', targetPane, '-l', command], { encoding: 'utf8', timeout: 2000 });
+  const sendEnter = sendText.status === 0
+    ? spawnSync(tmuxBin, ['send-keys', '-t', targetPane, 'Enter'], { encoding: 'utf8', timeout: 2000 })
+    : sendText;
+
+  if (sendText.error || sendText.status !== 0 || sendEnter.error || sendEnter.status !== 0) {
+    return {
+      launched: false,
+      reason: 'tmux_send_failed',
+      action,
+      command,
+      terminal: pane,
+    };
+  }
+
+  if (trigger === 'auto-open') {
+    lastAutoLaunchAtMs = now;
+  }
+
+  return {
+    launched: true,
+    reason: 'sent',
+    action,
+    command,
+    lastSessionId,
+    terminal: { ...pane, paneStatus: 'launching' },
+  };
+}
+
+function handleTerminalLaunch(req, res) {
+  if (!isValidToken(req) && (req.headers['x-requested-with'] || '').toLowerCase() !== 'fetch') {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Missing X-Requested-With: fetch header' }));
+  }
+
+  readJsonBody(req, res, 4096, (parsed) => {
+    const rawMode = typeof parsed.mode === 'string' ? parsed.mode.trim() : 'auto';
+    const mode = rawMode === 'fresh' || rawMode === 'login' ? rawMode : 'auto';
+    const result = maybeLaunchClaudeInTerminal({ mode, trigger: 'manual-button' });
+    if (!result.launched) {
+      const slug = process.env.PROJECT_SLUG || 'claude-worker';
+      const status = result.reason === 'claude_running' || result.reason === 'busy' ? 409 : 500;
+      const msg = result.reason === 'claude_running'
+        ? `Claude Code is already running on '${slug}'.`
+        : (result.reason === 'busy'
+            ? `Another command (${result.terminal?.foregroundCommand || 'process'}) is running in the shell on '${slug}'.`
+            : `Unable to launch Claude on '${slug}' (${result.reason}).`);
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: msg, ...result }));
+    }
+
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      ok: true,
+      message: result.action === 'login-and-launch'
+        ? 'Started Claude login + launch in terminal.'
+        : (result.action === 'resume'
+            ? 'Resuming last Claude Code session via cc-launch.'
+            : (result.action === 'fresh'
+                ? 'Starting fresh Claude Code session via cc-launch --fresh.'
+                : 'Launching Claude Code via cc-launch.')),
+      ...result,
+    }));
+  });
+}
+
+function renderTerminalWrapperPage(initialLaunch = null) {
+  const slug = process.env.PROJECT_SLUG || 'claude-worker';
+  const initialNotice = initialLaunch?.launched
+    ? (initialLaunch.action === 'login-and-launch'
+        ? 'Auto-starting Claude login & launch…'
+        : (initialLaunch.action === 'resume'
+            ? 'Auto-resuming last Claude session…'
+            : 'Auto-launching Claude Code…'))
+    : '';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(slug)} — Terminal</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1117;
+      color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+    #bar {
+      min-height: 36px;
+      padding: 4px 10px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    #bar.collapsed { display: none; }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .slug {
+      font-weight: 700;
+      color: #f0f6fc;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+      background: #6e7681;
+    }
+    .dot.green { background: #3fb950; box-shadow: 0 0 7px #3fb950aa; animation: pulseDot 1.7s ease-in-out infinite; }
+    .dot.blue { background: #58a6ff; }
+    .dot.purple { background: #bc8cff; box-shadow: 0 0 7px #bc8cffaa; }
+    .dot.amber { background: #e3b341; box-shadow: 0 0 7px #e3b341aa; animation: pulseDot 1.7s ease-in-out infinite; }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #21262d;
+      border: 1px solid #30363d;
+      color: #c9d1d9;
+      font-size: 11px;
+      white-space: nowrap;
+      text-decoration: none;
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pill.ok { background: #23863626; border-color: #2ea043; color: #7ee787; }
+    .pill.blue { background: #1f6feb26; border-color: #1f6feb; color: #79c0ff; }
+    .pill.warn { background: #d299222e; border-color: #d29922; color: #e3b341; }
+    .pill.err { background: #da36332e; border-color: #f85149; color: #ff7b72; }
+    .pill.purple { background: #8957e52e; border-color: #8957e5; color: #d2a8ff; }
+    .pill.hidden { display: none; }
+    a.pill:hover { filter: brightness(1.15); }
+    button.btn, a.btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid #30363d;
+      background: #21262d;
+      color: #e6edf3;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      line-height: 1.3;
+    }
+    button.btn:hover, a.btn:hover { background: #30363d; }
+    button.btn.primary { background: #238636; border-color: #2ea043; color: #fff; }
+    button.btn.primary:hover { background: #2ea043; }
+    button.btn.pause { background: #b6232426; border-color: #f85149; color: #ff7b72; }
+    button.btn.pause:hover { background: #b623244d; }
+    button.btn.resume { background: #23863626; border-color: #2ea043; color: #7ee787; }
+    button.btn.resume:hover { background: #2386364d; }
+    button.btn.subtle, a.btn.subtle { background: transparent; color: #8b949e; border-color: #30363d; }
+    button.btn.subtle:hover, a.btn.subtle:hover { color: #e6edf3; background: #21262d; }
+    button.btn:disabled { opacity: 0.55; cursor: wait; }
+    .hidden { display: none !important; }
+    #feedback-strip {
+      display: none;
+      padding: 6px 10px;
+      background: #2a2110;
+      border-bottom: 1px solid #d29922;
+      color: #f2cc60;
+      font-size: 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    #feedback-strip.open { display: flex; }
+    #feedback-form {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 220px;
+      max-width: 520px;
+    }
+    #feedback-input {
+      flex: 1;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid #d2992288;
+      background: #0d1117;
+      color: #e6edf3;
+      font-size: 12px;
+    }
+    #term-frame {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #000;
+      display: block;
+    }
+    #expand-pill {
+      position: fixed;
+      top: 6px;
+      right: 10px;
+      z-index: 20;
+      display: none;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #161b22e6;
+      border: 1px solid #30363d;
+      color: #c9d1d9;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(4px);
+    }
+    #expand-pill.visible { display: inline-flex; align-items: center; gap: 5px; }
+    #expand-pill:hover { background: #21262d; color: #fff; }
+  </style>
+</head>
+<body>
+  <header id="bar">
+    <div class="group">
+      <span class="slug"><span id="state-dot" class="dot"></span><span id="slug-label">${escapeHtml(slug)}</span></span>
+      <span id="state-pill" class="pill">Connecting…</span>
+      <span id="billing-pill" class="pill hidden"></span>
+      <span id="model-pill" class="pill hidden"></span>
+      <span id="quota-pill" class="pill hidden"></span>
+      <span id="tool-pill" class="pill hidden"></span>
+      <a id="gh-pill" class="pill hidden" href="/github-auth" target="_blank" rel="noopener noreferrer"></a>
+      <span id="notice-pill" class="pill blue${initialNotice ? '' : ' hidden'}">${escapeHtml(initialNotice)}</span>
+    </div>
+    <div class="group">
+      <button id="launch-primary-btn" class="btn primary hidden" type="button">▶ Launch Claude</button>
+      <button id="launch-fresh-btn" class="btn hidden" type="button" title="Start a brand-new Claude session (ignores last session)">✨ Fresh</button>
+      <button id="pickup-btn" class="btn hidden" type="button" title="Copy Pick up command for cc-chauf">📋 Pickup</button>
+      <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0">⏸ Pause</button>
+      <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer">Control</a>
+      <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer">Dispatch</a>
+      <a class="btn subtle" href="/terminal/?raw=1" title="Open raw ttyd without status bar or auto-launch">Raw</a>
+      <button id="collapse-btn" class="btn subtle" type="button" title="Collapse status bar">▴</button>
+    </div>
+  </header>
+  <div id="feedback-strip">
+    <span id="feedback-question">⚠ Chauffeur needs input</span>
+    <form id="feedback-form">
+      <input id="feedback-input" type="text" placeholder="Type reply for Chauffeur…" autocomplete="off" />
+      <button id="feedback-send-btn" class="btn primary" type="submit">Send</button>
+      <button id="feedback-approve-btn" class="btn" type="button">✓ Approve</button>
+    </form>
+  </div>
+  <button id="expand-pill" type="button" title="Show terminal status bar">▾ ${escapeHtml(slug)}</button>
+  <iframe id="term-frame" src="/terminal/?embed=1" title="${escapeHtml(slug)} terminal"></iframe>
+  <script>
+    const SLUG = ${JSON.stringify(slug)};
+    const barEl = document.getElementById('bar');
+    const expandPill = document.getElementById('expand-pill');
+    const collapseBtn = document.getElementById('collapse-btn');
+    const frameEl = document.getElementById('term-frame');
+    const stateDotEl = document.getElementById('state-dot');
+    const statePillEl = document.getElementById('state-pill');
+    const billingPillEl = document.getElementById('billing-pill');
+    const modelPillEl = document.getElementById('model-pill');
+    const quotaPillEl = document.getElementById('quota-pill');
+    const toolPillEl = document.getElementById('tool-pill');
+    const ghPillEl = document.getElementById('gh-pill');
+    const noticePillEl = document.getElementById('notice-pill');
+    const launchPrimaryBtn = document.getElementById('launch-primary-btn');
+    const launchFreshBtn = document.getElementById('launch-fresh-btn');
+    const pickupBtn = document.getElementById('pickup-btn');
+    const toggleChaufBtn = document.getElementById('toggle-chauf-btn');
+    const dispatchLinkEl = document.getElementById('dispatch-link');
+    const feedbackStripEl = document.getElementById('feedback-strip');
+    const feedbackQuestionEl = document.getElementById('feedback-question');
+    const feedbackFormEl = document.getElementById('feedback-form');
+    const feedbackInputEl = document.getElementById('feedback-input');
+    const feedbackApproveBtn = document.getElementById('feedback-approve-btn');
+
+    let latestStatus = null;
+    let noticeTimer = null;
+
+    function focusTerminal() {
+      try {
+        if (frameEl && frameEl.contentWindow) frameEl.contentWindow.focus();
+      } catch {}
+    }
+
+    frameEl.addEventListener('load', () => {
+      setTimeout(focusTerminal, 120);
+    });
+
+    (function initDispatchLink() {
+      const host = window.location.hostname || '';
+      const dotIdx = host.indexOf('.');
+      if (dotIdx > 0 && host.indexOf('.', dotIdx + 1) > 0) {
+        dispatchLinkEl.href = window.location.protocol + '//cc-dispatch.' + host.slice(dotIdx + 1);
+      } else {
+        dispatchLinkEl.classList.add('hidden');
+      }
+    })();
+
+    function showNotice(text, cls = 'blue', durationMs = 5500) {
+      if (noticeTimer) clearTimeout(noticeTimer);
+      if (!text) {
+        noticePillEl.className = 'pill hidden';
+        noticePillEl.textContent = '';
+        return;
+      }
+      noticePillEl.className = 'pill ' + cls;
+      noticePillEl.textContent = text;
+      noticeTimer = setTimeout(() => {
+        noticePillEl.className = 'pill hidden';
+      }, durationMs);
+    }
+
+    if (noticePillEl.textContent.trim()) {
+      noticeTimer = setTimeout(() => { noticePillEl.className = 'pill hidden'; }, 6000);
+    }
+
+    function fmtElapsed(iso) {
+      if (!iso) return '';
+      const ms = Date.now() - Date.parse(iso);
+      if (!Number.isFinite(ms) || ms < 0) return '';
+      const sec = Math.floor(ms / 1000);
+      if (sec < 60) return sec + 's';
+      const min = Math.floor(sec / 60);
+      if (min < 60) return min + 'm ' + (sec % 60) + 's';
+      return Math.floor(min / 60) + 'h ' + (min % 60) + 'm';
+    }
+
+    function shortModel(name) {
+      const s = String(name || '').trim();
+      if (!s) return '';
+      return s.replace(new RegExp('^anthropic/', 'i'), '').replace(new RegExp('^claude-', 'i'), '');
+    }
+
+    function applyStatus(st) {
+      latestStatus = st;
+      const term = st.terminal || {};
+      const paneStatus = term.paneStatus || 'unknown';
+      const paused = Boolean(st.orchestrationPaused);
+      const feedback = st.operatorFeedback || {};
+      const activity = st.claudeActivity || st.state || 'unknown';
+      const billing = st.billing || { mode: 'interactive', isApiBilled: false, credentialsPresent: false, providerHost: 'claude.ai', sessionCostUsd: null };
+      const tel = st.telemetry || {};
+      const claudeTel = tel.claude || {};
+      const planUsage = claudeTel.planUsage || {};
+      const gh = st.github || {};
+      const lastSid = String(st.lastSessionId || '').trim();
+
+      // 1. Live state dot + pill
+      let dotCls = 'dot';
+      let pillCls = 'pill';
+      let label = 'Unknown';
+      if (feedback.waiting) {
+        dotCls = 'dot amber';
+        pillCls = 'pill warn';
+        label = '⚠ Needs Input';
+      } else if (paused) {
+        dotCls = 'dot purple';
+        pillCls = 'pill purple';
+        label = '⏸ Chauffeur Paused';
+      } else if (paneStatus === 'claude_running') {
+        if (activity === 'working') {
+          dotCls = 'dot green';
+          pillCls = 'pill ok';
+          const elapsed = fmtElapsed(claudeTel.lastTurnStartedAt || st.updatedAt);
+          label = 'Working' + (elapsed ? ' ' + elapsed : '');
+        } else {
+          dotCls = 'dot blue';
+          pillCls = 'pill blue';
+          label = 'Claude Idle';
+        }
+      } else if (paneStatus === 'shell_idle') {
+        dotCls = 'dot';
+        pillCls = 'pill';
+        label = (billing.mode === 'interactive' && !billing.credentialsPresent)
+          ? '⚠ Shell Idle · Login Needed'
+          : '○ Shell Idle';
+      } else if (paneStatus === 'busy') {
+        dotCls = 'dot amber';
+        pillCls = 'pill warn';
+        label = '⚙ Running: ' + (term.foregroundCommand || term.currentCommand || 'cmd');
+      } else if (paneStatus === 'no_session') {
+        dotCls = 'dot';
+        pillCls = 'pill err';
+        label = 'No tmux session';
+      }
+      stateDotEl.className = dotCls;
+      statePillEl.className = pillCls;
+      statePillEl.textContent = label;
+
+      // 2. Billing & Spend pill
+      const costSuffix = (billing.sessionCostUsd !== null && billing.sessionCostUsd !== undefined && Number.isFinite(Number(billing.sessionCostUsd)))
+        ? ' · $' + Number(billing.sessionCostUsd).toFixed(2)
+        : '';
+      if (billing.mode === 'openrouter') {
+        billingPillEl.className = 'pill purple';
+        billingPillEl.textContent = '🔀 OpenRouter' + costSuffix;
+      } else if (billing.mode === 'anthropic-api' || billing.mode === 'custom-api') {
+        billingPillEl.className = 'pill warn';
+        billingPillEl.textContent = '💳 ' + (billing.mode === 'anthropic-api' ? 'Anthropic API' : (billing.providerHost || 'API')) + costSuffix;
+      } else {
+        billingPillEl.className = 'pill blue';
+        billingPillEl.textContent = '🔑 Sub (claude.ai)';
+      }
+
+      // 3. Model + Context %
+      const modelLabel = shortModel(claudeTel.model || billing.defaultModel);
+      const ctxPct = Number(claudeTel.contextPct || 0);
+      if (modelLabel || ctxPct > 0) {
+        const parts = [];
+        if (modelLabel) parts.push(modelLabel);
+        if (ctxPct > 0) parts.push('Ctx ' + ctxPct + '%');
+        modelPillEl.textContent = parts.join(' · ');
+        modelPillEl.className = 'pill' + (ctxPct >= 85 ? ' err' : (ctxPct >= 70 ? ' warn' : ''));
+      } else {
+        modelPillEl.className = 'pill hidden';
+      }
+
+      // 4. Plan Usage (interactive mode only)
+      const has5h = planUsage.fiveHourPct !== null && planUsage.fiveHourPct !== undefined;
+      const has7d = planUsage.sevenDayPct !== null && planUsage.sevenDayPct !== undefined;
+      if (!billing.isApiBilled && (has5h || has7d)) {
+        const qParts = [];
+        if (has5h) qParts.push('5h ' + Math.round(Number(planUsage.fiveHourPct)) + '%');
+        if (has7d) qParts.push('7d ' + Math.round(Number(planUsage.sevenDayPct)) + '%');
+        const maxPct = Math.max(has5h ? Number(planUsage.fiveHourPct) : 0, has7d ? Number(planUsage.sevenDayPct) : 0);
+        quotaPillEl.textContent = qParts.join(' · ');
+        quotaPillEl.className = 'pill' + (maxPct >= 85 ? ' err' : (maxPct >= 70 ? ' warn' : ''));
+      } else {
+        quotaPillEl.className = 'pill hidden';
+      }
+
+      // 5. Current tool snippet when Claude is actively working
+      if (paneStatus === 'claude_running' && activity === 'working' && claudeTel.currentTool) {
+        const target = claudeTel.currentToolTarget ? ': ' + claudeTel.currentToolTarget : '';
+        toolPillEl.textContent = '⚙ ' + claudeTel.currentTool + target;
+        toolPillEl.className = 'pill ok';
+      } else {
+        toolPillEl.className = 'pill hidden';
+      }
+
+      // 6. GitHub auth badge
+      if (gh && typeof gh.connected === 'boolean') {
+        ghPillEl.textContent = gh.connected ? ('GH ✓' + (gh.account ? ' ' + gh.account : '')) : 'GH ⚠';
+        ghPillEl.className = 'pill ' + (gh.connected ? 'ok' : 'warn');
+        ghPillEl.title = gh.connected ? 'GitHub repo access active' : 'Click to connect GitHub repo access';
+      }
+
+      // 7. Context-aware launch vs pickup buttons
+      if (paneStatus === 'shell_idle') {
+        launchPrimaryBtn.classList.remove('hidden');
+        if (billing.mode === 'interactive' && !billing.credentialsPresent) {
+          launchPrimaryBtn.textContent = '🔑 Login & Launch';
+          launchPrimaryBtn.dataset.launchMode = 'login';
+          launchFreshBtn.classList.add('hidden');
+        } else {
+          launchPrimaryBtn.textContent = lastSid ? '▶ Resume Claude' : '▶ Launch Claude';
+          launchPrimaryBtn.dataset.launchMode = 'auto';
+          if (lastSid) {
+            launchFreshBtn.classList.remove('hidden');
+          } else {
+            launchFreshBtn.classList.add('hidden');
+          }
+        }
+        pickupBtn.classList.add('hidden');
+      } else if (paneStatus === 'claude_running') {
+        launchPrimaryBtn.classList.add('hidden');
+        launchFreshBtn.classList.add('hidden');
+        pickupBtn.classList.remove('hidden');
+      } else {
+        launchPrimaryBtn.classList.add('hidden');
+        launchFreshBtn.classList.add('hidden');
+        pickupBtn.classList.add('hidden');
+      }
+
+      // 8. Chauffeur Pause / Resume toggle
+      toggleChaufBtn.dataset.paused = paused ? '1' : '0';
+      toggleChaufBtn.className = paused ? 'btn resume' : 'btn pause';
+      toggleChaufBtn.textContent = paused ? '▶ Resume' : '⏸ Pause';
+      toggleChaufBtn.title = paused ? 'Resume Chauffeur driving' : 'Pause Chauffeur driving (barge in)';
+
+      // 9. Operator feedback strip (only if Chauffeur is waiting on human input)
+      if (feedback.waiting) {
+        feedbackQuestionEl.textContent = '⚠ Chauffeur asks: ' + (feedback.question || 'Input needed');
+        feedbackStripEl.classList.add('open');
+      } else {
+        feedbackStripEl.classList.remove('open');
+      }
+    }
+
+    async function pollStatus() {
+      try {
+        const res = await fetch('/terminal/status', { headers: { 'X-Requested-With': 'fetch' } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.ok) applyStatus(data);
+      } catch {}
+    }
+
+    async function triggerLaunch(mode) {
+      launchPrimaryBtn.disabled = true;
+      launchFreshBtn.disabled = true;
+      try {
+        const res = await fetch('/terminal/launch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+          body: JSON.stringify({ mode }),
+        });
+        const data = await res.json().catch(() => ({ ok: false, error: 'Launch failed' }));
+        if (res.ok && data.ok) {
+          showNotice(data.message || 'Launched Claude Code.', 'ok', 5000);
+        } else {
+          showNotice(data.error || 'Could not launch Claude.', 'warn', 5000);
+        }
+      } catch (err) {
+        showNotice('Launch error: ' + (err && err.message ? err.message : err), 'err', 5000);
+      } finally {
+        launchPrimaryBtn.disabled = false;
+        launchFreshBtn.disabled = false;
+        setTimeout(pollStatus, 800);
+        focusTerminal();
+      }
+    }
+
+    launchPrimaryBtn.addEventListener('click', () => {
+      triggerLaunch(launchPrimaryBtn.dataset.launchMode || 'auto');
+    });
+    launchFreshBtn.addEventListener('click', () => {
+      triggerLaunch('fresh');
+    });
+
+    pickupBtn.addEventListener('click', async () => {
+      const prompt = 'Pick up ' + SLUG;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(prompt);
+          showNotice('Copied "' + prompt + '"', 'ok', 2500);
+        } else {
+          showNotice(prompt, 'blue', 4000);
+        }
+      } catch {
+        showNotice(prompt, 'blue', 4000);
+      }
+      focusTerminal();
+    });
+
+    toggleChaufBtn.addEventListener('click', async () => {
+      const paused = toggleChaufBtn.dataset.paused === '1';
+      toggleChaufBtn.disabled = true;
+      try {
+        const res = await fetch(paused ? '/orchestration/resume' : '/orchestration/pause', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+          body: JSON.stringify({ source: 'terminal-bar' }),
+        });
+        const data = await res.json().catch(() => ({ ok: false }));
+        if (res.ok && data.ok) {
+          showNotice(data.paused ? '⏸ Chauffeur paused' : '▶ Chauffeur resumed', data.paused ? 'purple' : 'ok', 3500);
+        }
+      } finally {
+        toggleChaufBtn.disabled = false;
+        pollStatus();
+        focusTerminal();
+      }
+    });
+
+    async function sendFeedback(payload) {
+      const res = await fetch('/orchestration/feedback-reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify({ ...payload, repliedBy: 'terminal-bar' }),
+      });
+      if (res.ok) {
+        feedbackInputEl.value = '';
+        showNotice('Reply sent to Chauffeur', 'ok', 3500);
+        pollStatus();
+        focusTerminal();
+      }
+    }
+
+    feedbackFormEl.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const reply = feedbackInputEl.value.trim();
+      if (!reply) return;
+      sendFeedback({ reply });
+    });
+    feedbackApproveBtn.addEventListener('click', () => {
+      sendFeedback({ approve: true });
+    });
+
+    collapseBtn.addEventListener('click', () => {
+      barEl.classList.add('collapsed');
+      expandPill.classList.add('visible');
+      focusTerminal();
+    });
+    expandPill.addEventListener('click', () => {
+      barEl.classList.remove('collapsed');
+      expandPill.classList.remove('visible');
+      focusTerminal();
+    });
+
+    setInterval(() => {
+      if (latestStatus && latestStatus.terminal && latestStatus.terminal.paneStatus === 'claude_running' && latestStatus.claudeActivity === 'working' && !latestStatus.orchestrationPaused && !(latestStatus.operatorFeedback && latestStatus.operatorFeedback.waiting)) {
+        const claudeTel = (latestStatus.telemetry && latestStatus.telemetry.claude) || {};
+        const elapsed = fmtElapsed(claudeTel.lastTurnStartedAt || latestStatus.updatedAt);
+        statePillEl.textContent = 'Working' + (elapsed ? ' ' + elapsed : '');
+      }
+    }, 1000);
+
+    pollStatus();
+    setInterval(pollStatus, 5000);
+  </script>
+</body>
+</html>`;
+}
+
 function inspectTmuxJsonRpc(bodyText) {
   try {
     const parsed = JSON.parse(bodyText);
@@ -1122,6 +1989,43 @@ export const server = http.createServer((req, res) => {
   }
   if (req.method === 'POST' && urlObj.pathname === '/github-auth') {
     return handleGitHubAuthPost(req, res);
+  }
+  if (req.method === 'GET' && urlObj.pathname === '/terminal/status') {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({
+      ok: true,
+      worker: slug,
+      terminal: inspectTerminalPane(),
+      github: getGitHubStatusSummary(),
+      ...readClaudeState(),
+    }));
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/terminal/launch') {
+    return handleTerminalLaunch(req, res);
+  }
+  if (req.method === 'GET' && (urlObj.pathname === '/terminal' || urlObj.pathname === '/terminal/')) {
+    const isRaw = urlObj.searchParams.get('raw') === '1';
+    const isEmbed = urlObj.searchParams.get('embed') === '1';
+    const ttydPort = Number(process.env.TTYD_PORT || 7681);
+    if (isRaw) {
+      if (urlObj.pathname === '/terminal') {
+        res.writeHead(302, { Location: '/terminal/?raw=1', 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return proxyRequest(req, res, { port: ttydPort, path: '/terminal/' });
+    }
+    if (isEmbed) {
+      return proxyRequest(req, res, { port: ttydPort, path: '/terminal/' });
+    }
+    const autoLaunch = maybeLaunchClaudeInTerminal({ mode: 'auto', trigger: 'auto-open' });
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Frame-Options': 'SAMEORIGIN',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(renderTerminalWrapperPage(autoLaunch));
   }
 
   const target = resolveTarget(req.url);
