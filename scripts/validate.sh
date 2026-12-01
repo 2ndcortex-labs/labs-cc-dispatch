@@ -2064,7 +2064,8 @@ try {
   assert.ok(termHtml.includes('id="tip-box"'), 'wrapper should include instant hover tooltip box');
   assert.ok(termHtml.includes('id="model-effort-btn"'), 'wrapper should include model/effort switcher button');
   assert.ok(termHtml.includes('id="me-popover"'), 'wrapper should include model/effort popover');
-  assert.ok(termHtml.includes('id="ctx-pill"') && termHtml.includes('400000') && termHtml.includes('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'), 'wrapper should include context auto-compact 400k tip');
+  assert.ok(termHtml.includes('id="ctx-pill"') && termHtml.includes('id="ctx-popover"') && termHtml.includes('id="ctx-compact-btn"') && termHtml.includes('400000') && termHtml.includes('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'), 'wrapper should include clickable Ctx popover with /compact and 400k auto-compact instructions');
+  assert.ok(termHtml.includes('🛣️ Get On Road') && termHtml.includes('🔄 Get Back On Road'), 'wrapper should include Get On Road and Get Back On Road states');
   assert.ok(termHtml.includes('id="sugg-btn"'), 'wrapper should include prompt suggestions toggle');
   assert.ok(termHtml.includes('id="prompt-primary-btn"') && termHtml.includes('id="prompts-menu-btn"'), 'wrapper should include context-aware quick prompt controls');
   assert.ok(termHtml.includes('id="help-btn"'), 'wrapper should include ? help button');
@@ -2146,6 +2147,22 @@ try {
   assert.equal(stData.orgMeta.orgName, 'demo-org');
   assert.equal(stData.orgMeta.gcpProject, 'demo-gcp-proj');
   assert.equal(stData.orgMeta.chaufRuntimeRepoUrl, 'https://github.com/demo-org/cc-chauf');
+  assert.equal(stData.terminal.needsResumeChecks, false, 'uninitialized nexus should show Get On Road, not needsResumeChecks');
+
+  // Initialized nexus with no turn since boot -> needsResumeChecks=true (Get Back On Road)
+  fs.writeFileSync(path.join(wsDir, 'corhub/nexus/CLAUDE.md'), '# nexus\n');
+  const stResumed = await (await fetch(`${baseUrl}/terminal/status`, { headers: authHeaders })).json();
+  assert.equal(stResumed.terminal.nexusInitialized, true);
+  assert.equal(stResumed.terminal.needsResumeChecks, true, 'initialized nexus without post-boot turn should set needsResumeChecks=true');
+
+  // After a post-boot turn recorded in telemetry -> needsResumeChecks=false (hidden)
+  fs.writeFileSync(path.join(claudeDir, 'telemetry.json'), JSON.stringify({
+    claude: { lastTurnStartedAt: new Date(Date.now() + 60000).toISOString() },
+  }));
+  const stRolling = await (await fetch(`${baseUrl}/terminal/status`, { headers: authHeaders })).json();
+  assert.equal(stRolling.terminal.needsResumeChecks, false, 'after post-boot turn needsResumeChecks should clear to false');
+  fs.unlinkSync(path.join(wsDir, 'corhub/nexus/CLAUDE.md'));
+  fs.unlinkSync(path.join(claudeDir, 'telemetry.json'));
   delete process.env.ORG_NAME;
   delete process.env.GCP_PROJECT_ID;
 

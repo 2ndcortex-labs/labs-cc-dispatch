@@ -938,10 +938,24 @@ function handleFeedbackReply(req, res) {
 }
 
 const SHELL_PROCESS_NAMES = new Set(['bash', 'sh', 'zsh', 'dash', 'ash', '-bash', '-sh', '-zsh']);
+const GATEWAY_STARTED_AT_MS = Date.now();
 let lastAutoLaunchAtMs = 0;
+let lastResumeLaunchAtMs = 0;
 
 export function resetAutoLaunchDebounce() {
   lastAutoLaunchAtMs = 0;
+}
+
+function computeNeedsResumeChecks(pane, st) {
+  if (!pane?.ok || pane.paneStatus !== 'claude_running' || !pane.nexusInitialized) return false;
+  const tel = st?.telemetry?.claude || {};
+  const lastTurnMs = Math.max(
+    Date.parse(tel.lastTurnStartedAt || '') || 0,
+    Date.parse(tel.lastReplyAt || '') || 0
+  );
+  const envBoot = Number(process.env.TERMINAL_BOOT_MS || 0);
+  const bootOrResumeMs = Math.max(Number.isFinite(envBoot) && envBoot > 0 ? envBoot : GATEWAY_STARTED_AT_MS, lastResumeLaunchAtMs);
+  return lastTurnMs < bootOrResumeMs;
 }
 
 function listProcessDescendants(rootPid) {
@@ -1171,6 +1185,9 @@ export function maybeLaunchClaudeInTerminal({ mode = 'auto', trigger = 'auto-ope
 
   if (trigger === 'auto-open') {
     lastAutoLaunchAtMs = now;
+  }
+  if (action === 'resume') {
+    lastResumeLaunchAtMs = now;
   }
 
   return {
@@ -1915,7 +1932,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <span id="state-pill" class="pill" data-tip="Live tmux pane & Claude Code activity (auto-refreshes every 5s).">Connecting…</span>
       <span id="billing-pill" class="pill hidden" data-tip="Active Claude billing mode for this worker."></span>
       <button id="model-effort-btn" class="pill pill-btn" type="button" data-tip="Active Claude model & thinking effort. Click to switch model or effort level live (and save to settings.json).">⚙ Model · default ▾</button>
-      <span id="ctx-pill" class="pill hidden" data-tip="Context window fill (amber ≥70%, red ≥85%). Tip: set auto-compact earlier — e.g. 400k on a 1M window via CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 or &quot;autoCompactWindow&quot;: 400000 in settings.json — to save tokens and keep replies sharp.">Ctx 0%</span>
+      <button id="ctx-pill" class="pill pill-btn hidden" type="button" data-tip="Context window fill (amber ≥70%, red ≥85%). Click to run /compact or view auto-compact setup (e.g. 400k on a 1M window to save tokens).">Ctx 0% ▾</button>
       <span id="quota-pill" class="pill hidden" data-tip="Rolling 5-hour and 7-day claude.ai subscription quota usage (shown only in claude sub mode)."></span>
       <span id="tool-pill" class="pill hidden" data-tip="Tool Claude Code is currently executing."></span>
       <a id="gh-pill" class="pill hidden" href="/github-auth" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo access status. Click to open /github-auth."></a>
@@ -1970,6 +1987,29 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     </div>
   </div>
 
+  <div id="ctx-popover" class="popover" role="dialog" aria-label="Context and Compaction">
+    <div class="pop-title">
+      <span>Context &amp; Compaction</span>
+      <button id="ctx-close-btn" class="btn subtle" type="button" aria-label="Close">✕</button>
+    </div>
+    <button id="ctx-compact-btn" class="btn primary" type="button" style="width:100%;justify-content:center;">🧹 Run /compact now</button>
+    <div id="ctx-compact-note" class="pop-note">Summarizes current conversation history immediately when Claude is idle (keeps Chauffeur active).</div>
+    <label class="pop-label" style="margin-top:12px;">Auto-Compact Instructions (Saves Tokens)</label>
+    <div id="ctx-autocompact-status" class="pop-note" style="margin-top:0;color:#c9d1d9;">Current: default</div>
+    <div class="pop-note">
+      To auto-compact earlier (e.g. <strong>400k</strong> on a 1M window), set one of:
+      <br />• <code>/config</code> inside Claude → toggle <strong>Auto-compact</strong>
+      <br />• Env var: <code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40</code>
+      <br />• Or add to <code>/workspace/.config/claude/settings.json</code>:
+    </div>
+    <div class="help-prompt-box" style="margin-top:6px;padding:7px 9px;">
+      <pre id="ctx-autocompact-snippet" style="margin:0;font-size:10.5px;color:#e6edf3;white-space:pre-wrap;">"autoCompactWindow": 400000</pre>
+    </div>
+    <div class="pop-actions" style="margin-top:8px;">
+      <button id="ctx-copy-snippet-btn" class="btn subtle" type="button">📋 Copy 400k Snippet</button>
+    </div>
+  </div>
+
   <div id="prompts-popover" class="popover" role="dialog" aria-label="Context-Aware Quick Prompts">
     <div class="pop-title">
       <span>Quick Prompts</span>
@@ -2003,7 +2043,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           <li><span class="help-key">🔑 Billing (claude sub)</span><span><strong>Billing mode:</strong> interactive claude.ai Pro/Max <strong>subscription</strong> (OAuth persisted on <code>/workspace</code>; enables Claude Remote Control).</span></li>
           <li><span class="help-key">💳 API / 🔀 OpenRouter</span><span><strong>Billing mode:</strong> pay-as-you-go API key or OpenRouter gateway billing with live session spend (<code>$x.xx</code>). Consumer OAuth is automatically parked so it can never fall back silently.</span></li>
           <li><span class="help-key">⚙ Model · effort ▾</span><span>Shows active Claude model &amp; thinking effort. <strong>Click to switch</strong> model or effort live (applies via <code>/model</code> &amp; <code>/effort</code> when idle and persists to <code>settings.json</code>).</span></li>
-          <li><span class="help-key">Ctx %</span><span>Context window fill (amber ≥70%, red ≥85%). <strong>Token tip:</strong> set auto-compact earlier — e.g. 400k on a 1M window via <code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40</code> or <code>"autoCompactWindow": 400000</code> in <code>settings.json</code> — to save tokens and keep replies sharp.</span></li>
+          <li><span class="help-key">Ctx % ▾</span><span>Context window fill (amber ≥70%, red ≥85%). <strong>Click</strong> to run <code>/compact</code> now or view <code>auto-compact</code> instructions (e.g. 400k on a 1M window via <code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40</code> or <code>"autoCompactWindow": 400000</code> in <code>settings.json</code>) to save tokens.</span></li>
           <li><span class="help-key">5h % · 7d %</span><span>Rolling 5-hour and 7-day subscription quota usage (shown only in <code>claude sub</code> mode).</span></li>
           <li><span class="help-key">GH ✓ / GH ⚠</span><span>Whether this worker has a verified GitHub token connected. Click to manage tokens at <code>/github-auth</code>.</span></li>
         </ul>
@@ -2013,7 +2053,8 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         <ul class="help-list">
           <li><span class="help-key">▶ Launch / Resume</span><span>Appears only when tmux is at an idle bash shell. Runs <code>cc-launch</code> (automatically passes <code>--resume</code> if a prior session exists). Opening <code>/terminal</code> also auto-launches when idle while never interrupting a running session.</span></li>
           <li><span class="help-key">✨ Fresh</span><span>Starts a brand-new Claude session via <code>cc-launch --fresh</code> (ignoring the previous session ID).</span></li>
-          <li><span class="help-key">▶ Launch Checks / 🧹 Compact / ⚡</span><span>Context-aware 1-click prompts (shown only when Claude is idle): offers <strong>Launch Checks</strong> on a brand-new <code>corhub/nexus</code>, <strong>Compact</strong> at ≥75% context, plus quick status/handoff prompts in <strong>⚡</strong>.</span></li>
+          <li><span class="help-key">🛣️ Get On Road / 🔄 Get Back On Road</span><span>Road-readiness button (shown only when Claude is idle): <strong>Get On Road</strong> when worker init is not complete yet (fresh <code>corhub/nexus</code>), <strong>Get Back On Road</strong> right after a restart/resume to re-run <code>corhub</code> L1–L8 launch checks, and hidden once rolling.</span></li>
+          <li><span class="help-key">⚡ ▾</span><span>Quick-prompts menu (status update, checkpoint/handoff summary, or launch checks) when Claude is idle.</span></li>
           <li><span class="help-key">💡 Sugg: Off / On</span><span>Toggles Claude Code's greyed-out next-prompt suggestions in <code>settings.json</code>. <strong>Off by default</strong> — turning it on costs extra background tokens on every turn.</span></li>
           <li><span class="help-key">🛞 Hand the Wheel</span><span>Copies <code>Take the wheel on ${escapeHtml(slug)}.</code> for an existing <code>cc-chauf</code> chat (Antigravity or Codex). For a fresh machine or blank chat, copy the <strong>Full Prompt</strong> box at the top of this guide.</span></li>
           <li><span class="help-key">⏸ Pause / ▶ Resume</span><span>Suspends or resumes Chauffeur automation (same as typing <code>/cc-chauf-barge</code> or <code>/cc-chauf-resume</code> in Claude). Sending any manual message also auto-pauses Chauffeur until resumed.</span></li>
@@ -2078,6 +2119,13 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     const meModelCustom = document.getElementById('me-model-custom');
     const meEffortRow = document.getElementById('me-effort-row');
 
+    const ctxPopover = document.getElementById('ctx-popover');
+    const ctxCloseBtn = document.getElementById('ctx-close-btn');
+    const ctxCompactBtn = document.getElementById('ctx-compact-btn');
+    const ctxCompactNoteEl = document.getElementById('ctx-compact-note');
+    const ctxAutoCompactStatusEl = document.getElementById('ctx-autocompact-status');
+    const ctxCopySnippetBtn = document.getElementById('ctx-copy-snippet-btn');
+
     const promptsPopover = document.getElementById('prompts-popover');
     const promptsCloseBtn = document.getElementById('prompts-close-btn');
     const promptsListEl = document.getElementById('prompts-list');
@@ -2132,6 +2180,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
 
     function closeAllPopovers(refocus = false) {
       mePopover.classList.remove('open');
+      ctxPopover.classList.remove('open');
       promptsPopover.classList.remove('open');
       helpBackdrop.classList.remove('open');
       hideTip();
@@ -2223,9 +2272,16 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       const items = [];
       if (!nexusInit) {
         items.push({
-          label: '▶ Run launch checks',
-          desc: 'Kick off corhub L1–L8 setup on a fresh nexus',
+          label: '🛣️ Get On Road',
+          desc: 'Worker init incomplete — kick off corhub L1–L8 setup',
           prompt: 'Run launch checks',
+          highlight: true,
+        });
+      } else if (term.needsResumeChecks) {
+        items.push({
+          label: '🔄 Get Back On Road',
+          desc: 'Re-run corhub L1–L8 launch checks after restart/resume',
+          prompt: 'Resumed after restart — please run launch checks L1–L8 and report status.',
           highlight: true,
         });
       }
@@ -2239,11 +2295,6 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           label: '📝 Checkpoint & handoff summary',
           desc: 'Summarize progress, git state, and blockers for handoff',
           prompt: 'Summarize current progress, git status, and any open blockers for handoff.',
-        },
-        {
-          label: '🧹 /compact',
-          desc: 'Summarize conversation history now to free context & save tokens',
-          prompt: '/compact',
         }
       );
       promptsListEl.innerHTML = '';
@@ -2348,16 +2399,25 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       modelEffortBtn.textContent = '⚙ ' + activeModel + ' · ' + activeEffort + ' ▾';
       modelEffortBtn.dataset.tip = 'Active model (' + activeModel + ') & thinking effort (' + activeEffort + '). Click to switch live via /model & /effort or save to settings.json.';
 
-      // 4. Context % pill (always shown when Claude is running or ctxPct > 0 so user can hover for auto-compact tip)
+      // 4. Context % pill button (click for /compact + auto-compact instructions)
       if (paneStatus === 'claude_running' || ctxPct > 0) {
-        ctxPillEl.textContent = 'Ctx ' + ctxPct + '%';
-        ctxPillEl.className = 'pill' + (ctxPct >= 85 ? ' err' : (ctxPct >= 70 ? ' warn' : ''));
+        ctxPillEl.textContent = (ctxPct >= 75 ? '🧹 ' : '') + 'Ctx ' + ctxPct + '% ▾';
+        ctxPillEl.className = 'pill pill-btn' + (ctxPct >= 85 ? ' err' : (ctxPct >= 70 ? ' warn' : ''));
         const curAuto = cs.autoCompactWindow
           ? (' Current autoCompactWindow: ' + Math.round(cs.autoCompactWindow / 1000) + 'k.')
           : (cs.autoCompactPct ? (' Current CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: ' + cs.autoCompactPct + '%.') : '');
-        ctxPillEl.dataset.tip = 'Context window fill (amber ≥70%, red ≥85%).' + curAuto + ' Tip: set auto-compact earlier — e.g. 400k on a 1M window via CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 or "autoCompactWindow": 400000 in settings.json — to save tokens and keep replies sharp.';
+        ctxPillEl.dataset.tip = 'Context window fill (amber ≥70%, red ≥85%).' + curAuto + ' Click to run /compact or view auto-compact setup (e.g. 400k on a 1M window to save tokens).';
+        ctxAutoCompactStatusEl.textContent = cs.autoCompactWindow
+          ? ('Current: autoCompactWindow = ' + cs.autoCompactWindow + ' (' + Math.round(cs.autoCompactWindow / 1000) + 'k)')
+          : (cs.autoCompactPct
+              ? ('Current: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = ' + cs.autoCompactPct + '%')
+              : 'Current: default (not overridden)');
+        ctxCompactBtn.disabled = !claudeIdle;
+        ctxCompactNoteEl.textContent = claudeIdle
+          ? 'Summarizes current conversation history immediately (keeps Chauffeur active).'
+          : 'Available once Claude Code is running and idle.';
       } else {
-        ctxPillEl.className = 'pill hidden';
+        ctxPillEl.className = 'pill pill-btn hidden';
       }
 
       // 5. Plan Usage (interactive mode only)
@@ -2433,14 +2493,14 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           promptsMenuBtn.classList.remove('hidden');
           if (!term.nexusInitialized) {
             promptPrimaryBtn.classList.remove('hidden');
-            promptPrimaryBtn.textContent = '▶ Launch Checks';
+            promptPrimaryBtn.textContent = '🛣️ Get On Road';
             promptPrimaryBtn.dataset.prompt = 'Run launch checks';
-            promptPrimaryBtn.dataset.tip = 'Fresh corhub/nexus detected — click to send "Run launch checks" to initialize corhub L1–L8 (keeps Chauffeur active).';
-          } else if (ctxPct >= 75) {
+            promptPrimaryBtn.dataset.tip = 'Worker initialization is not complete yet (corhub/nexus is empty). Click to send the opening message and run corhub launch checks L1–L8 (keeps Chauffeur active).';
+          } else if (term.needsResumeChecks) {
             promptPrimaryBtn.classList.remove('hidden');
-            promptPrimaryBtn.textContent = '🧹 Compact';
-            promptPrimaryBtn.dataset.prompt = '/compact';
-            promptPrimaryBtn.dataset.tip = 'Context is high (≥75%) — click to send /compact now to free context and save tokens.';
+            promptPrimaryBtn.textContent = '🔄 Get Back On Road';
+            promptPrimaryBtn.dataset.prompt = 'Resumed after restart — please run launch checks L1–L8 and report status.';
+            promptPrimaryBtn.dataset.tip = 'Session resumed after a restart — corhub expects launch checks L1–L8 to re-run before continuing (keeps Chauffeur active).';
           } else {
             promptPrimaryBtn.classList.add('hidden');
           }
@@ -2659,6 +2719,33 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     });
     meCloseBtn.addEventListener('click', () => closeAllPopovers(true));
     meCancelBtn.addEventListener('click', () => closeAllPopovers(true));
+
+    ctxPillEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (ctxPopover.classList.contains('open')) {
+        closeAllPopovers(true);
+        return;
+      }
+      closeAllPopovers(false);
+      positionPopover(ctxPopover, ctxPillEl, false);
+    });
+    ctxCloseBtn.addEventListener('click', () => closeAllPopovers(true));
+    ctxCompactBtn.addEventListener('click', () => {
+      closeAllPopovers(false);
+      sendQuickPrompt('/compact');
+    });
+    ctxCopySnippetBtn.addEventListener('click', async () => {
+      const snippet = '"autoCompactWindow": 400000';
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(snippet);
+          const orig = ctxCopySnippetBtn.textContent;
+          ctxCopySnippetBtn.textContent = '✓ Copied';
+          setTimeout(() => { ctxCopySnippetBtn.textContent = orig; }, 1400);
+          showNotice('Copied 400k autoCompactWindow snippet', 'ok', 3000);
+        }
+      } catch {}
+    });
     meModelSelect.addEventListener('change', () => {
       if (meModelSelect.value === '__custom__') {
         meModelCustom.classList.remove('hidden');
@@ -2802,12 +2889,15 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       if (mePopover.classList.contains('open') && !mePopover.contains(e.target) && !modelEffortBtn.contains(e.target)) {
         mePopover.classList.remove('open');
       }
+      if (ctxPopover.classList.contains('open') && !ctxPopover.contains(e.target) && !ctxPillEl.contains(e.target)) {
+        ctxPopover.classList.remove('open');
+      }
       if (promptsPopover.classList.contains('open') && !promptsPopover.contains(e.target) && !promptsMenuBtn.contains(e.target)) {
         promptsPopover.classList.remove('open');
       }
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && (helpBackdrop.classList.contains('open') || mePopover.classList.contains('open') || promptsPopover.classList.contains('open'))) {
+      if (e.key === 'Escape' && (helpBackdrop.classList.contains('open') || mePopover.classList.contains('open') || ctxPopover.classList.contains('open') || promptsPopover.classList.contains('open'))) {
         closeAllPopovers(true);
       }
     });
@@ -3016,15 +3106,17 @@ export const server = http.createServer((req, res) => {
   }
   if (req.method === 'GET' && urlObj.pathname === '/terminal/status') {
     const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const pane = inspectTerminalPane();
+    const claudeState = readClaudeState();
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({
       ok: true,
       worker: slug,
-      terminal: inspectTerminalPane(),
+      terminal: { ...pane, needsResumeChecks: computeNeedsResumeChecks(pane, claudeState) },
       github: getGitHubStatusSummary(),
       claudeSettings: readClaudeSettings(),
       orgMeta: readOrgMeta(),
-      ...readClaudeState(),
+      ...claudeState,
     }));
   }
   if (req.method === 'POST' && urlObj.pathname === '/terminal/launch') {
