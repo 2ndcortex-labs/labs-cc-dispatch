@@ -898,9 +898,12 @@ function renderDashboardHtml(env) {
     }
     .tick-empty { font-size: 12px; color: #6e7681; text-align: center; padding: 4px 0; }
 
-    .meta { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
-    .actions { display: flex; gap: 7px; flex-wrap: wrap; justify-content: center; margin-top: 2px; }
-    .actions a.btn.primary { flex: 0 1 auto; }
+    .meta { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
+    .actions { display: flex; gap: 7px; flex-wrap: wrap; justify-content: center; align-items: center; margin-top: 2px; }
+    .actions-row { display: flex; gap: 6px; flex-wrap: nowrap; justify-content: center; align-items: center; }
+    .actions-row button, .actions-row a.btn { padding: 6px 10px; white-space: nowrap; }
+    .actions-row .prio-face { padding: 6px 8px; }
+    .actions a.btn.primary, .actions-row a.btn.primary { flex: 0 1 auto; }
     .banner {
       padding: 11px 14px;
       border-radius: 8px;
@@ -1248,9 +1251,9 @@ function renderDashboardHtml(env) {
         <pre id="card-help-prompt" class="help-prompt-pre"></pre>
       </div>
       <ul class="help-list">
-        <li><span class="help-key">Status</span><span><strong>Barge status</strong> (click Paused to resume Chauffeur), live <strong>State</strong> (Shell Idle / Get On Road / Working / Idle), Claude <strong>CC Mode</strong> (Manual / Auto / Accept Edits / Plan / Bypass), <strong>Billing</strong> mode, and <strong>Priority (P0–P3)</strong>.</span></li>
+        <li><span class="help-key">Status</span><span><strong>Barge status</strong> (click Paused to resume Chauffeur), live <strong>State</strong> (Shell Idle / Get On Road / Working / Idle), Claude <strong>CC Mode</strong> (Manual / Auto / Accept Edits / Plan / Bypass), and <strong>Billing</strong> mode.</span></li>
         <li><span class="help-key">Conversation</span><span>Side-by-side <strong>Chauffeur</strong> vs <strong>Claude Code</strong> liveness, context window fill &amp; turns (use <code>/autocompact 400k</code> in Terminal for ongoing token efficiency), recent back-and-forth ticker, and active Dispatch order progress.</span></li>
-        <li><span class="help-key">Controls / Info</span><span><strong>Open Terminal</strong> (auto-launches Claude when idle), <strong>Control</strong>, <strong>Docs</strong> (<code>HANDOFF</code> / <code>northstar</code> / <code>PLAYBOOK_local</code>), <strong>Hand the Wheel</strong> (1-line copy for an active <code>cc-chauf</code> chat), <strong>+ Order</strong>, and <strong>Pause Chauffeur</strong>.</span></li>
+        <li><span class="help-key">Controls / Docs</span><span><strong>Hand the Wheel</strong> (1-line copy for an active <code>cc-chauf</code> chat), <strong>Terminal</strong> (auto-launches Claude when idle), <strong>Control</strong>, <strong>Priority (P0–P3)</strong>, <strong>+ Order</strong> / <strong>Pause Chauffeur</strong>, plus <strong>Docs</strong> &amp; quick links (<code>HANDOFF</code> / <code>northstar</code> / <code>PLAYBOOK_local</code>).</span></li>
         <li><span class="help-key">Session (Bottom)</span><span>Click <strong>▶ Session: &lt;id&gt;</strong> at the bottom of the card to open Terminal and resume that persisted Claude Code session directly.</span></li>
       </ul>
     </div>
@@ -1731,7 +1734,6 @@ function renderDashboardHtml(env) {
             '<span class="badge ' + esc(modeInfo.cls) + '" data-tip="' + esc(modeInfo.tip) + '">' + esc(modeInfo.text) + '</span>' +
             (w.fullStatusAvailable ? '<span class="badge ' + esc(ccPermInfo.cls) + '" data-tip="' + esc(ccPermInfo.tip) + '">' + esc(ccPermInfo.text) + '</span>' : '') +
             billingBadgeHtml +
-            prioSelectHtml +
           '</div>';
 
         const isWorking = w.online && w.claudeActivity === 'working';
@@ -1808,18 +1810,21 @@ function renderDashboardHtml(env) {
           ? '<div class="ticker">' + (tickerRows || '<div class="tick-empty">No recent back-and-forth turns yet</div>') + '</div>'
           : '';
 
-        // Secondary info links (Tunnel + quick docs jump; Session moved to clickable bottom resume bar)
-        const metaPills = [];
-        if (!w.fullStatusAvailable) metaPills.push('<span class="pill">Tunnel: ' + esc(w.tunnelStatus) + '</span>');
+        // Docs row (Docs button on same line as quick docs links)
+        const docsRowParts = [];
+        if (w.urls?.docs) {
+          docsRowParts.push('<a class="btn" href="' + esc(w.urls.docs) + '" target="_blank" rel="noopener noreferrer" data-tip="Open workers/' + esc(w.slug) + ' docs folder in GitHub">📄 Docs</a>');
+        }
         if (w.urls?.handoff) {
-          metaPills.push(
-            '<span class="docs-links">📄 ' +
+          docsRowParts.push(
+            '<span class="docs-links">' +
               '<a href="' + esc(w.urls.handoff) + '" target="_blank" rel="noopener noreferrer">HANDOFF</a> · ' +
               '<a href="' + esc(w.urls.northstar) + '" target="_blank" rel="noopener noreferrer">northstar</a> · ' +
               '<a href="' + esc(w.urls.playbookLocal) + '" target="_blank" rel="noopener noreferrer">PLAYBOOK_local</a>' +
             '</span>'
           );
         }
+        if (!w.fullStatusAvailable) docsRowParts.push('<span class="pill">Tunnel: ' + esc(w.tunnelStatus) + '</span>');
 
         const sessionFooterHtml = w.lastSessionId
           ? '<div class="session-footer">' +
@@ -1855,10 +1860,6 @@ function renderDashboardHtml(env) {
               (lp ? '<div class="ob-prog">📣 [' + esc(lp.phase) + (lp.percent !== null ? ' ' + lp.percent + '%' : '') + '] ' + esc(lp.summary) + ' · ' + fmtElapsed(lp.created_at) + ' ago</div>' : '') +
             '</div>';
         }
-
-        const docsBtnHtml = w.urls?.docs
-          ? '<a class="btn" href="' + esc(w.urls.docs) + '" target="_blank" rel="noopener noreferrer" data-tip="Open workers/' + esc(w.slug) + ' docs folder in GitHub">📄 Docs</a>'
-          : '';
 
         const convBodyHtml = (w.fullStatusAvailable
           ? '<div class="split">' +
@@ -1904,16 +1905,18 @@ function renderDashboardHtml(env) {
                 '</div>'
               : '') +
             '<div class="card-sec">' +
-              '<div class="card-sec-label">Controls / Info</div>' +
-              '<div class="actions">' +
-                '<a class="btn primary" href="' + esc(w.urls.terminal) + '" target="_blank" rel="noopener noreferrer" data-tip="Open context-aware web terminal (auto-launches Claude if shell is idle).">Open Terminal</a>' +
-                '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer" data-tip="Open the /control page for this worker.">Control</a>' +
-                docsBtnHtml +
+              '<div class="card-sec-label">Controls / Docs</div>' +
+              '<div class="actions-row">' +
                 '<button type="button" data-copy-pickup="' + esc(w.slug) + '" data-tip="Copies &quot;Take the wheel on ' + esc(w.slug) + '.&quot; for cc-chauf (new machine? click ? at top right of card).">🛞 Hand the Wheel</button>' +
+                '<a class="btn primary" href="' + esc(w.urls.terminal) + '" target="_blank" rel="noopener noreferrer" data-tip="Open context-aware web terminal (auto-launches Claude if shell is idle).">Terminal</a>' +
+                '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer" data-tip="Open the /control page for this worker.">Control</a>' +
+                prioSelectHtml +
+              '</div>' +
+              '<div class="actions">' +
                 '<button type="button" data-new-order-slug="' + esc(w.slug) + '" data-tip="Queue a new Dispatch work order for ' + esc(w.slug) + '.">+ Order</button>' +
                 quickToggle +
               '</div>' +
-              (metaPills.length ? '<div class="meta">' + metaPills.join('') + '</div>' : '') +
+              (docsRowParts.length ? '<div class="meta">' + docsRowParts.join('') + '</div>' : '') +
             '</div>' +
             sessionFooterHtml +
           '</section>'
