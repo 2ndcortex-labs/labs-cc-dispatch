@@ -577,6 +577,19 @@ export async function handleWorkerAction(request, env, slug, action) {
 function renderDashboardHtml(env) {
   const domain = cleanDomain(env.CF_DOMAIN) || 'mytunnels.fyi';
   const org = String(env.ORG_NAME || '').trim();
+  const gcpProjectId = String(env.GCP_PROJECT_ID || '').trim();
+  const rawRuntimeRepo = String(env.CHAUF_RUNTIME_REPO || (org ? `${org}/cc-chauf` : '')).trim();
+  const cleanRuntimeRepo = rawRuntimeRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  const chaufRuntimeRepoUrl = cleanRuntimeRepo
+    ? (/^https?:\/\//i.test(rawRuntimeRepo) ? rawRuntimeRepo.replace(/\.git$/i, '') : `https://github.com/${cleanRuntimeRepo}`)
+    : '';
+  const dispatchMeta = {
+    orgName: org,
+    domain,
+    gcpProjectId,
+    chaufRuntimeRepo: cleanRuntimeRepo,
+    chaufRuntimeRepoUrl,
+  };
   const baseTitle = org ? `CC Dispatch — ${org}` : 'CC Dispatch';
 
   return `<!doctype html>
@@ -673,7 +686,8 @@ function renderDashboardHtml(env) {
     button:disabled { opacity: 0.55; cursor: wait; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(360px, 460px));
+      justify-content: center;
       gap: 18px;
     }
     .card {
@@ -684,7 +698,7 @@ function renderDashboardHtml(env) {
       padding: 16px 18px;
       display: flex;
       flex-direction: column;
-      gap: 11px;
+      gap: 12px;
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
       overflow: hidden;
       min-width: 0;
@@ -695,10 +709,67 @@ function renderDashboardHtml(env) {
     .card.state-idle { border-top-color: #58a6ff; }
     .card.state-offline { opacity: 0.68; border-top-color: #484f58; }
 
-    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
     .worker-name { font-size: 17px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex-shrink: 0; }
-    .card-head-right { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+    .card-head-right { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
     .gh-badge { max-width: 175px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; }
+    button.help-circle {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 50%;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+      background: #21262d;
+      color: #c9d1d9;
+      border: 1px solid #30363d;
+    }
+    button.help-circle:hover { background: #30363d; color: #fff; }
+    .card-sec {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding-top: 8px;
+      border-top: 1px solid #21262d;
+    }
+    .card-sec-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #6e7681;
+      text-align: center;
+    }
+    .session-footer {
+      padding-top: 8px;
+      border-top: 1px solid #21262d;
+      display: flex;
+      justify-content: center;
+    }
+    a.session-resume-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: #0d1117;
+      border: 1px solid #30363d;
+      color: #79c0ff;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-decoration: none;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    a.session-resume-btn:hover { background: #1f6feb22; border-color: #58a6ff; color: #a5d6ff; }
+    .help-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; color: #c9d1d9; }
+    .help-list li { display: flex; gap: 8px; align-items: baseline; }
+    .help-key { flex-shrink: 0; font-weight: 600; color: #f0f6fc; background: #21262d; border: 1px solid #30363d; border-radius: 5px; padding: 1px 7px; font-size: 11px; white-space: nowrap; }
+    .help-prompt-box { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 10px 12px; }
+    .help-prompt-pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.45; color: #e6edf3; }
 
     /* Dual Split Panel (Left = Orchestrator, Right = Claude Code) */
     .split {
@@ -827,9 +898,9 @@ function renderDashboardHtml(env) {
     }
     .tick-empty { font-size: 12px; color: #6e7681; text-align: center; padding: 4px 0; }
 
-    .meta { display: flex; gap: 6px; flex-wrap: wrap; }
-    .actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 2px; }
-    .actions a.btn.primary { flex: 1 1 120px; }
+    .meta { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+    .actions { display: flex; gap: 7px; flex-wrap: wrap; justify-content: center; margin-top: 2px; }
+    .actions a.btn.primary { flex: 0 1 auto; }
     .banner {
       padding: 11px 14px;
       border-radius: 8px;
@@ -907,6 +978,7 @@ function renderDashboardHtml(env) {
     .mode-strip {
       display: flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
       flex-wrap: wrap;
     }
@@ -1160,10 +1232,35 @@ function renderDashboardHtml(env) {
     </div>
   </div>
 
+  <!-- Worker Card Help Modal -->
+  <div id="card-help-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="card-help-title">Worker Guide</h2>
+        <button type="button" data-close-modal="card-help-modal">✕</button>
+      </div>
+      <div id="card-help-snapshot" class="mode-strip" style="background:#0d1117;border:1px solid #21262d;border-radius:8px;padding:8px 10px;"></div>
+      <div class="help-prompt-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:#8b949e;">
+          <span>New Machine / Cold Chat — Hand the Wheel Prompt (zero secrets)</span>
+          <button type="button" id="card-help-copy-btn" class="primary">📋 Copy Full Prompt</button>
+        </div>
+        <pre id="card-help-prompt" class="help-prompt-pre"></pre>
+      </div>
+      <ul class="help-list">
+        <li><span class="help-key">Status</span><span><strong>Barge status</strong> (click Paused to resume Chauffeur), live <strong>State</strong> (Shell Idle / Get On Road / Working / Idle), Claude <strong>CC Mode</strong> (Manual / Auto / Accept Edits / Plan / Bypass), <strong>Billing</strong> mode, and <strong>Priority (P0–P3)</strong>.</span></li>
+        <li><span class="help-key">Conversation</span><span>Side-by-side <strong>Chauffeur</strong> vs <strong>Claude Code</strong> liveness, context window fill &amp; turns (use <code>/autocompact 400k</code> in Terminal for ongoing token efficiency), recent back-and-forth ticker, and active Dispatch order progress.</span></li>
+        <li><span class="help-key">Controls / Info</span><span><strong>Open Terminal</strong> (auto-launches Claude when idle), <strong>Control</strong>, <strong>Docs</strong> (<code>HANDOFF</code> / <code>northstar</code> / <code>PLAYBOOK_local</code>), <strong>Hand the Wheel</strong> (1-line copy for an active <code>cc-chauf</code> chat), <strong>+ Order</strong>, and <strong>Pause Chauffeur</strong>.</span></li>
+        <li><span class="help-key">Session (Bottom)</span><span>Click <strong>▶ Session: &lt;id&gt;</strong> at the bottom of the card to open Terminal and resume that persisted Claude Code session directly.</span></li>
+      </ul>
+    </div>
+  </div>
+
   <div id="tip-box" role="tooltip"></div>
 
   <script>
     const BASE_TITLE = ${JSON.stringify(baseTitle)};
+    const DISPATCH_META = ${JSON.stringify(dispatchMeta)};
     const tipBoxEl = document.getElementById('tip-box');
     let tipTimer = null;
     function hideTip() {
@@ -1634,6 +1731,7 @@ function renderDashboardHtml(env) {
             '<span class="badge ' + esc(modeInfo.cls) + '" data-tip="' + esc(modeInfo.tip) + '">' + esc(modeInfo.text) + '</span>' +
             (w.fullStatusAvailable ? '<span class="badge ' + esc(ccPermInfo.cls) + '" data-tip="' + esc(ccPermInfo.tip) + '">' + esc(ccPermInfo.text) + '</span>' : '') +
             billingBadgeHtml +
+            prioSelectHtml +
           '</div>';
 
         const isWorking = w.online && w.claudeActivity === 'working';
@@ -1710,9 +1808,8 @@ function renderDashboardHtml(env) {
           ? '<div class="ticker">' + (tickerRows || '<div class="tick-empty">No recent back-and-forth turns yet</div>') + '</div>'
           : '';
 
-        // Secondary pills (Session + Tunnel + quick docs jump)
+        // Secondary info links (Tunnel + quick docs jump; Session moved to clickable bottom resume bar)
         const metaPills = [];
-        if (w.lastSessionId) metaPills.push('<span class="pill" data-tip="Persisted Claude Code session ID (auto-resumed via cc-launch).">Session: ' + esc(w.lastSessionId.slice(0, 12)) + '</span>');
         if (!w.fullStatusAvailable) metaPills.push('<span class="pill">Tunnel: ' + esc(w.tunnelStatus) + '</span>');
         if (w.urls?.handoff) {
           metaPills.push(
@@ -1723,6 +1820,12 @@ function renderDashboardHtml(env) {
             '</span>'
           );
         }
+
+        const sessionFooterHtml = w.lastSessionId
+          ? '<div class="session-footer">' +
+              '<a class="session-resume-btn" href="' + esc(w.urls.terminal + '?resume=' + encodeURIComponent(w.lastSessionId)) + '" target="_blank" rel="noopener noreferrer" data-tip="Click to open Terminal and resume Claude Code session ' + esc(w.lastSessionId) + ' (or attach if already running).">▶ Session: ' + esc(w.lastSessionId.slice(0, 12)) + '</a>' +
+            '</div>'
+          : '';
 
         // Only show Pause Chauffeur when active (when paused, click 'Barge status: Paused' badge in card header to resume)
         const quickToggle = (w.online && w.fullStatusAvailable && !w.orchestrationPaused)
@@ -1757,45 +1860,62 @@ function renderDashboardHtml(env) {
           ? '<a class="btn" href="' + esc(w.urls.docs) + '" target="_blank" rel="noopener noreferrer" data-tip="Open workers/' + esc(w.slug) + ' docs folder in GitHub">📄 Docs</a>'
           : '';
 
+        const convBodyHtml = (w.fullStatusAvailable
+          ? '<div class="split">' +
+              '<div class="side ' + leftSideCls + '">' +
+                '<div class="side-top"><span>🚘 Chauffeur</span></div>' +
+                '<div class="side-model" data-tip="' + esc(orchLabel) + '">' + esc(orchLabel) + '</div>' +
+                '<div class="side-clock ' + leftClockCls + '" data-live-ts="' + esc(w.orchestrationPaused ? w.pausedAt : (fb.waiting ? fb.requestedAt : orch.lastSentAt)) + '" data-live-prefix="' + esc(w.orchestrationPaused ? 'Paused ' : (fb.waiting ? 'Waiting ' : 'Sent ')) + '" data-live-suffix="' + esc(!w.orchestrationPaused && !fb.waiting && orch.lastSentAt ? ' ago' : '') + '">' + esc(leftClockText) + '</div>' +
+                (orchSubText ? '<div class="side-sub">' + esc(orchSubText) + '</div>' : '') +
+              '</div>' +
+              '<div class="side ' + rightSideCls + '">' +
+                '<div class="side-top"><span>✦ Claude Code</span></div>' +
+                '<div class="side-model" data-tip="' + esc(ccLabel) + '">' + esc(ccLabel) + '</div>' +
+                '<div class="side-clock ' + rightClockCls + '" data-live-ts="' + esc(isWorking ? (cc.lastTurnStartedAt || orch.lastSentAt) : cc.lastReplyAt) + '" data-live-prefix="' + esc(isWorking ? 'Thinking · ' : (cc.lastReplyAt ? 'Replied ' : '')) + '" data-live-suffix="' + esc(!isWorking && cc.lastReplyAt ? ' ago' : '') + '">' + esc(rightClockText) + '</div>' +
+                '<div class="side-sub">' + esc(ccHourlyCapStr) + '</div>' +
+              '</div>' +
+            '</div>'
+          : '') +
+          meterHtml +
+          tickerHtml +
+          obStripHtml;
+
         return (
           '<section class="card ' + st.cardCls + '">' +
             '<div class="card-head">' +
               '<div class="worker-name"><span class="dot ' + st.dotCls + '"></span>' + esc(w.slug) + '</div>' +
-              '<div class="card-head-right">' + ghBadgeHtml + prioSelectHtml + '</div>' +
+              '<div class="card-head-right">' +
+                ghBadgeHtml +
+                '<button type="button" class="help-circle" data-open-card-help="' + esc(w.slug) + '" data-tip="Worker card guide & full New-Machine Hand-the-Wheel prompt for ' + esc(w.slug) + '." aria-label="Help for ' + esc(w.slug) + '">?</button>' +
+              '</div>' +
             '</div>' +
-            modeStripHtml +
-            (w.fullStatusAvailable
-              ? '<div class="split">' +
-                  '<div class="side ' + leftSideCls + '">' +
-                    '<div class="side-top"><span>🚘 Chauffeur</span></div>' +
-                    '<div class="side-model" data-tip="' + esc(orchLabel) + '">' + esc(orchLabel) + '</div>' +
-                    '<div class="side-clock ' + leftClockCls + '" data-live-ts="' + esc(w.orchestrationPaused ? w.pausedAt : (fb.waiting ? fb.requestedAt : orch.lastSentAt)) + '" data-live-prefix="' + esc(w.orchestrationPaused ? 'Paused ' : (fb.waiting ? 'Waiting ' : 'Sent ')) + '" data-live-suffix="' + esc(!w.orchestrationPaused && !fb.waiting && orch.lastSentAt ? ' ago' : '') + '">' + esc(leftClockText) + '</div>' +
-                    (orchSubText ? '<div class="side-sub">' + esc(orchSubText) + '</div>' : '') +
-                  '</div>' +
-                  '<div class="side ' + rightSideCls + '">' +
-                    '<div class="side-top"><span>✦ Claude Code</span></div>' +
-                    '<div class="side-model" data-tip="' + esc(ccLabel) + '">' + esc(ccLabel) + '</div>' +
-                    '<div class="side-clock ' + rightClockCls + '" data-live-ts="' + esc(isWorking ? (cc.lastTurnStartedAt || orch.lastSentAt) : cc.lastReplyAt) + '" data-live-prefix="' + esc(isWorking ? 'Thinking · ' : (cc.lastReplyAt ? 'Replied ' : '')) + '" data-live-suffix="' + esc(!isWorking && cc.lastReplyAt ? ' ago' : '') + '">' + esc(rightClockText) + '</div>' +
-                    '<div class="side-sub">' + esc(ccHourlyCapStr) + '</div>' +
-                  '</div>' +
+            '<div class="card-sec">' +
+              '<div class="card-sec-label">Status</div>' +
+              modeStripHtml +
+              rationStripHtml +
+              staleStripHtml +
+              toolStripHtml +
+              feedbackBoxHtml +
+            '</div>' +
+            (convBodyHtml
+              ? '<div class="card-sec">' +
+                  '<div class="card-sec-label">Conversation</div>' +
+                  convBodyHtml +
                 '</div>'
               : '') +
-            rationStripHtml +
-            staleStripHtml +
-            toolStripHtml +
-            feedbackBoxHtml +
-            obStripHtml +
-            meterHtml +
-            tickerHtml +
-            (metaPills.length ? '<div class="meta">' + metaPills.join('') + '</div>' : '') +
-            '<div class="actions">' +
-              '<a class="btn primary" href="' + esc(w.urls.terminal) + '" target="_blank" rel="noopener noreferrer" data-tip="Open context-aware web terminal (auto-launches Claude if shell is idle).">Open Terminal</a>' +
-              '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer" data-tip="Open the /control page for this worker.">Control</a>' +
-              docsBtnHtml +
-              '<button type="button" data-copy-pickup="' + esc(w.slug) + '" data-tip="Copies &quot;Take the wheel on ' + esc(w.slug) + '.&quot; for cc-chauf (new machine? open Terminal → ? for full prompt).">🛞 Hand the Wheel</button>' +
-              '<button type="button" data-new-order-slug="' + esc(w.slug) + '" data-tip="Queue a new Dispatch work order for ' + esc(w.slug) + '.">+ Order</button>' +
-              quickToggle +
+            '<div class="card-sec">' +
+              '<div class="card-sec-label">Controls / Info</div>' +
+              '<div class="actions">' +
+                '<a class="btn primary" href="' + esc(w.urls.terminal) + '" target="_blank" rel="noopener noreferrer" data-tip="Open context-aware web terminal (auto-launches Claude if shell is idle).">Open Terminal</a>' +
+                '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer" data-tip="Open the /control page for this worker.">Control</a>' +
+                docsBtnHtml +
+                '<button type="button" data-copy-pickup="' + esc(w.slug) + '" data-tip="Copies &quot;Take the wheel on ' + esc(w.slug) + '.&quot; for cc-chauf (new machine? click ? at top right of card).">🛞 Hand the Wheel</button>' +
+                '<button type="button" data-new-order-slug="' + esc(w.slug) + '" data-tip="Queue a new Dispatch work order for ' + esc(w.slug) + '.">+ Order</button>' +
+                quickToggle +
+              '</div>' +
+              (metaPills.length ? '<div class="meta">' + metaPills.join('') + '</div>' : '') +
             '</div>' +
+            sessionFooterHtml +
           '</section>'
         );
       }).join('');
@@ -1907,6 +2027,12 @@ function renderDashboardHtml(env) {
     });
 
     gridEl.addEventListener('click', async (e) => {
+      const cardHelpBtn = e.target.closest('button[data-open-card-help]');
+      if (cardHelpBtn) {
+        openCardHelpModal(cardHelpBtn.dataset.openCardHelp);
+        return;
+      }
+
       const copyBtn = e.target.closest('button[data-copy-pickup]');
       if (copyBtn) {
         const slug = copyBtn.dataset.copyPickup;
@@ -2043,6 +2169,83 @@ function renderDashboardHtml(env) {
         obBodyEl.innerHTML = '<div class="tick-empty">Error: ' + esc(err && err.message ? err.message : err) + '</div>';
       }
     }
+
+    const cardHelpModal = document.getElementById('card-help-modal');
+    const cardHelpTitleEl = document.getElementById('card-help-title');
+    const cardHelpSnapshotEl = document.getElementById('card-help-snapshot');
+    const cardHelpPromptEl = document.getElementById('card-help-prompt');
+    const cardHelpCopyBtn = document.getElementById('card-help-copy-btn');
+
+    function buildDispatchFullHandoffPrompt(w) {
+      const slug = w.slug;
+      const orgName = String(DISPATCH_META.orgName || '').trim();
+      const gcpProject = String(DISPATCH_META.gcpProjectId || '').trim();
+      const runtimeRepoUrl = String(DISPATCH_META.chaufRuntimeRepoUrl || '').trim();
+      const workerOrigin = (w.urls && w.urls.terminal) ? w.urls.terminal.replace(new RegExp('/terminal.*$'), '') : '';
+      const dispatchOrigin = window.location.origin || '';
+      const lines = [];
+      lines.push('Take the wheel on worker "' + slug + '"' + (orgName ? ' (org: ' + orgName + ')' : '') + '.');
+      lines.push('');
+      lines.push('If this machine is not set up for cc-chauf yet:');
+      lines.push('1. Open an existing local clone of cc-chauf, or clone ' + (runtimeRepoUrl || "your org's cc-chauf repo") + '.');
+      lines.push('2. Read its AGENTS.md and .agents/skills/cc-chauf-drive/SKILL.md.');
+      const preflightParts = ['./scripts/chauf-preflight.sh'];
+      if (orgName) preflightParts.push('--org ' + orgName);
+      if (gcpProject) preflightParts.push('--gcp-project ' + gcpProject);
+      preflightParts.push('--slug ' + slug);
+      lines.push('3. Run: ' + preflightParts.join(' ') + ' — walk me through any missing prerequisite (node >= 22, gcloud auth login, or GitHub access to chauf-docs).');
+      const coordParts = [];
+      if (workerOrigin) coordParts.push('worker: ' + workerOrigin);
+      if (dispatchOrigin) coordParts.push('dispatch: ' + dispatchOrigin);
+      lines.push('4. Once ready, run: ./scripts/chauf-docs.sh hydrate ' + slug + ' — check Dispatch orders and live worker state' + (coordParts.length ? ' (' + coordParts.join(', ') + ')' : '') + ', and report readiness before sending anything to Claude.');
+      if (w.orchestrationPaused) {
+        lines.push('');
+        lines.push('Note: Chauffeur is currently paused on ' + slug + ' — inspect recent terminal activity first and wait for explicit hand-back before sending anything to Claude.');
+      }
+      return lines.join('\\n');
+    }
+
+    function openCardHelpModal(slug) {
+      const w = (latestData && Array.isArray(latestData.workers))
+        ? latestData.workers.find((item) => item.slug === slug)
+        : null;
+      if (!w) return;
+      cardHelpTitleEl.textContent = 'Worker Guide — ' + w.slug;
+      const modeInfo = getWorkerModeBadge(w);
+      const ccPermInfo = getClaudePermissionModeBadge(w);
+      const bil = w.billing || { mode: 'interactive' };
+      const bilText = bil.mode === 'openrouter' ? 'OpenRouter' : (bil.mode === 'anthropic-api' ? 'Anthropic API' : 'Billing (claude sub)');
+      const chips = [modeInfo.text, ccPermInfo.text, bilText];
+      if (w.lastSessionId) chips.push('Session: ' + w.lastSessionId.slice(0, 12));
+      cardHelpSnapshotEl.innerHTML = chips.map((c) => '<span class="pill">' + esc(c) + '</span>').join('');
+      cardHelpPromptEl.textContent = buildDispatchFullHandoffPrompt(w);
+      cardHelpModal.classList.add('open');
+    }
+
+    if (cardHelpCopyBtn) {
+      cardHelpCopyBtn.addEventListener('click', async () => {
+        const text = cardHelpPromptEl.textContent || '';
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            const orig = cardHelpCopyBtn.textContent;
+            cardHelpCopyBtn.textContent = '✓ Copied';
+            setTimeout(() => { cardHelpCopyBtn.textContent = orig; }, 1600);
+            showBanner('info', 'Copied full Hand-the-Wheel prompt for new machine / cold chat.');
+          }
+        } catch {}
+      });
+    }
+    if (cardHelpModal) {
+      cardHelpModal.addEventListener('click', (e) => {
+        if (e.target === cardHelpModal) cardHelpModal.classList.remove('open');
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && cardHelpModal && cardHelpModal.classList.contains('open')) {
+        cardHelpModal.classList.remove('open');
+      }
+    });
 
     if (alertsToggleBtn) {
       alertsToggleBtn.addEventListener('click', async () => {

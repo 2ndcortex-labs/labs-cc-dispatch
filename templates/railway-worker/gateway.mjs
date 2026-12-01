@@ -1117,7 +1117,7 @@ export function inspectTerminalPane() {
   };
 }
 
-export function maybeLaunchClaudeInTerminal({ mode = 'auto', trigger = 'auto-open' } = {}) {
+export function maybeLaunchClaudeInTerminal({ mode = 'auto', trigger = 'auto-open', resumeSessionId = '' } = {}) {
   const pane = inspectTerminalPane();
   if (!pane.ok || pane.paneStatus !== 'shell_idle') {
     return {
@@ -1154,16 +1154,22 @@ export function maybeLaunchClaudeInTerminal({ mode = 'auto', trigger = 'auto-ope
   const st = readClaudeState();
   const billing = st.billing || { mode: 'interactive', isApiBilled: false, credentialsPresent: false };
   const lastSessionId = String(st.lastSessionId || '').trim();
+  const cleanResumeId = typeof resumeSessionId === 'string' && /^[A-Za-z0-9._-]+$/.test(resumeSessionId.trim())
+    ? resumeSessionId.trim()
+    : '';
   const needsInteractiveLogin = billing.mode === 'interactive' && !billing.credentialsPresent;
 
   let command = 'cc-launch';
-  let action = lastSessionId ? 'resume' : 'launch';
+  let action = (cleanResumeId || lastSessionId) ? 'resume' : 'launch';
   if (mode === 'login' || (mode === 'auto' && needsInteractiveLogin)) {
-    command = 'claude auth login && cc-launch';
+    command = cleanResumeId ? `claude auth login && cc-launch --id ${cleanResumeId}` : 'claude auth login && cc-launch';
     action = 'login-and-launch';
   } else if (mode === 'fresh') {
     command = 'cc-launch --fresh';
     action = 'fresh';
+  } else if (cleanResumeId) {
+    command = `cc-launch --id ${cleanResumeId}`;
+    action = 'resume';
   }
 
   const tmuxBin = process.env.TMUX_BIN || 'tmux';
@@ -3177,7 +3183,8 @@ export const server = http.createServer((req, res) => {
     if (isEmbed) {
       return proxyRequest(req, res, { port: ttydPort, path: '/terminal/' });
     }
-    const autoLaunch = maybeLaunchClaudeInTerminal({ mode: 'auto', trigger: 'auto-open' });
+    const resumeSessionId = urlObj.searchParams.get('resume') || '';
+    const autoLaunch = maybeLaunchClaudeInTerminal({ mode: 'auto', trigger: 'auto-open', resumeSessionId });
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
