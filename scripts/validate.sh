@@ -1366,14 +1366,16 @@ try {
   assert.ok(html.includes('Fable'));
   assert.ok(html.includes('Use +Work button to add work item'));
   assert.ok(html.includes('+ Work'));
-  assert.ok(html.includes('+ New Worker'));
+  assert.ok(html.includes('+ New Bus'));
+  assert.ok(html.includes('Fleet: 2ndcortex-labs'));
   assert.ok(html.includes('id="fleet-railway-pill"'));
   assert.ok(html.includes('id="new-worker-modal"'));
   assert.ok(html.includes('id="nw-flavor"'));
   assert.ok(html.includes('id="doc-preview-modal"'));
   assert.ok(html.includes('id="docs-help-modal"'));
   assert.ok(html.includes('cc-chauf-docs'));
-  assert.ok(html.includes('Bare (Empty /workspace)'));
+  assert.ok(html.includes('Coach (Corhub / Roadwork)'));
+  assert.ok(html.includes('Express (Bare / empty /workspace)'));
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch, 'dashboard HTML must include inline script');
   new Function(scriptMatch[1]);
@@ -2431,9 +2433,9 @@ globalThis.fetch = async (url, init = {}) => {
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (q.includes('projectCreate')) {
-      assert.equal(body.variables.input.name, 'rw-alpha-site');
+      assert.equal(body.variables.input.name, 'cc-alpha-site');
       return new Response(JSON.stringify({
-        data: { projectCreate: { id: 'proj-alpha', name: 'rw-alpha-site', environments: { edges: [{ node: { id: 'env-alpha', name: 'production' } }] } } },
+        data: { projectCreate: { id: 'proj-alpha', name: 'cc-alpha-site', environments: { edges: [{ node: { id: 'env-alpha', name: 'production' } }] } } },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (q.includes('serviceCreate')) {
@@ -2463,7 +2465,7 @@ globalThis.fetch = async (url, init = {}) => {
     }
   }
 
-  if (u.includes('/cfd_tunnel?name=rw-alpha-site')) {
+  if (u.includes('/cfd_tunnel?name=cc-alpha-site') || u.includes('/cfd_tunnel?name=rw-alpha-site')) {
     return new Response(JSON.stringify({ success: true, result: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
   if (u.endsWith('/cfd_tunnel') && method === 'POST') {
@@ -2556,7 +2558,7 @@ try {
     headers: { 'Cf-Access-Jwt-Assertion': 'fake', 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
     body: JSON.stringify({
       slug: 'alpha-site',
-      workerFlavor: 'bare',
+      busType: 'express',
       billingMode: 'interactive',
       priority: 1,
       initialWorkTitle: 'Stand up Alpha Site',
@@ -2567,7 +2569,9 @@ try {
   const provData = await provRes.json();
   assert.equal(provData.ok, true);
   assert.equal(provData.slug, 'alpha-site');
+  assert.equal(provData.busType, 'express');
   assert.equal(provData.workerFlavor, 'bare');
+  assert.equal(provData.tunnel.name, 'cc-alpha-site');
   assert.equal(provData.urls.terminal, 'https://alpha-site.mytunnels.fyi/terminal');
   assert.equal(provData.urls.preview, 'https://alpha-site-preview.mytunnels.fyi');
   assert.equal(provData.tunnel.previewHostname, 'alpha-site-preview.mytunnels.fyi');

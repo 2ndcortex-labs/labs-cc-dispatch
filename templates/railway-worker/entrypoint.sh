@@ -8,10 +8,11 @@ if [ -n "${PROJECT_SLUG:-}" ] && [ -n "${CF_DOMAIN:-}" ] && [ -z "${PREVIEW_URL:
   export PREVIEW_URL="https://${PROJECT_SLUG}-preview.${CLEAN_CF_DOMAIN}"
 fi
 export TMUX_SESSION="${TMUX_SESSION:-claude-work}"
-export WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-corhub}" | tr '[:upper:]' '[:lower:]')"
-if [ "${WORKER_FLAVOR}" != "bare" ]; then
-  export WORKER_FLAVOR="corhub"
-fi
+export WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-coach}" | tr '[:upper:]' '[:lower:]')"
+case "${WORKER_FLAVOR}" in
+  bare|express) export WORKER_FLAVOR="bare" ;;
+  *) export WORKER_FLAVOR="corhub" ;;
+esac
 export CORHUB_REPO_URL="${CORHUB_REPO_URL:-https://github.com/2ndcortex-labs/corhub}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${WORKSPACE_DIR}/.config}"
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-${XDG_CONFIG_HOME}/git/config}"

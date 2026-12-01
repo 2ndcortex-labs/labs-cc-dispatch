@@ -2,7 +2,7 @@
 
 > **System-managed.** This file is auto-synced from `labs-cc-dispatch`. Never edit files in this `cc-chauf` runtime repo directly.
 
-You are a **Chauffeur (`chauf`)** running an ephemeral shift (Antigravity or Codex) driving a single isolated Claude Code (CC) worker on behalf of the Operator. Because another Chauffeur on a different tool or host may take the next shift, you MUST load fresh system, org, and worker context before taking any action.
+You are a **Chauffeur (`chauf`)** running an ephemeral shift (Antigravity or Codex) driving a single isolated Claude Code **Bus** (either **Coach** [`corhub`/Roadwork] or **Express** [`bare`/empty `/workspace`]) on behalf of the Operator's **Fleet**. Because another Chauffeur on a different tool or host may take the next shift, you MUST load fresh system, fleet, and bus context before taking any action.
 
 All system mechanics (derived worker & Dispatch endpoints, auth, CLI flags, exit codes `42`/`43`, and MCP calls) live in `.agents/skills/cc-chauf-drive/SKILL.md` — read it whenever driving a worker. To scaffold or author a worker's `chauf-docs` before starting a drive, read and follow `.agents/skills/cc-chauf-docs/SKILL.md`.
 

@@ -173,6 +173,16 @@ function pickWorkspace(workspaces, env = {}) {
   return list[0];
 }
 
+const RESERVED_BUS_NAMES = new Set(['cc-dispatch', 'cc-orchestrations']);
+
+export function parseBusProjectSlug(name = '') {
+  const n = String(name || '').trim();
+  if (!n || RESERVED_BUS_NAMES.has(n)) return '';
+  if (n.startsWith('cc-')) return n.slice(3);
+  if (n.startsWith('rw-')) return n.slice(3);
+  return '';
+}
+
 export async function getFleetRailwayUsage(env = {}, { forceFresh = false, nowMs = Date.now() } = {}) {
   const token = cleanToken(env.RAILWAY_API_TOKEN);
   if (!token) {
@@ -190,10 +200,17 @@ export async function getFleetRailwayUsage(env = {}, { forceFresh = false, nowMs
     return { enabled: true, workspaceId: '', workspaceName: '', fetchedAt: new Date(nowMs).toISOString(), currentUsd: 0, estimatedUsd: 0, bySlug: {} };
   }
 
-  const projects = (ws.projects?.edges || [])
-    .map((e) => e?.node)
-    .filter((p) => p && typeof p.name === 'string' && p.name.startsWith('rw-'))
-    .slice(0, 25);
+  const projectsBySlug = new Map();
+  for (const e of ws.projects?.edges || []) {
+    const p = e?.node;
+    const slug = parseBusProjectSlug(p?.name);
+    if (!slug) continue;
+    // Prefer cc-<slug> over legacy rw-<slug> if both exist
+    if (!projectsBySlug.has(slug) || p.name.startsWith('cc-')) {
+      projectsBySlug.set(slug, p);
+    }
+  }
+  const projects = [...projectsBySlug.values()].slice(0, 25);
 
   let rawFleetCurrent = 0;
   let rawFleetEstimated = 0;
@@ -208,7 +225,7 @@ export async function getFleetRailwayUsage(env = {}, { forceFresh = false, nowMs
   const bySlug = {};
 
   const results = await Promise.all(projects.map(async (proj) => {
-    const slug = proj.name.slice(3);
+    const slug = parseBusProjectSlug(proj.name);
     try {
       const u = await railwayGraphQL(token, PROJECT_USAGE_QUERY, {
         projectId: proj.id,
@@ -331,16 +348,27 @@ export async function provisionCloudflareTunnel(env, slug) {
     throw new Error('Cloudflare provisioning requires CF_ACCOUNT_ID, CF_ZONE_ID, CF_API_TOKEN, and CF_DOMAIN.');
   }
 
-  const tunnelName = `rw-${slug}`;
+  let tunnelName = `cc-${slug}`;
+  const legacyTunnelName = `rw-${slug}`;
   const hostname = `${slug}.${domain}`;
   const previewHostname = `${slug}-preview.${domain}`;
 
-  // 1. Reuse existing active tunnel or create new one
-  const existing = await cfRequest(
+  // 1. Reuse existing active cc-<slug> (or legacy rw-<slug>) tunnel, or create new cc-<slug>
+  const existingCc = await cfRequest(
     apiToken,
     `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel?name=${encodeURIComponent(tunnelName)}&is_deleted=false`
   );
-  let tunnelId = Array.isArray(existing) && existing[0]?.id ? existing[0].id : '';
+  let tunnelId = Array.isArray(existingCc) && existingCc[0]?.id ? existingCc[0].id : '';
+  if (!tunnelId) {
+    const existingLegacy = await cfRequest(
+      apiToken,
+      `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel?name=${encodeURIComponent(legacyTunnelName)}&is_deleted=false`
+    );
+    if (Array.isArray(existingLegacy) && existingLegacy[0]?.id) {
+      tunnelId = existingLegacy[0].id;
+      tunnelName = legacyTunnelName;
+    }
+  }
   const existed = Boolean(tunnelId);
 
   if (!tunnelId) {
@@ -486,19 +514,20 @@ export async function provisionRailwayWorker(env, {
     throw new Error('RAILWAY_API_TOKEN secret is not configured on CC Dispatch.');
   }
 
-  const targetName = `rw-${slug}`;
+  const targetName = `cc-${slug}`;
+  const legacyTargetName = `rw-${slug}`;
   const containerImage = String(image || '').trim() || defaultWorkerImage(env);
 
-  // 1. Discover workspace & check whether rw-<slug> already exists
+  // 1. Discover workspace & check whether cc-<slug> (or legacy rw-<slug>) already exists
   const wsData = await railwayGraphQL(railwayToken, WORKSPACES_QUERY, {}, 10000);
   const ws = pickWorkspace(wsData?.me?.workspaces, env);
   if (!ws?.id) {
     throw new Error('No Railway workspace found for the configured RAILWAY_API_TOKEN.');
   }
 
-  const existingProject = (ws.projects?.edges || [])
-    .map((e) => e?.node)
-    .find((p) => p && p.name === targetName);
+  const allProjects = (ws.projects?.edges || []).map((e) => e?.node).filter(Boolean);
+  const existingProject = allProjects.find((p) => p.name === targetName)
+    || allProjects.find((p) => p.name === legacyTargetName);
 
   let projectId = existingProject?.id || '';
   let envEdges = existingProject?.environments?.edges || [];
@@ -565,7 +594,8 @@ export async function provisionRailwayWorker(env, {
   }
 
   // 4. Upsert runtime environment variables (skipDeploys: true so image + volume land together)
-  const cleanFlavor = String(workerFlavor || 'corhub').trim().toLowerCase() === 'bare' ? 'bare' : 'corhub';
+  const rawFlavor = String(workerFlavor || 'coach').trim().toLowerCase();
+  const cleanFlavor = (rawFlavor === 'bare' || rawFlavor === 'express') ? 'bare' : 'corhub';
   const variables = {
     PROJECT_SLUG: slug,
     WORKER_FLAVOR: cleanFlavor,

@@ -250,16 +250,27 @@ export async function listWorkerTunnels(env) {
   }
 
   const tunnels = Array.isArray(res.data.result) ? res.data.result : [];
-  return tunnels
-    .filter((t) => typeof t?.name === 'string' && t.name.startsWith('rw-'))
-    .map((t) => ({
-      slug: t.name.slice(3),
-      tunnelName: t.name,
-      tunnelId: t.id || '',
-      tunnelStatus: t.status || 'unknown',
-      createdAt: t.created_at || '',
-    }))
-    .filter((t) => VALID_SLUG_RE.test(t.slug));
+  const bySlug = new Map();
+  for (const t of tunnels) {
+    if (typeof t?.name !== 'string') continue;
+    const isCc = t.name.startsWith('cc-');
+    const isLegacyRw = t.name.startsWith('rw-');
+    if (!isCc && !isLegacyRw) continue;
+    if (RESERVED_SLUGS.has(t.name)) continue;
+    const slug = t.name.slice(3);
+    if (!VALID_SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) continue;
+    // Prefer cc-<slug> over legacy rw-<slug> if both exist
+    if (!bySlug.has(slug) || isCc) {
+      bySlug.set(slug, {
+        slug,
+        tunnelName: t.name,
+        tunnelId: t.id || '',
+        tunnelStatus: t.status || 'unknown',
+        createdAt: t.created_at || '',
+      });
+    }
+  }
+  return [...bySlug.values()];
 }
 
 export async function probeWorker(tunnel, env) {
@@ -675,10 +686,12 @@ export async function handleProvisionWorker(request, env) {
     }, 400);
   }
 
-  const workerFlavor = String(body.workerFlavor || 'corhub').trim().toLowerCase();
-  if (!['corhub', 'bare'].includes(workerFlavor)) {
-    return jsonResponse({ ok: false, error: 'workerFlavor must be corhub or bare.' }, 400);
+  const rawFlavor = String(body.busType || body.workerFlavor || 'coach').trim().toLowerCase();
+  if (!['coach', 'corhub', 'express', 'bare'].includes(rawFlavor)) {
+    return jsonResponse({ ok: false, error: 'busType / workerFlavor must be coach (corhub) or express (bare).' }, 400);
   }
+  const workerFlavor = (rawFlavor === 'bare' || rawFlavor === 'express') ? 'bare' : 'corhub';
+  const busType = workerFlavor === 'bare' ? 'express' : 'coach';
 
   const billingMode = String(body.billingMode || 'interactive').trim().toLowerCase();
   if (!['interactive', 'anthropic-api', 'openrouter'].includes(billingMode)) {
@@ -727,6 +740,7 @@ export async function handleProvisionWorker(request, env) {
     return jsonResponse({
       ok: true,
       slug,
+      busType,
       workerFlavor,
       billingMode,
       urls: {
@@ -1502,7 +1516,7 @@ function renderDashboardHtml(env) {
       <div>
         <h1>CC Dispatch <span id="attention-badge" class="badge warn" style="display:none"></span></h1>
         <div class="sub">
-          ${org ? `<span class="pill">Org: ${escapeHtml(org)}</span>` : ''}
+          ${org ? `<span class="pill">Fleet: ${escapeHtml(org)}</span>` : ''}
           <span class="pill">Domain: ${escapeHtml(domain)}</span>
           <span id="summary-pill" class="pill">Loading fleet...</span>
           <span id="fleet-railway-pill" class="pill" style="display:none"></span>
@@ -1512,7 +1526,7 @@ function renderDashboardHtml(env) {
         </div>
       </div>
       <div class="controls">
-        <button id="open-new-worker-btn" class="primary" type="button" data-tip="Provision a new isolated Railway worker (Cloudflare Tunnel + Railway project + /workspace volume) directly from Dispatch.">+ New Worker</button>
+        <button id="open-new-worker-btn" class="primary" type="button" data-tip="Provision a new isolated Bus (Cloudflare Tunnel + Railway project + /workspace volume) directly from Dispatch.">+ New Bus</button>
         <button id="open-new-order-btn" type="button">+ New Order</button>
         <button id="open-orderbook-btn" type="button">📋 Orderbook &amp; Progress</button>
         <button id="alerts-toggle-btn" class="alert-btn" type="button" title="Desktop notifications & subtle chime for Operator Feedback or Stale Orders">🔕 Alerts</button>
@@ -1527,41 +1541,41 @@ function renderDashboardHtml(env) {
     <section id="plan-bar" class="plan-bar"></section>
     <div id="banner" class="banner" role="status"></div>
     <main id="fleet-grid" class="grid">
-      <div class="empty">Discovering active <code>rw-*</code> Railway workers...</div>
+      <div class="empty">Discovering active buses in this fleet...</div>
     </main>
   </div>
 
-  <!-- Provision New Worker Modal -->
+  <!-- Provision New Bus Modal -->
   <div id="new-worker-modal" class="modal-backdrop">
     <div class="modal">
       <div class="modal-head">
-        <h2>🚀 Provision New Railway Worker</h2>
+        <h2>🚀 Provision New Bus</h2>
         <div style="display:flex;gap:8px;align-items:center">
-          <button id="nw-help-btn" type="button" class="help-circle nw-help-btn" data-tip="Show field guide &amp; post-provisioning checklist" aria-label="Provision Worker Help">?</button>
+          <button id="nw-help-btn" type="button" class="help-circle nw-help-btn" data-tip="Show field guide &amp; post-provisioning checklist" aria-label="Provision Bus Help">?</button>
           <button type="button" data-close-modal="new-worker-modal">✕</button>
         </div>
       </div>
       <div id="nw-help-panel" class="nw-help-panel">
         <ul class="help-list">
-          <li><span class="help-key">Worker Slug</span><span>Lowercase letters, digits, and hyphens (e.g. <code>client-alpha</code>). Creates Railway project <code>rw-&lt;slug&gt;</code>, a persistent <code>/workspace</code> volume, and Cloudflare Tunnel <code>https://&lt;slug&gt;.${escapeHtml(domain)}</code>.</span></li>
-          <li><span class="help-key">Worker Type</span><span><strong>Corhub</strong> installs the Roadwork framework in <code>/workspace/corhub/nexus</code>. <strong>Bare</strong> starts with an empty <code>/workspace</code> (plain Claude Code + persistent <code>/workspace/.config</code> for OAuth &amp; GitHub).</span></li>
-          <li><span class="help-key">Billing Mode</span><span><strong>Claude Sub</strong> is best for interactive, human-guided projects (persists OAuth on <code>/workspace</code>; enables Remote Control). <strong>Prefer Anthropic API or OpenRouter for recurring / factory / automated workers</strong>: API billing is built for unattended pipelines, avoids draining or hitting shared 5h/7d subscription caps &amp; rationing, and gives exact per-worker USD cost tracking (OpenRouter also unlocks multi-model / lower-cost routing). Keys go straight to Railway encrypted env vars (never stored in D1) and automatically park consumer OAuth so automated runs never fall back to your subscription.</span></li>
-          <li><span class="help-key">Initial Work</span><span>Optional first task queued straight into the Dispatch Orderbook so it appears in the worker card's <strong>WORK</strong> section immediately.</span></li>
-          <li><span class="help-key">Image (Adv.)</span><span>Pre-built GHCR worker image (defaults to <code>${escapeHtml(defaultWorkerImage(env))}</code>). Make sure the GHCR package is published &amp; Public (or <code>GHCR_TOKEN</code> is synced).</span></li>
+          <li><span class="help-key">Bus Slug</span><span>Lowercase letters, digits, and hyphens (e.g. <code>client-alpha</code>). Creates Railway project <code>cc-&lt;slug&gt;</code>, a persistent <code>/workspace</code> volume, private preview URL <code>https://&lt;slug&gt;-preview.${escapeHtml(domain)}</code>, and Cloudflare Tunnel <code>https://&lt;slug&gt;.${escapeHtml(domain)}</code>.</span></li>
+          <li><span class="help-key">Bus Type</span><span><strong>🚌 Coach (Corhub)</strong> installs the Roadwork framework in <code>/workspace/corhub/nexus</code>. <strong>⚡ Express (Bare)</strong> starts with an empty <code>/workspace</code> (plain Claude Code + persistent <code>/workspace/.config</code> for OAuth &amp; GitHub).</span></li>
+          <li><span class="help-key">Billing Mode</span><span><strong>Claude Sub</strong> is best for interactive, human-guided projects (persists OAuth on <code>/workspace</code>; enables Remote Control). <strong>Prefer Anthropic API or OpenRouter for recurring / factory / automated buses</strong>: API billing is built for unattended pipelines, avoids draining or hitting shared 5h/7d subscription caps &amp; rationing, and gives exact per-bus USD cost tracking (OpenRouter also unlocks multi-model / lower-cost routing). Keys go straight to Railway encrypted env vars (never stored in D1) and automatically park consumer OAuth so automated runs never fall back to your subscription.</span></li>
+          <li><span class="help-key">Initial Work</span><span>Optional first task queued straight into the Dispatch Orderbook so it appears in the bus card's <strong>WORK</strong> section immediately.</span></li>
+          <li><span class="help-key">Image (Adv.)</span><span>Pre-built GHCR bus image (defaults to <code>${escapeHtml(defaultWorkerImage(env))}</code>). Make sure the GHCR package is published &amp; Public (or <code>GHCR_TOKEN</code> is synced).</span></li>
           <li><span class="help-key">Next Steps</span><span>Wait ~30–60s for Railway to boot → click <strong>Connect GitHub</strong> (<code>/github-auth</code>) → click <strong>Open Terminal</strong> to sign in (if Claude Sub) &amp; start rolling.</span></li>
         </ul>
       </div>
       <form id="new-worker-form" style="display:flex;flex-direction:column;gap:12px">
         <div class="form-grid">
           <div class="field">
-            <label for="nw-slug">Worker Slug</label>
+            <label for="nw-slug">Bus Slug</label>
             <input id="nw-slug" name="slug" required pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder="e.g. client-alpha" autocomplete="off" />
           </div>
           <div class="field">
-            <label for="nw-flavor">Worker Type</label>
+            <label for="nw-flavor">Bus Type</label>
             <select id="nw-flavor" name="workerFlavor">
-              <option value="corhub" selected>🛣️ Corhub (Roadwork framework)</option>
-              <option value="bare">🧰 Bare (Empty /workspace)</option>
+              <option value="coach" selected>🚌 Coach (Corhub / Roadwork)</option>
+              <option value="express">⚡ Express (Bare / empty /workspace)</option>
             </select>
           </div>
         </div>
@@ -1573,7 +1587,7 @@ function renderDashboardHtml(env) {
             <option value="openrouter">🔀 OpenRouter</option>
           </select>
         </div>
-        <div id="nw-preview" class="nw-preview">Railway: rw-&lt;slug&gt; · URL: https://&lt;slug&gt;.${escapeHtml(domain)}/terminal</div>
+        <div id="nw-preview" class="nw-preview">Railway: cc-&lt;slug&gt; (Coach) · URL: https://&lt;slug&gt;.${escapeHtml(domain)}/terminal</div>
         <div id="nw-api-fields" class="form-grid" style="display:none">
           <div class="field">
             <label for="nw-api-key">API Key (sent directly to Railway env, never stored in D1)</label>
@@ -1604,7 +1618,7 @@ function renderDashboardHtml(env) {
           <textarea id="nw-work-notes" name="initialWorkDetails" style="min-height:58px" placeholder="Optional repo URL, acceptance criteria, or brief..."></textarea>
         </div>
         <details class="ob-details">
-          <summary>Advanced: Pre-built Worker Container Image</summary>
+          <summary>Advanced: Pre-built Bus Container Image</summary>
           <div class="field" style="margin-top:8px">
             <label for="nw-image">GHCR / Docker Image</label>
             <input id="nw-image" name="image" placeholder="${escapeHtml(defaultWorkerImage(env))}" value="${escapeHtml(defaultWorkerImage(env))}" autocomplete="off" />
@@ -1613,7 +1627,7 @@ function renderDashboardHtml(env) {
         <div id="nw-status" class="nw-status" role="status"></div>
         <div style="display:flex;justify-content:flex-end;gap:8px">
           <button type="button" data-close-modal="new-worker-modal">Close</button>
-          <button id="nw-submit-btn" type="submit" class="primary">🚀 Provision Worker</button>
+          <button id="nw-submit-btn" type="submit" class="primary">🚀 Provision Bus</button>
         </div>
       </form>
     </div>
@@ -1629,7 +1643,7 @@ function renderDashboardHtml(env) {
       <form id="new-order-form" style="display:flex;flex-direction:column;gap:12px">
         <div class="form-grid">
           <div class="field">
-            <label for="ord-slug">Target Worker Slug</label>
+            <label for="ord-slug">Target Bus Slug</label>
             <input id="ord-slug" name="worker_slug" list="worker-slugs-list" required placeholder="e.g. test-worker" autocomplete="off" />
             <datalist id="worker-slugs-list"></datalist>
           </div>
@@ -1674,7 +1688,7 @@ function renderDashboardHtml(env) {
         <button type="button" id="tab-orders" class="tab-btn active">Work Orders</button>
         <button type="button" id="tab-progress" class="tab-btn">Progress Feed</button>
         <select id="ob-filter-slug" class="prio-select" style="margin-left:auto">
-          <option value="">All Workers</option>
+          <option value="">All Buses</option>
         </select>
         <button type="button" id="ob-refresh-btn">Refresh</button>
       </div>
@@ -1708,7 +1722,7 @@ function renderDashboardHtml(env) {
         <button type="button" data-close-modal="docs-help-modal">✕</button>
       </div>
       <div class="docs-help-callout">
-        <strong>Complete these docs before starting a drive!</strong> Chauf Docs are read by the <strong>Chauffeur session</strong> (typically running in Antigravity or Codex) to define <em>how the Chauffeur is to drive this worker to its intended destination</em>. Starting a drive on empty stubs leaves an ephemeral Chauffeur without a destination, quality bar, or escalation boundaries.
+        <strong>Complete these docs before starting a drive!</strong> Chauf Docs are read by the <strong>Chauffeur session</strong> (typically running in Antigravity or Codex) to define <em>how the Chauffeur is to drive this bus to its intended destination</em>. Starting a drive on empty stubs leaves an ephemeral Chauffeur without a destination, quality bar, or escalation boundaries.
       </div>
       <div class="help-prompt-box">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:#8b949e;flex-wrap:wrap;">
@@ -1721,20 +1735,20 @@ function renderDashboardHtml(env) {
         <pre id="docs-help-prompt" class="help-prompt-pre"></pre>
       </div>
       <ul class="help-list">
-        <li><span class="help-key">Where They Live</span><span id="docs-help-arch">Stored in your org&rsquo;s private <code>chauf-docs</code> GitHub repo under <code>workers/&lt;slug&gt;/</code> — strictly separate from the worker&rsquo;s code repo (<code>nexus-&lt;slug&gt;</code> or bare <code>/workspace</code>). Org-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>workers/&lt;slug&gt;/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.</span></li>
-        <li><span class="help-key">How Chauffeur Uses Them</span><span>Every Chauffeur shift is <strong>ephemeral</strong> (can switch between Antigravity, Codex, or hosts anytime). On Turn 1 it runs <code>chauf-docs.sh hydrate &lt;slug&gt;</code> to load <code>shared/PLAYBOOK.md</code> + all worker docs, drives Claude Code in the Operator&rsquo;s voice (never revealing <code>chauf-docs</code> to Claude Code), and saves updated handoff/decisions via <code>chauf-docs.sh save</code> at shift end.</span></li>
-        <li><span class="help-key">Complete Before Driving</span><span><strong><code>northstar.md</code></strong> (destination &amp; definition of done) · <strong><code>manifesto.md</code></strong> (principles, quality bar &amp; non-negotiables) · <strong><code>BRIEF.md</code></strong> (scope, stack, repos &amp; constraints) · <strong><code>PLAYBOOK_local.md</code></strong> (worker-specific driving rules, test/deploy gates &amp; when to escalate to you).</span></li>
+        <li><span class="help-key">Where They Live</span><span id="docs-help-arch">Stored in your fleet&rsquo;s private <code>chauf-docs</code> GitHub repo under <code>workers/&lt;slug&gt;/</code> — strictly separate from the bus&rsquo;s code repo (<code>nexus-&lt;slug&gt;</code> or Express <code>/workspace</code>). Fleet-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>workers/&lt;slug&gt;/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.</span></li>
+        <li><span class="help-key">How Chauffeur Uses Them</span><span>Every Chauffeur shift is <strong>ephemeral</strong> (can switch between Antigravity, Codex, or hosts anytime). On Turn 1 it runs <code>chauf-docs.sh hydrate &lt;slug&gt;</code> to load <code>shared/PLAYBOOK.md</code> + all bus docs, drives Claude Code in the Operator&rsquo;s voice (never revealing <code>chauf-docs</code> to Claude Code), and saves updated handoff/decisions via <code>chauf-docs.sh save</code> at shift end.</span></li>
+        <li><span class="help-key">Complete Before Driving</span><span><strong><code>northstar.md</code></strong> (destination &amp; definition of done) · <strong><code>manifesto.md</code></strong> (principles, quality bar &amp; non-negotiables) · <strong><code>BRIEF.md</code></strong> (scope, stack, repos &amp; constraints) · <strong><code>PLAYBOOK_local.md</code></strong> (bus-specific driving rules, test/deploy gates &amp; when to escalate to you).</span></li>
         <li><span class="help-key">Auto-Updated by Chauf</span><span><strong><code>HANDOFF.md</code></strong> (shift-to-shift baton) and <strong><code>DECISIONS.md</code></strong> (running decision log) are maintained automatically by the Chauffeur during &amp; at the end of shifts — optional before Shift 1 unless you already have prior state or locked-in decisions to note.</span></li>
         <li><span class="help-key">How to Edit</span><span>Run the <strong><code>cc-chauf-docs</code></strong> skill in a Chauffeur session (scaffolds missing stubs, interviews you, writes &amp; pushes safely with secret-scanning) — or hover any <code>.md</code> chip on the card for a read-only preview and click it to edit directly in GitHub.</span></li>
       </ul>
     </div>
   </div>
 
-  <!-- Worker Card Help Modal -->
+  <!-- Bus Card Help Modal -->
   <div id="card-help-modal" class="modal-backdrop">
     <div class="modal">
       <div class="modal-head">
-        <h2 id="card-help-title">Worker Guide</h2>
+        <h2 id="card-help-title">Bus Guide</h2>
         <button type="button" data-close-modal="card-help-modal">✕</button>
       </div>
       <div id="card-help-snapshot" class="mode-strip" style="background:#0d1117;border:1px solid #21262d;border-radius:8px;padding:8px 10px;"></div>
@@ -2184,7 +2198,7 @@ function renderDashboardHtml(env) {
           fleetRailwayEl.textContent = '🚂 Railway: $' + Number(rw.currentUsd).toFixed(2) + ' · ~$' + Number(rw.estimatedUsd || 0).toFixed(2) + '/mo';
           const b = rw.breakdown || {};
           const eb = rw.estimatedBreakdown || {};
-          fleetRailwayEl.dataset.tip = 'Fleet Railway compute spend across ' + (rw.workerProjectCount || 0) + ' rw-* worker(s) — Current: RAM $' + Number(b.memoryUsd || 0).toFixed(2) + ' · CPU $' + Number(b.cpuUsd || 0).toFixed(2) + ' · Disk $' + Number(b.diskUsd || 0).toFixed(2) + ' · Egress $' + Number(b.networkUsd || 0).toFixed(2) + ' | Est/mo: RAM $' + Number(eb.memoryUsd || 0).toFixed(2) + ' · CPU $' + Number(eb.cpuUsd || 0).toFixed(2) + ' (cached 5m; click Refresh for live pull).';
+          fleetRailwayEl.dataset.tip = 'Fleet Railway compute spend across ' + (rw.workerProjectCount || 0) + ' bus(es) — Current: RAM $' + Number(b.memoryUsd || 0).toFixed(2) + ' · CPU $' + Number(b.cpuUsd || 0).toFixed(2) + ' · Disk $' + Number(b.diskUsd || 0).toFixed(2) + ' · Egress $' + Number(b.networkUsd || 0).toFixed(2) + ' | Est/mo: RAM $' + Number(eb.memoryUsd || 0).toFixed(2) + ' · CPU $' + Number(eb.cpuUsd || 0).toFixed(2) + ' (cached 5m; click Refresh for live pull).';
         } else {
           fleetRailwayEl.style.display = 'none';
         }
@@ -2199,12 +2213,12 @@ function renderDashboardHtml(env) {
       }
       const prevFilter = obFilterSlugEl.value;
       slugsListEl.innerHTML = workers.map((w) => '<option value="' + esc(w.slug) + '"></option>').join('');
-      obFilterSlugEl.innerHTML = '<option value="">All Workers</option>' + workers.map((w) => '<option value="' + esc(w.slug) + '"' + (w.slug === prevFilter ? ' selected' : '') + '>' + esc(w.slug) + '</option>').join('');
+      obFilterSlugEl.innerHTML = '<option value="">All Buses</option>' + workers.map((w) => '<option value="' + esc(w.slug) + '"' + (w.slug === prevFilter ? ' selected' : '') + '>' + esc(w.slug) + '</option>').join('');
       renderPlanBar(data);
       notifyNewAlerts(workers);
 
       if (workers.length === 0) {
-        gridEl.innerHTML = '<div class="empty">No active <code>rw-*</code> tunnels found in this Cloudflare account yet.</div>';
+        gridEl.innerHTML = '<div class="empty">No active buses found in this fleet yet. Click <strong>+ New Bus</strong> to spin one up.</div>';
         return;
       }
 
@@ -2293,11 +2307,14 @@ function renderDashboardHtml(env) {
         if (w.railway && w.railway.currentUsd !== null && w.railway.currentUsd !== undefined) {
           const rb = w.railway.breakdown || {};
           const reb = w.railway.estimatedBreakdown || {};
-          const rwTip = 'Railway spend for rw-' + w.slug + ' — Current: $' + Number(w.railway.currentUsd).toFixed(2) + ' (RAM $' + Number(rb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(rb.cpuUsd || 0).toFixed(2) + ', Disk $' + Number(rb.diskUsd || 0).toFixed(2) + ', Egress $' + Number(rb.networkUsd || 0).toFixed(2) + ') · Est/mo: ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + ' (RAM $' + Number(reb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(reb.cpuUsd || 0).toFixed(2) + '). Click to open in Railway.';
+          const rwTip = 'Railway spend for ' + w.slug + ' — Current: $' + Number(w.railway.currentUsd).toFixed(2) + ' (RAM $' + Number(rb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(rb.cpuUsd || 0).toFixed(2) + ', Disk $' + Number(rb.diskUsd || 0).toFixed(2) + ', Egress $' + Number(rb.networkUsd || 0).toFixed(2) + ') · Est/mo: ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + ' (RAM $' + Number(reb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(reb.cpuUsd || 0).toFixed(2) + '). Click to open in Railway.';
           railwayBadgeHtml = '<a class="pill railway-pill" href="' + esc(w.railway.dashboardUrl || 'https://railway.com') + '" target="_blank" rel="noopener noreferrer" data-tip="' + esc(rwTip) + '">🚂 $' + Number(w.railway.currentUsd).toFixed(2) + ' · ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + '/mo</a>';
         }
-        const flavorBadgeHtml = (w.workerFlavor === 'bare' || (w.terminal && w.terminal.workerFlavor === 'bare'))
-          ? '<span class="pill" data-tip="Bare Claude Code worker (empty /workspace; no corhub framework).">🧰 Bare</span>'
+        const isExpressBus = w.workerFlavor === 'bare' || (w.terminal && w.terminal.workerFlavor === 'bare');
+        const flavorBadgeHtml = w.fullStatusAvailable
+          ? (isExpressBus
+              ? '<span class="pill" data-tip="Bus Type: Express (bare empty /workspace; no corhub framework).">⚡ Express</span>'
+              : '<span class="pill" data-tip="Bus Type: Coach (Corhub / Roadwork framework in /workspace/corhub/nexus).">🚌 Coach</span>')
           : '';
         const modeStripHtml =
           '<div class="mode-strip">' +
@@ -2875,7 +2892,7 @@ function renderDashboardHtml(env) {
         ? latestData.workers.find((item) => item.slug === slug)
         : null;
       if (!w) return;
-      cardHelpTitleEl.textContent = 'Worker Guide — ' + w.slug;
+      cardHelpTitleEl.textContent = 'Bus Guide — ' + w.slug;
       const modeInfo = getWorkerModeBadge(w);
       const ccPermInfo = getClaudePermissionModeBadge(w);
       const bil = w.billing || { mode: 'interactive' };
@@ -2925,7 +2942,7 @@ function renderDashboardHtml(env) {
       }
       if (docsHelpArchEl) {
         docsHelpArchEl.innerHTML =
-          'Stored in your org&rsquo;s private <code>' + esc(repo) + '</code> GitHub repo under <code>workers/' + esc(cleanSlug) + '/</code> — strictly separate from the worker&rsquo;s code repo (<code>nexus-' + esc(cleanSlug) + '</code> or bare <code>/workspace</code>). Org-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>workers/' + esc(cleanSlug) + '/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.';
+          'Stored in your fleet&rsquo;s private <code>' + esc(repo) + '</code> GitHub repo under <code>workers/' + esc(cleanSlug) + '/</code> — strictly separate from the bus&rsquo;s code repo (<code>nexus-' + esc(cleanSlug) + '</code> or Express <code>/workspace</code>). Fleet-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>workers/' + esc(cleanSlug) + '/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.';
       }
       if (docsHelpModal) docsHelpModal.classList.add('open');
     }
@@ -3054,8 +3071,8 @@ function renderDashboardHtml(env) {
       if (!nwPreviewEl || !nwSlugEl) return;
       const raw = (nwSlugEl.value || '').trim().toLowerCase();
       const s = raw || '<slug>';
-      const fl = (nwFlavorEl && nwFlavorEl.value === 'bare') ? 'bare (/workspace)' : 'corhub';
-      nwPreviewEl.textContent = 'Railway: rw-' + s + ' (' + fl + ') · URL: https://' + s + '.' + DISPATCH_META.domain + '/terminal';
+      const fl = (nwFlavorEl && (nwFlavorEl.value === 'express' || nwFlavorEl.value === 'bare')) ? 'Express · bare' : 'Coach · corhub';
+      nwPreviewEl.textContent = 'Railway: cc-' + s + ' (' + fl + ') · URL: https://' + s + '.' + DISPATCH_META.domain + '/terminal';
     }
     function syncNewWorkerBilling() {
       if (!nwBillingEl || !nwApiFieldsEl) return;
@@ -3091,7 +3108,8 @@ function renderDashboardHtml(env) {
       newWorkerForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const slug = (nwSlugEl?.value || '').trim().toLowerCase();
-        const workerFlavor = nwFlavorEl?.value || 'corhub';
+        const busType = nwFlavorEl?.value || 'coach';
+        const workerFlavor = (busType === 'express' || busType === 'bare') ? 'bare' : 'corhub';
         const billingMode = nwBillingEl?.value || 'interactive';
         const apiKey = (nwApiKeyEl?.value || '').trim();
         const model = (document.getElementById('nw-model')?.value || '').trim();
@@ -3103,13 +3121,13 @@ function renderDashboardHtml(env) {
         if (nwSubmitBtn) nwSubmitBtn.disabled = true;
         if (nwStatusEl) {
           nwStatusEl.className = 'nw-status info';
-          nwStatusEl.textContent = 'Provisioning Cloudflare Tunnel, DNS CNAME, Railway project rw-' + slug + ' (' + workerFlavor + '), /workspace volume, and launching container...';
+          nwStatusEl.textContent = 'Provisioning Cloudflare Tunnel, DNS CNAMEs, Railway project cc-' + slug + ' (' + busType + '), /workspace volume, and launching bus...';
         }
         try {
           const res = await fetch('/api/workers/provision', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-            body: JSON.stringify({ slug, workerFlavor, billingMode, apiKey, model, initialWorkTitle, initialWorkDetails, priority, image }),
+            body: JSON.stringify({ slug, busType, workerFlavor, billingMode, apiKey, model, initialWorkTitle, initialWorkDetails, priority, image }),
           });
           const data = await res.json().catch(() => ({ ok: false, error: 'Unexpected response from /api/workers/provision' }));
           if (!res.ok || !data.ok) {
@@ -3121,18 +3139,20 @@ function renderDashboardHtml(env) {
           }
           if (nwApiKeyEl) nwApiKeyEl.value = '';
           if (nwStatusEl) {
+            const typeLabel = (data.busType || busType) === 'express' ? '⚡ Express' : '🚌 Coach';
             nwStatusEl.className = 'nw-status ok';
             nwStatusEl.innerHTML =
-              '<strong>Worker ' + esc(data.slug) + ' (' + esc(data.workerFlavor || workerFlavor) + ') provisioned &amp; deploying!</strong>' +
+              '<strong>Bus ' + esc(data.slug) + ' (' + esc(typeLabel) + ') provisioned &amp; deploying!</strong>' +
               ' Image: <code>' + esc(data.railway?.image || image) + '</code>' +
               (data.initialOrder ? (' · Queued initial work <code>' + esc(data.initialOrder.id) + '</code>') : '') +
               '<div class="nw-links">' +
                 '<a class="btn primary" href="' + esc(data.urls?.terminal || '#') + '" target="_blank" rel="noopener noreferrer">Open Terminal</a>' +
                 '<a class="btn" href="' + esc(data.urls?.githubAuth || '#') + '" target="_blank" rel="noopener noreferrer">Connect GitHub</a>' +
+                '<a class="btn" href="' + esc(data.urls?.preview || '#') + '" target="_blank" rel="noopener noreferrer">Preview URL</a>' +
                 '<a class="btn" href="' + esc(data.urls?.railway || '#') + '" target="_blank" rel="noopener noreferrer">Open Railway</a>' +
               '</div>';
           }
-          showBanner('info', 'Provisioned worker ' + data.slug + ' (rw-' + data.slug + ') — booting on Railway now.');
+          showBanner('info', 'Provisioned bus ' + data.slug + ' (cc-' + data.slug + ') — booting on Railway now.');
           await loadFleet(true);
         } catch (err) {
           if (nwStatusEl) {

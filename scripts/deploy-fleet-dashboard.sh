@@ -18,8 +18,8 @@ LITE_MODE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --org)
-      export SCL_ORG="${2:?Missing value for --org}"
+    --org|--fleet)
+      export SCL_ORG="${2:?Missing value for $1}"
       shift 2
       ;;
     --subdomain)

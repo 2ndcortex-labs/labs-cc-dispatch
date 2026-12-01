@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "${1:-}" = "--org" ]; then
-  export SCL_ORG="${2:?Missing value for --org}"
+if [ "${1:-}" = "--org" ] || [ "${1:-}" = "--fleet" ]; then
+  export SCL_ORG="${2:?Missing value for $1}"
   shift 2
 fi
 
-PROJECT_SLUG="${1:?Usage: provision-cf-tunnel.sh [--org <org>] <project-slug>}"
+PROJECT_SLUG="${1:?Usage: provision-cf-tunnel.sh [--fleet <fleet>] <bus-slug>}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/load-env.sh"
@@ -19,7 +19,8 @@ source "${SCRIPT_DIR}/load-env.sh"
 CLEAN_TOKEN=$(printf '%s' "${SCL_CF_API_TOKEN}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+//')
 CLEAN_DOMAIN=$(printf '%s' "${SCL_CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's/^\*\.//')
 
-TUNNEL_NAME="rw-${PROJECT_SLUG}"
+TUNNEL_NAME="cc-${PROJECT_SLUG}"
+LEGACY_TUNNEL_NAME="rw-${PROJECT_SLUG}"
 HOSTNAME="${PROJECT_SLUG}.${CLEAN_DOMAIN}"
 PREVIEW_HOSTNAME="${PROJECT_SLUG}-preview.${CLEAN_DOMAIN}"
 CF_API="https://api.cloudflare.com/client/v4"
@@ -27,6 +28,12 @@ CF_API="https://api.cloudflare.com/client/v4"
 EXISTING_ID=$(curl -fsSL "${CF_API}/accounts/${SCL_CF_ACCOUNT_ID}/cfd_tunnel?name=${TUNNEL_NAME}&is_deleted=false" \
   -H "Authorization: Bearer ${CLEAN_TOKEN}" \
   -H "Content-Type: application/json" | jq -r '.result[0].id // empty')
+
+if [ -z "${EXISTING_ID}" ] || [ "${EXISTING_ID}" = "null" ]; then
+  EXISTING_ID=$(curl -fsSL "${CF_API}/accounts/${SCL_CF_ACCOUNT_ID}/cfd_tunnel?name=${LEGACY_TUNNEL_NAME}&is_deleted=false" \
+    -H "Authorization: Bearer ${CLEAN_TOKEN}" \
+    -H "Content-Type: application/json" | jq -r '.result[0].id // empty')
+fi
 
 if [ -n "${EXISTING_ID}" ] && [ "${EXISTING_ID}" != "null" ]; then
   TUNNEL_ID="${EXISTING_ID}"

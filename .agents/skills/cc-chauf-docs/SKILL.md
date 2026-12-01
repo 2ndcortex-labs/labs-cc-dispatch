@@ -6,9 +6,9 @@ description: Scaffold, interview, author, and safely save a worker's chauf-docs 
 # Skill: Create & Author Chauf Docs (`workers/<project-slug>/`)
 
 Use this skill inside a **Chauffeur session** (Antigravity or Codex running in `cc-chauf`) whenever:
-- A brand-new worker was provisioned (e.g. via **`+ New Worker`** on CC Dispatch) and does not yet have completed `chauf-docs`.
+- A brand-new **Bus** was provisioned (e.g. via **`+ New Bus`** on CC Dispatch — either **Coach** [`corhub`] or **Express** [`bare`]) and does not yet have completed `chauf-docs`.
 - The Operator asks to *"set up chauf-docs for `<slug>`"*, *"write/update the docs for `<slug>`"*, or *"prepare `<slug>` for a drive"*.
-- `chauf-docs.sh hydrate <slug>` reveals empty/placeholder stubs in `workers/<slug>/` — **never start driving a worker until its core docs are completed.**
+- `chauf-docs.sh hydrate <slug>` reveals empty/placeholder stubs in `workers/<slug>/` — **never start driving a bus until its 4 core direction docs are completed.**
 
 ---
 

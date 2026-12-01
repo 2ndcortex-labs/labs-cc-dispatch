@@ -113,8 +113,8 @@ SET_ADMIN_KEY=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --org)
-      ORG="${2:?Missing value for --org}"
+    --org|--fleet)
+      ORG="${2:?Missing value for $1}"
       shift 2
       ;;
     --gcp-project)

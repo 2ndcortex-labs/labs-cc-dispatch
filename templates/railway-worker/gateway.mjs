@@ -182,7 +182,8 @@ function getGitHubAuthPaths() {
 }
 
 function getWorkerFlavor() {
-  return String(process.env.WORKER_FLAVOR || 'corhub').trim().toLowerCase() === 'bare' ? 'bare' : 'corhub';
+  const raw = String(process.env.WORKER_FLAVOR || 'coach').trim().toLowerCase();
+  return (raw === 'bare' || raw === 'express') ? 'bare' : 'corhub';
 }
 
 function getGitHubStatusSummary() {
@@ -2625,7 +2626,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         : (cs.autoCompactPct ? ('Auto-compact: ' + cs.autoCompactPct + '%') : 'Auto-compact: default');
       chips.push(acText);
       chips.push('Suggestions: ' + (cs.promptSuggestionEnabled ? 'On' : 'Off'));
-      chips.push(term.workerFlavor === 'bare' ? 'Flavor: Bare (/workspace)' : ('Nexus: ' + (term.nexusInitialized ? 'Initialized' : 'Fresh (.gitkeep)')));
+      chips.push(term.workerFlavor === 'bare' ? 'Bus Type: ⚡ Express (Bare)' : ('Bus Type: 🚌 Coach · Nexus: ' + (term.nexusInitialized ? 'Initialized' : 'Fresh (.gitkeep)')));
       if (typeof gh.connected === 'boolean') {
         chips.push('GitHub: ' + (gh.connected ? ('✓ ' + (gh.account || 'connected')) : '⚠ not connected'));
       }
