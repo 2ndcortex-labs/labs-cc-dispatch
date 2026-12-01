@@ -1403,17 +1403,106 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     }
     #expand-pill.visible { display: inline-flex; align-items: center; gap: 5px; }
     #expand-pill:hover { background: #21262d; color: #fff; }
+    #help-btn {
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border-radius: 50%;
+      justify-content: center;
+      font-weight: 700;
+    }
+    #help-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      align-items: flex-start;
+      justify-content: flex-end;
+      padding: 44px 12px 16px;
+      background: rgba(1, 4, 9, 0.58);
+      backdrop-filter: blur(2px);
+    }
+    #help-backdrop.open { display: flex; }
+    #help-card {
+      width: 100%;
+      max-width: 470px;
+      max-height: calc(100vh - 64px);
+      overflow-y: auto;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 16px 18px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #c9d1d9;
+    }
+    .help-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #21262d;
+    }
+    .help-head h2 {
+      margin: 0;
+      font-size: 14px;
+      color: #f0f6fc;
+    }
+    .help-sec {
+      margin-top: 12px;
+    }
+    .help-sec h3 {
+      margin: 0 0 6px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #8b949e;
+    }
+    .help-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .help-list li {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+    }
+    .help-key {
+      flex-shrink: 0;
+      font-weight: 600;
+      color: #f0f6fc;
+      background: #21262d;
+      border: 1px solid #30363d;
+      border-radius: 5px;
+      padding: 1px 6px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    #help-card code {
+      background: #21262d;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      color: #e6edf3;
+    }
   </style>
 </head>
 <body>
   <header id="bar">
     <div class="group">
       <span class="slug"><span id="state-dot" class="dot"></span><span id="slug-label">${escapeHtml(slug)}</span></span>
-      <span id="state-pill" class="pill">Connecting…</span>
-      <span id="billing-pill" class="pill hidden"></span>
-      <span id="model-pill" class="pill hidden"></span>
-      <span id="quota-pill" class="pill hidden"></span>
-      <span id="tool-pill" class="pill hidden"></span>
+      <span id="state-pill" class="pill" title="Live tmux pane & Claude Code activity">Connecting…</span>
+      <span id="billing-pill" class="pill hidden" title="Active Claude billing mode for this worker"></span>
+      <span id="model-pill" class="pill hidden" title="Active Claude model and context window usage"></span>
+      <span id="quota-pill" class="pill hidden" title="Rolling 5-hour and 7-day claude.ai subscription usage"></span>
+      <span id="tool-pill" class="pill hidden" title="Tool Claude Code is currently executing"></span>
       <a id="gh-pill" class="pill hidden" href="/github-auth" target="_blank" rel="noopener noreferrer"></a>
       <span id="notice-pill" class="pill blue${initialNotice ? '' : ' hidden'}">${escapeHtml(initialNotice)}</span>
     </div>
@@ -1422,12 +1511,45 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <button id="launch-fresh-btn" class="btn hidden" type="button" title="Start a brand-new Claude session (ignores last session)">✨ Fresh</button>
       <button id="pickup-btn" class="btn hidden" type="button" title="Copy Pick up command for cc-chauf">📋 Pickup</button>
       <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0">⏸ Pause</button>
-      <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer">Control</a>
-      <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer">Dispatch</a>
+      <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer" title="Open Chauffeur Control page for this worker">Control</a>
+      <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer" title="Open fleet-wide CC Dispatch dashboard">Dispatch</a>
       <a class="btn subtle" href="/terminal/?raw=1" title="Open raw ttyd without status bar or auto-launch">Raw</a>
       <button id="collapse-btn" class="btn subtle" type="button" title="Collapse status bar">▴</button>
+      <button id="help-btn" class="btn subtle" type="button" title="Terminal bar help & legend" aria-label="Terminal bar help">?</button>
     </div>
   </header>
+  <div id="help-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div id="help-card">
+      <div class="help-head">
+        <h2 id="help-title">Terminal Bar Guide — ${escapeHtml(slug)}</h2>
+        <button id="help-close-btn" class="btn subtle" type="button" aria-label="Close help">✕</button>
+      </div>
+      <div class="help-sec">
+        <h3>Left — Live Status Indicators</h3>
+        <ul class="help-list">
+          <li><span class="help-key">State Pill</span><span>Shows live tmux &amp; Claude state: <strong>Working</strong>, <strong>Claude Idle</strong>, <strong>Chauffeur Paused</strong>, <strong>Needs Input</strong>, <strong>Shell Idle</strong>, or a running foreground command.</span></li>
+          <li><span class="help-key">🔑 Sub (claude.ai)</span><span><strong>Billing mode:</strong> interactive claude.ai Pro/Max <strong>subscription</strong> (OAuth persisted on <code>/workspace</code>; enables Claude Remote Control).</span></li>
+          <li><span class="help-key">💳 API / 🔀 OpenRouter</span><span><strong>Billing mode:</strong> pay-as-you-go API key or OpenRouter gateway billing with live session spend (<code>$x.xx</code>). Consumer OAuth is automatically parked so it can never fall back silently.</span></li>
+          <li><span class="help-key">Model · Ctx %</span><span>Active Claude model and context-window fill (turns amber at ≥70%, red at ≥85%).</span></li>
+          <li><span class="help-key">5h % · 7d %</span><span>Rolling 5-hour and 7-day subscription quota usage (shown only in <code>Sub</code> mode).</span></li>
+          <li><span class="help-key">GH ✓ / GH ⚠</span><span>Whether this worker has a verified GitHub token connected. Click to manage tokens at <code>/github-auth</code>.</span></li>
+        </ul>
+      </div>
+      <div class="help-sec">
+        <h3>Right — Context-Aware Controls</h3>
+        <ul class="help-list">
+          <li><span class="help-key">▶ Launch / Resume</span><span>Appears only when tmux is at an idle bash shell. Runs <code>cc-launch</code> (automatically passes <code>--resume</code> if a prior session exists). Opening <code>/terminal</code> also auto-launches when idle while never interrupting a running session.</span></li>
+          <li><span class="help-key">✨ Fresh</span><span>Starts a brand-new Claude session via <code>cc-launch --fresh</code> (ignoring the previous session ID).</span></li>
+          <li><span class="help-key">🔑 Login &amp; Launch</span><span>Shown in <code>Sub</code> mode when not yet signed in; runs <code>claude auth login &amp;&amp; cc-launch</code>.</span></li>
+          <li><span class="help-key">📋 Pickup</span><span>Shown when Claude is running. Copies <code>Pick up ${escapeHtml(slug)}</code> to paste into Antigravity or Codex (<code>cc-chauf</code>).</span></li>
+          <li><span class="help-key">⏸ Pause / ▶ Resume</span><span>Suspends or resumes Chauffeur automation (same as typing <code>/cc-chauf-barge</code> or <code>/cc-chauf-resume</code> in Claude). Sending any manual message also auto-pauses Chauffeur until resumed.</span></li>
+          <li><span class="help-key">Control / Dispatch</span><span>Quick links to this worker's <code>/control</code> page and the fleet-wide Dispatch dashboard.</span></li>
+          <li><span class="help-key">Raw</span><span>Escape hatch (<code>/terminal/?raw=1</code>): opens plain <code>ttyd</code> with no status bar and no auto-launch.</span></li>
+          <li><span class="help-key">▴</span><span>Collapses this bar into a small corner pill for full-screen terminal space.</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
   <div id="feedback-strip">
     <span id="feedback-question">⚠ Chauffeur needs input</span>
     <form id="feedback-form">
@@ -1443,6 +1565,9 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     const barEl = document.getElementById('bar');
     const expandPill = document.getElementById('expand-pill');
     const collapseBtn = document.getElementById('collapse-btn');
+    const helpBtn = document.getElementById('help-btn');
+    const helpBackdrop = document.getElementById('help-backdrop');
+    const helpCloseBtn = document.getElementById('help-close-btn');
     const frameEl = document.getElementById('term-frame');
     const stateDotEl = document.getElementById('state-dot');
     const statePillEl = document.getElementById('state-pill');
@@ -1584,12 +1709,15 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       if (billing.mode === 'openrouter') {
         billingPillEl.className = 'pill purple';
         billingPillEl.textContent = '🔀 OpenRouter' + costSuffix;
+        billingPillEl.title = 'Billing: Pay-as-you-go via OpenRouter (' + (billing.providerHost || 'openrouter.ai') + ')';
       } else if (billing.mode === 'anthropic-api' || billing.mode === 'custom-api') {
         billingPillEl.className = 'pill warn';
         billingPillEl.textContent = '💳 ' + (billing.mode === 'anthropic-api' ? 'Anthropic API' : (billing.providerHost || 'API')) + costSuffix;
+        billingPillEl.title = 'Billing: Pay-as-you-go API (' + (billing.providerHost || 'api.anthropic.com') + ')';
       } else {
         billingPillEl.className = 'pill blue';
         billingPillEl.textContent = '🔑 Sub (claude.ai)';
+        billingPillEl.title = 'Billing: Interactive claude.ai Pro/Max subscription (OAuth)';
       }
 
       // 3. Model + Context %
@@ -1778,6 +1906,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     });
 
     collapseBtn.addEventListener('click', () => {
+      helpBackdrop.classList.remove('open');
       barEl.classList.add('collapsed');
       expandPill.classList.add('visible');
       focusTerminal();
@@ -1786,6 +1915,27 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       barEl.classList.remove('collapsed');
       expandPill.classList.remove('visible');
       focusTerminal();
+    });
+
+    function closeHelp() {
+      helpBackdrop.classList.remove('open');
+      focusTerminal();
+    }
+    helpBtn.addEventListener('click', () => {
+      if (helpBackdrop.classList.contains('open')) {
+        closeHelp();
+      } else {
+        helpBackdrop.classList.add('open');
+      }
+    });
+    helpCloseBtn.addEventListener('click', closeHelp);
+    helpBackdrop.addEventListener('click', (e) => {
+      if (e.target === helpBackdrop) closeHelp();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && helpBackdrop.classList.contains('open')) {
+        closeHelp();
+      }
     });
 
     setInterval(() => {

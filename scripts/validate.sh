@@ -2059,6 +2059,8 @@ try {
   assert.equal(termRes.status, 200);
   const termHtml = await termRes.text();
   assert.ok(termHtml.includes('id="bar"'), 'wrapper should render status bar');
+  assert.ok(termHtml.includes('id="help-btn"'), 'wrapper should include ? help button');
+  assert.ok(termHtml.includes('id="help-backdrop"'), 'wrapper should include help guide dialog');
   assert.ok(termHtml.includes('src="/terminal/?embed=1"'), 'wrapper should embed raw ttyd');
   assert.ok(termHtml.includes('href="/terminal/?raw=1"'), 'wrapper should include Raw escape hatch link');
   assert.ok(termHtml.includes('Auto-resuming last Claude session'), 'wrapper should announce auto-resume');
