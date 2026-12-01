@@ -420,7 +420,7 @@ export async function handleFleetApi(env) {
     const chaufDocsRepo = cleanChaufDocsRepo(env.CHAUF_DOCS_REPO || env.ORCA_DOCS_REPO);
     const workers = await Promise.all(tunnels.map(async (t) => {
       const w = await probeWorker(t, env);
-      const ob = obSummary.byWorker.get(w.slug) || { queuedCount: 0, activeCount: 0, activeOrder: null, latestProgress: null };
+      const ob = obSummary.byWorker.get(w.slug) || { queuedCount: 0, activeCount: 0, activeOrder: null, items: [], latestProgress: null };
       const staleOrder = computeStaleOrder(w, ob);
       return { ...w, orderbook: ob, staleOrder };
     }));
@@ -450,9 +450,14 @@ export async function handleFleetApi(env) {
     let fleetOrchPlanTs = 0;
     let fleetPlanMode = 'normal';
     let fleetWeeklyPace = null;
+    const fleetFableStats = { turns7d: 0, tokens7d: 0 };
     for (const w of workers) {
+      if (/fable/i.test(String(w.telemetry?.claude?.model || ''))) {
+        fleetFableStats.turns7d += Number(w.telemetry?.rolling?.turns7d || 0);
+        fleetFableStats.tokens7d += Number(w.telemetry?.rolling?.tokens7d || 0);
+      }
       const cp = w.telemetry?.claude?.planUsage;
-      if (cp && (cp.fiveHourPct !== null || cp.sevenDayPct !== null)) {
+      if (cp && (cp.fiveHourPct !== null || cp.sevenDayPct !== null || cp.fableSevenDayPct !== null)) {
         const ts = cp.updatedAt ? Date.parse(cp.updatedAt) : 1;
         if (ts >= fleetClaudePlanTs) {
           fleetClaudePlanTs = ts;
@@ -493,6 +498,7 @@ export async function handleFleetApi(env) {
         claude: fleetClaudePlan,
         planMode: fleetPlanMode,
         weeklyPace: fleetWeeklyPace,
+        fableStats: fleetFableStats,
         orchestrator: fleetOrchPlan,
       },
       workers,
@@ -898,6 +904,89 @@ function renderDashboardHtml(env) {
     }
     .tick-empty { font-size: 12px; color: #6e7681; text-align: center; padding: 4px 0; }
 
+    /* Work Section (Button + up to 5 work items box) */
+    .work-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .work-add-btn {
+      flex-shrink: 0;
+      padding: 6px 10px;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+    .work-box {
+      flex: 1 1 auto;
+      min-width: 0;
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 7px;
+      padding: 6px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .work-box.clickable { cursor: pointer; }
+    .work-box.clickable:hover { border-color: #388bfd; }
+    .work-empty {
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #6e7681;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .work-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      line-height: 1.35;
+      min-width: 0;
+    }
+    .work-status {
+      flex-shrink: 0;
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 1px 5px;
+      border-radius: 4px;
+      letter-spacing: 0.03em;
+    }
+    .work-status.active { background: #2386362b; color: #7ee787; border: 1px solid #2ea04366; }
+    .work-status.waiting { background: #d299222b; color: #e3b341; border: 1px solid #d2992266; }
+    .work-status.queued { background: #1f6feb26; color: #79c0ff; border: 1px solid #1f6feb55; }
+    .work-title {
+      flex: 1 1 auto;
+      color: #e6edf3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .work-prio {
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 700;
+      color: #8b949e;
+      font-variant-numeric: tabular-nums;
+    }
+    .work-more {
+      font-size: 10.5px;
+      color: #79c0ff;
+      text-align: right;
+    }
+    .work-prog {
+      font-size: 11px;
+      color: #8b949e;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: center;
+      cursor: pointer;
+    }
+    .work-prog:hover { color: #c9d1d9; }
+
     .meta { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
     .actions { display: flex; gap: 7px; flex-wrap: wrap; justify-content: center; align-items: center; margin-top: 2px; }
     .actions-row { display: flex; gap: 6px; flex-wrap: nowrap; justify-content: center; align-items: center; }
@@ -936,9 +1025,15 @@ function renderDashboardHtml(env) {
       border-radius: 12px;
     }
     .plan-bar.visible { display: grid; }
-    .plan-cell { display: flex; flex-direction: column; gap: 5px; }
-    .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #c9d1d9; }
-    .plan-sub { font-size: 11.5px; color: #8b949e; display: flex; justify-content: space-between; gap: 8px; }
+    .plan-cell { display: flex; flex-direction: column; gap: 7px; }
+    .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: #e6edf3; }
+    .plan-sub { font-size: 11.5px; color: #8b949e; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .plan-bar-group { display: flex; flex-direction: column; gap: 4px; }
+    .plan-bar-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11.5px; }
+    .plan-bar-label { font-weight: 600; color: #c9d1d9; }
+    .plan-bar-label.fable { color: #d2a8ff; }
+    .plan-bar-meta { color: #8b949e; font-variant-numeric: tabular-nums; }
+    .meter-track.muted { opacity: 0.55; }
     .prio-select {
       padding: 3px 7px;
       border-radius: 6px;
@@ -1252,8 +1347,9 @@ function renderDashboardHtml(env) {
       </div>
       <ul class="help-list">
         <li><span class="help-key">Status</span><span><strong>Barge status</strong> (click Paused to resume Chauffeur), live <strong>State</strong> (Shell Idle / Get On Road / Working / Idle), Claude <strong>CC Mode</strong> (Manual / Auto / Accept Edits / Plan / Bypass), and <strong>Billing</strong> mode.</span></li>
-        <li><span class="help-key">Conversation</span><span>Side-by-side <strong>Chauffeur</strong> vs <strong>Claude Code</strong> liveness, context window fill &amp; turns (use <code>/autocompact 400k</code> in Terminal for ongoing token efficiency), recent back-and-forth ticker, and active Dispatch order progress.</span></li>
-        <li><span class="help-key">Controls / Docs</span><span><strong>Hand the Wheel</strong> (1-line copy for an active <code>cc-chauf</code> chat), <strong>Terminal</strong> (auto-launches Claude when idle), <strong>Control</strong>, <strong>Priority (P0–P3)</strong>, <strong>+ Order</strong> / <strong>Pause Chauffeur</strong>, plus <strong>Docs</strong> &amp; quick links (<code>HANDOFF</code> / <code>northstar</code> / <code>PLAYBOOK_local</code>).</span></li>
+        <li><span class="help-key">Conversation</span><span>Side-by-side <strong>Chauffeur</strong> vs <strong>Claude Code</strong> liveness, context window fill &amp; turns (use <code>/autocompact 400k</code> in Terminal for ongoing token efficiency), and recent back-and-forth ticker.</span></li>
+        <li><span class="help-key">Work</span><span>Click <strong>+ Work</strong> to queue a Dispatch work item for this worker; the box beside it displays up to 5 active/queued work items (click to open the full Orderbook).</span></li>
+        <li><span class="help-key">Controls / Docs</span><span><strong>Hand the Wheel</strong> (1-line copy for an active <code>cc-chauf</code> chat), <strong>Terminal</strong> (auto-launches Claude when idle), <strong>Control</strong>, <strong>Priority (P0–P3)</strong>, <strong>Pause Chauffeur</strong> (when active), plus <strong>Docs</strong> &amp; quick links (<code>HANDOFF</code> / <code>northstar</code> / <code>PLAYBOOK_local</code>).</span></li>
         <li><span class="help-key">Session (Bottom)</span><span>Click <strong>▶ Session: &lt;id&gt;</strong> at the bottom of the card to open Terminal and resume that persisted Claude Code session directly.</span></li>
       </ul>
     </div>
@@ -1470,17 +1566,44 @@ function renderDashboardHtml(env) {
         );
       }
 
-      if (cp && cp.sevenDayPct !== null) {
-        const pct = Math.min(100, Math.max(0, Number(cp.sevenDayPct)));
-        const rem = Math.max(0, Math.round((100 - pct) * 10) / 10);
-        const fill = pct >= 85 ? 'high' : (pct >= 70 ? 'mid' : 'low');
+      if (cp && (cp.sevenDayPct !== null || cp.fableSevenDayPct !== null)) {
+        const allHasPct = cp.sevenDayPct !== null && cp.sevenDayPct !== undefined;
+        const allPct = allHasPct ? Math.min(100, Math.max(0, Number(cp.sevenDayPct))) : 0;
+        const allRem = Math.max(0, Math.round((100 - allPct) * 10) / 10);
+        const allFill = allPct >= 85 ? 'high' : (allPct >= 70 ? 'mid' : 'low');
         const pace = fp.weeklyPace;
         const paceStr = pace ? ('Pace: ' + (pace.deltaPct >= 0 ? '+' : '') + pace.deltaPct + '% vs week') : 'Weekly quota';
+        const allMetaText = allHasPct
+          ? (allPct + '% used · ' + allRem + '% left' + (cp.sevenDayResetsAt ? ' · resets ' + fmtUntil(cp.sevenDayResetsAt) : ''))
+          : 'Awaiting quota %';
+
+        const fableHasPct = cp.fableSevenDayPct !== null && cp.fableSevenDayPct !== undefined;
+        const fablePct = fableHasPct ? Math.min(100, Math.max(0, Number(cp.fableSevenDayPct))) : 0;
+        const fableRem = Math.max(0, Math.round((100 - fablePct) * 10) / 10);
+        const fableFill = fablePct >= 85 ? 'high' : (fablePct >= 70 ? 'mid' : 'low');
+        const fableStats = fp.fableStats || { turns7d: 0, tokens7d: 0 };
+        const fableResetIso = cp.fableSevenDayResetsAt || cp.sevenDayResetsAt || '';
+        const fableMetaText = fableHasPct
+          ? (fablePct + '% used · ' + fableRem + '% left' + (fableResetIso ? ' · resets ' + fmtUntil(fableResetIso) : ''))
+          : (fableStats.turns7d > 0
+              ? ('Awaiting quota % · 7d fleet: ' + fableStats.turns7d + ' turn' + (fableStats.turns7d === 1 ? '' : 's') + (fableStats.tokens7d ? ' (' + fmtTokens(fableStats.tokens7d) + ' tok)' : ''))
+              : 'Awaiting quota %');
+        const fableTip = fableHasPct
+          ? 'Fable 7-day subscription quota reported by Claude Code statusLine.'
+          : 'Claude Code statusLine currently sends seven_day (All Claude) only; Fable % will auto-populate when exposed in statusLine rate_limits. Run /usage in Terminal to inspect exact Fable %.';
+
         cells.push(
           '<div class="plan-cell">' +
-            '<div class="plan-head"><span>✦ Claude 7d Weekly</span><span class="badge ' + pm.cls + '">' + pm.label + '</span></div>' +
-            '<div class="meter-track"><div class="meter-fill ' + fill + '" style="width:' + pct + '%"></div></div>' +
-            '<div class="plan-sub"><span>' + pct + '% used · ' + rem + '% left · resets ' + esc(fmtUntil(cp.sevenDayResetsAt)) + '</span><span>' + esc(paceStr) + '</span></div>' +
+            '<div class="plan-head"><span>✦ 7 day usage</span><span class="badge ' + pm.cls + '">' + pm.label + '</span></div>' +
+            '<div class="plan-bar-group">' +
+              '<div class="plan-bar-row"><span class="plan-bar-label">All Claude</span><span class="plan-bar-meta">' + esc(allMetaText) + '</span></div>' +
+              '<div class="meter-track' + (allHasPct ? '' : ' muted') + '"><div class="meter-fill ' + allFill + '" style="width:' + allPct + '%"></div></div>' +
+            '</div>' +
+            '<div class="plan-bar-group" data-tip="' + esc(fableTip) + '">' +
+              '<div class="plan-bar-row"><span class="plan-bar-label fable">Fable</span><span class="plan-bar-meta">' + esc(fableMetaText) + '</span></div>' +
+              '<div class="meter-track' + (fableHasPct ? '' : ' muted') + '"><div class="meter-fill ' + fableFill + '" style="width:' + fablePct + '%"></div></div>' +
+            '</div>' +
+            '<div class="plan-sub"><span>' + esc(paceStr) + '</span><span>All Claude · Fable</span></div>' +
           '</div>'
         );
       }
@@ -1842,24 +1965,51 @@ function renderDashboardHtml(env) {
           ? '<div class="stale-strip"><span>⚠️ <strong>Stale Order (' + esc(w.staleOrder.orderId) + ')</strong> — CC idle &amp; Chauffeur silent for ' + esc(w.staleOrder.silentMinutes) + 'm</span><button type="button" data-copy-pickup="' + esc(w.slug) + '" data-tip="Copy &quot;Take the wheel on ' + esc(w.slug) + '.&quot; for cc-chauf">🛞 Hand the Wheel</button></div>'
           : '';
 
-        // Per-worker Orderbook & latest Progress strip (clickable to open filtered Orderbook modal)
-        let obStripHtml = '';
-        if (ob.activeOrder || ob.queuedCount > 0 || ob.latestProgress) {
-          const ao = ob.activeOrder;
-          const lp = ob.latestProgress;
-          const qBadge = ob.queuedCount > 0
-            ? '<span class="badge blue">' + ob.queuedCount + ' queued</span>'
-            : '<span class="pill">0 queued</span>';
-          obStripHtml =
-            '<div class="ob-strip clickable' + (ob.queuedCount > 0 ? ' has-queued' : '') + '" data-open-ob-slug="' + esc(w.slug) + '" data-tip="Click to view orders & progress for ' + esc(w.slug) + '">' +
-              '<div class="ob-row">' +
-                '<span class="ob-title">' + (ao ? '📦 ' + esc(ao.id) + ': ' + esc(ao.title) : '📦 No active order') + '</span>' +
-                (ao ? '<span class="badge ok">' + esc(ao.status) + '</span>' : '') +
-                qBadge +
+        // Per-worker Work section (up to 5 active/queued work items beside + Work button)
+        const rawWorkItems = Array.isArray(ob.items) && ob.items.length
+          ? ob.items.slice(0, 5)
+          : (ob.activeOrder ? [ob.activeOrder] : []);
+        const totalOpenWork = Number(ob.activeCount || 0) + Number(ob.queuedCount || 0);
+        const workMoreCount = Math.max(0, totalOpenWork - rawWorkItems.length);
+        const workItemsHtml = rawWorkItems.length
+          ? rawWorkItems.map((item) => {
+              const stCls = item.status === 'waiting_operator'
+                ? 'waiting'
+                : (item.status === 'queued' ? 'queued' : 'active');
+              const stLabel = item.status === 'in_progress'
+                ? 'active'
+                : (item.status === 'waiting_operator' ? 'waiting' : item.status);
+              const prioTag = Number.isFinite(Number(item.priority)) ? ('P' + Number(item.priority)) : '';
+              return (
+                '<div class="work-item">' +
+                  '<span class="work-status ' + stCls + '">' + esc(stLabel) + '</span>' +
+                  '<span class="work-title">' + esc(item.title || item.id) + '</span>' +
+                  (prioTag ? '<span class="work-prio">' + esc(prioTag) + '</span>' : '') +
+                '</div>'
+              );
+            }).join('') +
+            (workMoreCount > 0
+              ? '<div class="work-more">+' + workMoreCount + ' more · click to open Orderbook</div>'
+              : '')
+          : '<div class="work-empty">Use +Work button to add work item</div>';
+        const workBoxTip = rawWorkItems.length
+          ? ('Click to view all work items & progress for ' + w.slug + ' in Orderbook.')
+          : ('No active or queued work items for ' + w.slug + '. Use + Work to add one.');
+        const lp = ob.latestProgress;
+        const workProgHtml = lp
+          ? '<div class="work-prog" data-open-ob-slug="' + esc(w.slug) + '" data-tip="Latest worker progress — click to open Orderbook">📣 [' + esc(lp.phase) + (lp.percent !== null ? ' ' + lp.percent + '%' : '') + '] ' + esc(lp.summary) + ' · ' + fmtElapsed(lp.created_at) + ' ago</div>'
+          : '';
+        const workSecHtml =
+          '<div class="card-sec">' +
+            '<div class="card-sec-label">Work</div>' +
+            '<div class="work-row">' +
+              '<button type="button" class="work-add-btn" data-new-order-slug="' + esc(w.slug) + '" data-tip="Add a new Dispatch work item for ' + esc(w.slug) + '.">+ Work</button>' +
+              '<div class="work-box' + (rawWorkItems.length ? ' clickable' : '') + '"' + (rawWorkItems.length ? ' data-open-ob-slug="' + esc(w.slug) + '"' : '') + ' data-tip="' + esc(workBoxTip) + '">' +
+                workItemsHtml +
               '</div>' +
-              (lp ? '<div class="ob-prog">📣 [' + esc(lp.phase) + (lp.percent !== null ? ' ' + lp.percent + '%' : '') + '] ' + esc(lp.summary) + ' · ' + fmtElapsed(lp.created_at) + ' ago</div>' : '') +
-            '</div>';
-        }
+            '</div>' +
+            workProgHtml +
+          '</div>';
 
         const convBodyHtml = (w.fullStatusAvailable
           ? '<div class="split">' +
@@ -1878,8 +2028,7 @@ function renderDashboardHtml(env) {
             '</div>'
           : '') +
           meterHtml +
-          tickerHtml +
-          obStripHtml;
+          tickerHtml;
 
         return (
           '<section class="card ' + st.cardCls + '">' +
@@ -1904,6 +2053,7 @@ function renderDashboardHtml(env) {
                   convBodyHtml +
                 '</div>'
               : '') +
+            workSecHtml +
             '<div class="card-sec">' +
               '<div class="card-sec-label">Controls / Docs</div>' +
               '<div class="actions-row">' +
@@ -1912,10 +2062,7 @@ function renderDashboardHtml(env) {
                 '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer" data-tip="Open the /control page for this worker.">Control</a>' +
                 prioSelectHtml +
               '</div>' +
-              '<div class="actions">' +
-                '<button type="button" data-new-order-slug="' + esc(w.slug) + '" data-tip="Queue a new Dispatch work order for ' + esc(w.slug) + '.">+ Order</button>' +
-                quickToggle +
-              '</div>' +
+              (quickToggle ? '<div class="actions">' + quickToggle + '</div>' : '') +
               (docsRowParts.length ? '<div class="meta">' + docsRowParts.join('') + '</div>' : '') +
             '</div>' +
             sessionFooterHtml +

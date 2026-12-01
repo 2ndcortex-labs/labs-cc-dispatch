@@ -375,7 +375,7 @@ export async function listProgressUpdates(db, { workerSlug = '', orderId = '', p
 export async function getFleetOrderbookSummary(db) {
   if (!db) return { byWorker: new Map(), totalQueued: 0, totalActive: 0 };
 
-  const [countsRes, activeRes, progressRes] = await Promise.all([
+  const [countsRes, openRes, progressRes] = await Promise.all([
     db.prepare(
       `SELECT worker_slug, status, COUNT(*) AS cnt
        FROM work_orders
@@ -384,9 +384,17 @@ export async function getFleetOrderbookSummary(db) {
     ).all(),
     db.prepare(
       `SELECT * FROM work_orders
-       WHERE status IN ('claimed', 'in_progress', 'waiting_operator')
-       ORDER BY updated_at DESC
-       LIMIT 100`
+       WHERE status IN ('waiting_operator', 'in_progress', 'claimed', 'queued')
+       ORDER BY
+         CASE status
+           WHEN 'waiting_operator' THEN 0
+           WHEN 'in_progress' THEN 1
+           WHEN 'claimed' THEN 2
+           ELSE 3
+         END ASC,
+         priority ASC,
+         created_at ASC
+       LIMIT 200`
     ).all(),
     db.prepare(
       `SELECT p.* FROM progress_updates p
@@ -401,7 +409,7 @@ export async function getFleetOrderbookSummary(db) {
   const byWorker = new Map();
   const ensure = (slug) => {
     if (!byWorker.has(slug)) {
-      byWorker.set(slug, { queuedCount: 0, activeCount: 0, activeOrder: null, latestProgress: null });
+      byWorker.set(slug, { queuedCount: 0, activeCount: 0, activeOrder: null, items: [], latestProgress: null });
     }
     return byWorker.get(slug);
   };
@@ -420,10 +428,14 @@ export async function getFleetOrderbookSummary(db) {
     }
   }
 
-  for (const row of activeRes.results || []) {
+  for (const row of openRes.results || []) {
     const entry = ensure(row.worker_slug);
-    if (!entry.activeOrder) {
-      entry.activeOrder = formatOrderRow(row);
+    const formatted = formatOrderRow(row);
+    if (ACTIVE_ORDER_STATUSES.includes(row.status) && !entry.activeOrder) {
+      entry.activeOrder = formatted;
+    }
+    if (entry.items.length < 5) {
+      entry.items.push(formatted);
     }
   }
 

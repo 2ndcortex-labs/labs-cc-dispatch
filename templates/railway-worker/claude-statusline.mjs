@@ -35,6 +35,33 @@ function toFinitePct(val) {
   return Math.max(0, Math.min(100, Math.round(n * 10) / 10));
 }
 
+function extractFableLimit(rateLimits) {
+  if (!rateLimits || typeof rateLimits !== 'object') return { pct: null, reset: '' };
+  const preferredKeys = [
+    'seven_day_fable',
+    'fable_seven_day',
+    'seven_day_overage_included',
+    'fable',
+  ];
+  let bucket = null;
+  for (const k of preferredKeys) {
+    if (rateLimits[k] && typeof rateLimits[k] === 'object') {
+      bucket = rateLimits[k];
+      break;
+    }
+  }
+  if (!bucket) {
+    const matchKey = Object.keys(rateLimits).find(
+      (k) => /fable/i.test(k) && rateLimits[k] && typeof rateLimits[k] === 'object'
+    );
+    if (matchKey) bucket = rateLimits[matchKey];
+  }
+  if (!bucket) return { pct: null, reset: '' };
+  const pct = toFinitePct(bucket.used_percentage ?? bucket.utilization ?? bucket.pct);
+  const reset = normalizeResetIso(bucket.resets_at ?? bucket.resetsAt);
+  return { pct, reset };
+}
+
 export function processStatusLinePayload(payload, telemetryFile = getTelemetryFile()) {
   if (!payload || typeof payload !== 'object') return '';
 
@@ -42,10 +69,13 @@ export function processStatusLinePayload(payload, telemetryFile = getTelemetryFi
   const ctxPct = toFinitePct(payload?.context_window?.used_percentage);
   const rawCtxSize = Number(payload?.context_window?.context_window_size || 0);
   const ctxWindowSize = Number.isFinite(rawCtxSize) && rawCtxSize >= 32000 ? Math.round(rawCtxSize) : null;
-  const fivePct = toFinitePct(payload?.rate_limits?.five_hour?.used_percentage);
-  const fiveReset = normalizeResetIso(payload?.rate_limits?.five_hour?.resets_at);
-  const sevenPct = toFinitePct(payload?.rate_limits?.seven_day?.used_percentage);
-  const sevenReset = normalizeResetIso(payload?.rate_limits?.seven_day?.resets_at);
+  const rl = payload?.rate_limits && typeof payload.rate_limits === 'object' ? payload.rate_limits : null;
+  const rateLimitKeys = rl ? Object.keys(rl).slice(0, 12) : null;
+  const fivePct = toFinitePct(rl?.five_hour?.used_percentage ?? rl?.five_hour?.utilization);
+  const fiveReset = normalizeResetIso(rl?.five_hour?.resets_at);
+  const sevenPct = toFinitePct(rl?.seven_day?.used_percentage ?? rl?.seven_day?.utilization);
+  const sevenReset = normalizeResetIso(rl?.seven_day?.resets_at);
+  const fableLimit = extractFableLimit(rl);
   const rawCost = payload?.cost?.total_cost_usd;
   const sessionCostUsd = (rawCost !== null && rawCost !== undefined && rawCost !== '' && Number.isFinite(Number(rawCost)))
     ? Math.max(0, Math.round(Number(rawCost) * 10000) / 10000)
@@ -66,11 +96,17 @@ export function processStatusLinePayload(payload, telemetryFile = getTelemetryFi
     if (sessionCostUsd !== null) {
       t.claude.sessionCostUsd = sessionCostUsd;
     }
-    if (fivePct !== null || sevenPct !== null || fiveReset || sevenReset) {
+    if (
+      fivePct !== null || sevenPct !== null || fableLimit.pct !== null
+      || fiveReset || sevenReset || fableLimit.reset || (rateLimitKeys && rateLimitKeys.length)
+    ) {
       if (fivePct !== null) t.claude.planUsage.fiveHourPct = fivePct;
       if (fiveReset) t.claude.planUsage.fiveHourResetsAt = fiveReset;
       if (sevenPct !== null) t.claude.planUsage.sevenDayPct = sevenPct;
       if (sevenReset) t.claude.planUsage.sevenDayResetsAt = sevenReset;
+      if (fableLimit.pct !== null) t.claude.planUsage.fableSevenDayPct = fableLimit.pct;
+      if (fableLimit.reset) t.claude.planUsage.fableSevenDayResetsAt = fableLimit.reset;
+      if (rateLimitKeys && rateLimitKeys.length) t.claude.planUsage.rateLimitKeys = rateLimitKeys;
       t.claude.planUsage.updatedAt = nowIso;
     }
     return t;
@@ -89,6 +125,7 @@ export function processStatusLinePayload(payload, telemetryFile = getTelemetryFi
     const limits = [];
     if (fivePct !== null) limits.push(`5h ${Math.round(fivePct)}%`);
     if (sevenPct !== null) limits.push(`7d ${Math.round(sevenPct)}%`);
+    if (fableLimit.pct !== null) limits.push(`fable ${Math.round(fableLimit.pct)}%`);
     if (limits.length) parts.push(limits.join(' · '));
   }
   return parts.join(' | ');

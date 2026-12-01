@@ -196,6 +196,9 @@ function emptyPlanUsage() {
     fiveHourResetsAt: '',
     sevenDayPct: null,
     sevenDayResetsAt: '',
+    fableSevenDayPct: null,
+    fableSevenDayResetsAt: '',
+    rateLimitKeys: [],
     updatedAt: '',
   };
 }

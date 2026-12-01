@@ -1358,6 +1358,11 @@ try {
   assert.ok(html.includes('Priority 0 — Critical'));
   assert.ok(html.includes('mode-strip'));
   assert.ok(html.includes('id="tip-box"'));
+  assert.ok(html.includes('✦ 7 day usage'));
+  assert.ok(html.includes('All Claude'));
+  assert.ok(html.includes('Fable'));
+  assert.ok(html.includes('Use +Work button to add work item'));
+  assert.ok(html.includes('+ Work'));
 
   console.log('Mission Control telemetry & Operator Feedback tests passed!');
 } finally {
@@ -1406,14 +1411,18 @@ try {
   // 1. Official Claude Code statusLine payload captures exact 5h + 7d plan usage & resets
   const nowSec = Math.floor(Date.now() / 1000);
   const line = processStatusLinePayload({
-    model: { display_name: 'Claude Opus 4.6' },
+    model: { display_name: 'Fable 5.2' },
     context_window: { used_percentage: 31.6 },
     rate_limits: {
       five_hour: { used_percentage: 84.5, resets_at: nowSec + 7200 },
       seven_day: { used_percentage: 62.0, resets_at: nowSec + 5 * 86400 },
+      seven_day_fable: { used_percentage: 27.5, resets_at: nowSec + 5 * 86400 },
     },
   }, telemetryFile);
-  assert.ok(line.includes('5h 85%') && line.includes('7d 62%'));
+  assert.ok(line.includes('5h 85%') && line.includes('7d 62%') && line.includes('fable 28%'));
+  const tSnap = summarizeTelemetry(undefined);
+  assert.equal(tSnap.claude.planUsage.fableSevenDayPct, 27.5);
+  assert.ok(tSnap.claude.planUsage.rateLimitKeys.includes('seven_day_fable'));
 
   // 2. Conservation mode (5h = 84.5% >= 80%): P3 is deferred (429 RATION_COOLDOWN), P0 is still allowed!
   const setP3 = await fetch(`${base}/orchestration/policy`, {
