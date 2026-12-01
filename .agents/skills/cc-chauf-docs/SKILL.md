@@ -64,7 +64,7 @@ Do **not** ask 20 bureaucratic questions. If the Operator already pasted a brief
    - What decisions can the Chauffeur make autonomously vs. **must escalate** to the Operator (via `request-feedback.sh`)?
    - Any worker-specific commands, test gates, deployment rules, or pacing/budget preferences?
    - For `corhub` workers: note Roadwork / `nexus-<slug>` launch-check expectations. For `bare` workers: note working directory (`/workspace`) and repo conventions.
-5. **Starting Point (`HANDOFF.md`) & Initial Decisions (`DECISIONS.md`):** What is already built/provisioned today, what is the very next concrete step for Shift 1, and what key decisions are already locked in?
+5. **Optional Pre-Shift Context (`HANDOFF.md` & `DECISIONS.md`):** These two files are **maintained automatically by the Chauffeur across shifts** and do **not** need to be filled out before Shift 1 — only ask if there is already existing work in flight or pre-made decisions to record up front.
 6. **Optional Deep Specs (`notes/*.md`):** Ask if the Operator has any API specs, design notes, or reference checklists worth saving as `notes/<topic>.md` (every `.md` file under `workers/<slug>/` automatically appears as a hover-preview chip on CC Dispatch).
 
 ---
@@ -73,12 +73,15 @@ Do **not** ask 20 bureaucratic questions. If the Operator already pasted a brief
 
 Edit files **only** inside `"${DOCS_DIR}"` (`workers/<slug>/`):
 
+### Required Before Starting a Drive (Direction & Guardrails)
 - **`northstar.md`** — Crisp destination, target user/outcome, and measurable definition of done.
 - **`manifesto.md`** — Guiding principles, quality bar, and hard red lines ("never do X").
 - **`BRIEF.md`** — Concrete project overview, repo URLs, stack, constraints, and current scope.
 - **`PLAYBOOK_local.md`** — Worker-specific overrides/additions to `shared/PLAYBOOK.md`: autonomy boundaries, verification gates, escalation triggers, and `corhub` vs `bare` driving conventions.
-- **`HANDOFF.md`** — Current state, immediate next concrete step for the first/next shift, and open blockers or prerequisites (e.g. GitHub auth, Claude login, repo creation).
-- **`DECISIONS.md`** — Dated decision log (`YYYY-MM-DD — Decision — Rationale`).
+
+### Auto-Maintained by Chauffeur Across Shifts (Optional Up Front)
+- **`HANDOFF.md`** — Shift-to-shift baton updated automatically at the end of every shift *(only populate before Shift 1 if there is existing in-flight state or prerequisites to record)*.
+- **`DECISIONS.md`** — Dated decision log (`YYYY-MM-DD — Decision — Rationale`) maintained across shifts *(only populate up front if key decisions are already locked in)*.
 - **`notes/*.md`** *(optional)* — Focused reference specs, checklists, or research notes.
 
 ### Strict Guardrails
@@ -97,4 +100,4 @@ Edit files **only** inside `"${DOCS_DIR}"` (`workers/<slug>/`):
 
 3. Confirm to the Operator:
    - All `.md` files are now live in `<org>/chauf-docs/workers/${PROJECT_SLUG}/` and will appear as hover-preview chips on the **CC Dispatch** card for `${PROJECT_SLUG}`.
-   - If all core docs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`) are complete, let them know `${PROJECT_SLUG}` is ready to drive (e.g. *"Take the wheel on `${PROJECT_SLUG}`."*).
+   - If the 4 core direction docs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`) are complete, let them know `${PROJECT_SLUG}` is ready to drive (e.g. *"Take the wheel on `${PROJECT_SLUG}`."*).

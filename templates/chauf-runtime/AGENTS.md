@@ -21,7 +21,7 @@ Before answering substantive requests or sending any command to a CC worker:
    - If no `<slug>` was named, run `./scripts/fleet-discover.sh` to list available workers from Dispatch and ask the Operator which worker to drive.
 3. **Hydrate full org & worker context in one step:**
    - Run `./scripts/chauf-docs.sh hydrate <slug>` (this syncs the latest `<org>/chauf-docs` sparse checkout for `<slug>`, prints `shared/PLAYBOOK.md`, reads the **entire** `workers/<slug>/` folder recursively — `PLAYBOOK_local.md`, `northstar.md`, `manifesto.md`, `BRIEF.md`, `HANDOFF.md`, `DECISIONS.md`, and all remaining files/subfolders such as `notes/` — plus live Dispatch active/queued orders, recent progress updates, and live CC worker state).
-   - If `workers/<slug>/` does not exist yet or core docs (`northstar.md`, `BRIEF.md`, `PLAYBOOK_local.md`) are still placeholder stubs, **pause before driving** and offer to complete them first using `.agents/skills/cc-chauf-docs/SKILL.md`.
+   - If `workers/<slug>/` does not exist yet or core direction docs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`) are still placeholder stubs, **pause before driving** and offer to complete them first using `.agents/skills/cc-chauf-docs/SKILL.md`.
    - If `chauf-docs.sh hydrate` reports uncommitted local dirt in `workers/<slug>/` from an interrupted local shift, report it to the Operator before overwriting.
 4. **Confirm readiness briefly:**
    - Report `<slug>`, active/queued Dispatch work order status, live CC & barge status, key `HANDOFF.md` state, and any blocking questions before acting.
