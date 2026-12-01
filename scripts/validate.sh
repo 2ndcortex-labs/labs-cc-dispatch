@@ -26,6 +26,7 @@ for script in \
   scripts/request-feedback.sh \
   scripts/dispatch.sh \
   scripts/chauf-docs.sh \
+  scripts/chauf-preflight.sh \
   scripts/fleet-discover.sh \
   scripts/sync-cc-chauf.sh \
   scripts/worker-billing.sh \
@@ -58,6 +59,7 @@ bash -n \
   scripts/request-feedback.sh \
   scripts/dispatch.sh \
   scripts/chauf-docs.sh \
+  scripts/chauf-preflight.sh \
   scripts/fleet-discover.sh \
   scripts/sync-cc-chauf.sh \
   scripts/worker-billing.sh \
@@ -2067,6 +2069,8 @@ try {
   assert.ok(termHtml.includes('id="prompt-primary-btn"') && termHtml.includes('id="prompts-menu-btn"'), 'wrapper should include context-aware quick prompt controls');
   assert.ok(termHtml.includes('id="help-btn"'), 'wrapper should include ? help button');
   assert.ok(termHtml.includes('id="help-backdrop"'), 'wrapper should include help guide dialog');
+  assert.ok(termHtml.includes('id="help-snapshot"') && termHtml.includes('id="help-full-prompt"') && termHtml.includes('id="help-copy-full-btn"'), 'wrapper should include dynamic help snapshot and full prompt copy box');
+  assert.ok(termHtml.includes('🛞 Hand the Wheel') && termHtml.includes('Take the wheel on '), 'wrapper should use Hand the Wheel label and Take the wheel prompt');
   assert.ok(termHtml.includes('src="/terminal/?embed=1"'), 'wrapper should embed raw ttyd');
   assert.ok(termHtml.includes('href="/terminal/?raw=1"'), 'wrapper should include Raw escape hatch link');
   assert.ok(termHtml.includes('Auto-resuming last Claude session'), 'wrapper should announce auto-resume');
@@ -2132,11 +2136,18 @@ try {
   await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
   assert.equal(readTmuxLog().length, 0, 'running Claude must never receive auto-launch keys');
 
+  process.env.ORG_NAME = 'demo-org';
+  process.env.GCP_PROJECT_ID = 'demo-gcp-proj';
   const stRes = await fetch(`${baseUrl}/terminal/status`, { headers: authHeaders });
   assert.equal(stRes.status, 200);
   const stData = await stRes.json();
   assert.equal(stData.terminal.paneStatus, 'claude_running');
   assert.equal(stData.lastSessionId, 'sess-abc-123');
+  assert.equal(stData.orgMeta.orgName, 'demo-org');
+  assert.equal(stData.orgMeta.gcpProject, 'demo-gcp-proj');
+  assert.equal(stData.orgMeta.chaufRuntimeRepoUrl, 'https://github.com/demo-org/cc-chauf');
+  delete process.env.ORG_NAME;
+  delete process.env.GCP_PROJECT_ID;
 
   const conflictRes = await fetch(`${baseUrl}/terminal/launch`, {
     method: 'POST',

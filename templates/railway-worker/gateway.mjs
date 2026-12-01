@@ -1262,6 +1262,22 @@ export function readClaudeSettings() {
   };
 }
 
+export function readOrgMeta() {
+  const orgName = String(process.env.ORG_NAME || process.env.SCL_ORG || '').trim();
+  const gcpProject = String(process.env.GCP_PROJECT_ID || process.env.SCL_GCP_PROJECT || '').trim();
+  const rawRuntimeRepo = String(process.env.CHAUF_RUNTIME_REPO || process.env.SCL_CHAUF_RUNTIME_REPO || (orgName ? `${orgName}/cc-chauf` : '')).trim();
+  const cleanRepo = rawRuntimeRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  const chaufRuntimeRepoUrl = cleanRepo
+    ? (/^https?:\/\//i.test(rawRuntimeRepo) ? rawRuntimeRepo.replace(/\.git$/i, '') : `https://github.com/${cleanRepo}`)
+    : '';
+  return {
+    orgName,
+    gcpProject,
+    chaufRuntimeRepo: cleanRepo,
+    chaufRuntimeRepoUrl,
+  };
+}
+
 function sendTmuxLiteralLine(targetPane, line) {
   const tmuxBin = process.env.TMUX_BIN || 'tmux';
   const sendText = spawnSync(tmuxBin, ['send-keys', '-t', targetPane, '-l', line], { encoding: 'utf8', timeout: 2000 });
@@ -1854,6 +1870,42 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     button.pill-btn:hover { filter: brightness(1.15); }
     button.btn.sugg-on { background: #d299222e; border-color: #d29922; color: #f2cc60; }
     button.btn.sugg-on:hover { background: #d2992248; }
+    #help-snapshot {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 0 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #0d1117;
+      border: 1px solid #21262d;
+      font-size: 11px;
+    }
+    .help-prompt-box {
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-top: 6px;
+    }
+    .help-prompt-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: #8b949e;
+    }
+    #help-full-prompt {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+      color: #e6edf3;
+    }
   </style>
 </head>
 <body>
@@ -1875,13 +1927,13 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <button id="prompt-primary-btn" class="btn primary hidden" type="button" data-tip="Context-aware 1-click prompt for idle Claude Code."></button>
       <button id="prompts-menu-btn" class="btn hidden" type="button" data-tip="Context-aware 1-click quick prompts to send when Claude Code is idle.">⚡ ▾</button>
       <button id="sugg-btn" class="btn subtle" type="button" data-tip="Claude's greyed-out next-prompt suggestions are OFF by default to save tokens. Click to turn ON (costs extra background tokens on every turn).">💡 Sugg: Off</button>
-      <button id="pickup-btn" class="btn hidden" type="button" data-tip="Hand the wheel to a Chauffeur: copies &quot;Pick up ${escapeHtml(slug)}&quot; to paste into Antigravity or Codex (cc-chauf).">📋 Pickup</button>
+      <button id="pickup-btn" class="btn hidden" type="button" data-tip="Copies &quot;Take the wheel on ${escapeHtml(slug)}.&quot; for an existing cc-chauf chat (Antigravity/Codex). Need the full prompt for a new machine or blank chat? Click ? on the far right.">🛞 Hand the Wheel</button>
       <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0" data-tip="Pause Chauffeur automation so you can steer manually (same as /cc-chauf-barge).">⏸ Pause</button>
       <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer" data-tip="Open this worker's /control page.">Control</a>
       <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer" data-tip="Open the fleet-wide CC Dispatch dashboard.">Dispatch</a>
       <a class="btn subtle" href="/terminal/?raw=1" data-tip="Escape hatch (/terminal/?raw=1): opens plain ttyd with no status bar and no auto-launch.">Raw</a>
       <button id="collapse-btn" class="btn subtle" type="button" data-tip="Collapse status bar into a corner pill for full-screen terminal space.">▴</button>
-      <button id="help-btn" class="btn subtle" type="button" data-tip="Open the Terminal Bar Guide & legend." aria-label="Terminal bar help">?</button>
+      <button id="help-btn" class="btn subtle" type="button" data-tip="Live worker guide, bar legend, and full New-Machine Hand-the-Wheel prompt." aria-label="Terminal bar help">?</button>
     </div>
   </header>
 
@@ -1933,6 +1985,17 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         <h2 id="help-title">Terminal Bar Guide — ${escapeHtml(slug)}</h2>
         <button id="help-close-btn" class="btn subtle" type="button" aria-label="Close help">✕</button>
       </div>
+      <div id="help-snapshot"></div>
+      <div class="help-sec">
+        <h3>New Machine / Cold Chat — Hand the Wheel Prompt</h3>
+        <div class="help-prompt-box">
+          <div class="help-prompt-head">
+            <span>Zero secrets — paste into a blank Codex or Antigravity session to self-setup &amp; take the wheel.</span>
+            <button id="help-copy-full-btn" class="btn primary" type="button">📋 Copy Full Prompt</button>
+          </div>
+          <pre id="help-full-prompt">Loading live prompt…</pre>
+        </div>
+      </div>
       <div class="help-sec">
         <h3>Left — Live Status Indicators</h3>
         <ul class="help-list">
@@ -1952,11 +2015,11 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           <li><span class="help-key">✨ Fresh</span><span>Starts a brand-new Claude session via <code>cc-launch --fresh</code> (ignoring the previous session ID).</span></li>
           <li><span class="help-key">▶ Launch Checks / 🧹 Compact / ⚡</span><span>Context-aware 1-click prompts (shown only when Claude is idle): offers <strong>Launch Checks</strong> on a brand-new <code>corhub/nexus</code>, <strong>Compact</strong> at ≥75% context, plus quick status/handoff prompts in <strong>⚡</strong>.</span></li>
           <li><span class="help-key">💡 Sugg: Off / On</span><span>Toggles Claude Code's greyed-out next-prompt suggestions in <code>settings.json</code>. <strong>Off by default</strong> — turning it on costs extra background tokens on every turn.</span></li>
-          <li><span class="help-key">📋 Pickup</span><span><strong>Hand the wheel to a Chauffeur:</strong> copies <code>Pick up ${escapeHtml(slug)}</code>. Paste it into an Antigravity or Codex chat opened on <code>cc-chauf</code> to hydrate docs, claim the top Dispatch order, and drive Claude autonomously.</span></li>
+          <li><span class="help-key">🛞 Hand the Wheel</span><span>Copies <code>Take the wheel on ${escapeHtml(slug)}.</code> for an existing <code>cc-chauf</code> chat (Antigravity or Codex). For a fresh machine or blank chat, copy the <strong>Full Prompt</strong> box at the top of this guide.</span></li>
           <li><span class="help-key">⏸ Pause / ▶ Resume</span><span>Suspends or resumes Chauffeur automation (same as typing <code>/cc-chauf-barge</code> or <code>/cc-chauf-resume</code> in Claude). Sending any manual message also auto-pauses Chauffeur until resumed.</span></li>
           <li><span class="help-key">Control / Dispatch</span><span>Quick links to this worker's <code>/control</code> page and the fleet-wide Dispatch dashboard.</span></li>
           <li><span class="help-key">Raw</span><span>Escape hatch (<code>/terminal/?raw=1</code>): opens plain <code>ttyd</code> with no status bar and no auto-launch.</span></li>
-          <li><span class="help-key">▴ / ?</span><span>Collapse the bar into a corner pill, or open this guide.</span></li>
+          <li><span class="help-key">▴ / ?</span><span>Collapse the bar into a corner pill, or open this live guide.</span></li>
         </ul>
       </div>
     </div>
@@ -1979,6 +2042,9 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     const helpBtn = document.getElementById('help-btn');
     const helpBackdrop = document.getElementById('help-backdrop');
     const helpCloseBtn = document.getElementById('help-close-btn');
+    const helpSnapshotEl = document.getElementById('help-snapshot');
+    const helpFullPromptEl = document.getElementById('help-full-prompt');
+    const helpCopyFullBtn = document.getElementById('help-copy-full-btn');
     const tipBoxEl = document.getElementById('tip-box');
     const frameEl = document.getElementById('term-frame');
     const stateDotEl = document.getElementById('state-dot');
@@ -2405,6 +2471,82 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       } else {
         feedbackStripEl.classList.remove('open');
       }
+
+      if (helpBackdrop.classList.contains('open')) {
+        renderDynamicHelp(st);
+      }
+    }
+
+    function buildFullHandoffPrompt(st) {
+      const meta = (st && st.orgMeta) || {};
+      const orgName = String(meta.orgName || '').trim();
+      const gcpProject = String(meta.gcpProject || '').trim();
+      const runtimeRepoUrl = String(meta.chaufRuntimeRepoUrl || '').trim();
+      const workerOrigin = window.location.origin || '';
+      const dispatchHref = dispatchLinkEl && dispatchLinkEl.href && !dispatchLinkEl.classList.contains('hidden')
+        ? dispatchLinkEl.href
+        : '';
+      const paused = Boolean(st && st.orchestrationPaused);
+
+      const lines = [];
+      lines.push('Take the wheel on worker "' + SLUG + '"' + (orgName ? ' (org: ' + orgName + ')' : '') + '.');
+      lines.push('');
+      lines.push('If this machine is not set up for cc-chauf yet:');
+      lines.push('1. Open an existing local clone of cc-chauf, or clone ' + (runtimeRepoUrl || "your org's cc-chauf repo") + '.');
+      lines.push('2. Read its AGENTS.md and .agents/skills/cc-chauf-drive/SKILL.md.');
+      const preflightParts = ['./scripts/chauf-preflight.sh'];
+      if (orgName) preflightParts.push('--org ' + orgName);
+      if (gcpProject) preflightParts.push('--gcp-project ' + gcpProject);
+      preflightParts.push('--slug ' + SLUG);
+      lines.push('3. Run: ' + preflightParts.join(' ') + ' — walk me through any missing prerequisite (node >= 22, gcloud auth login, or GitHub access to chauf-docs).');
+      const coordParts = [];
+      if (workerOrigin) coordParts.push('worker: ' + workerOrigin);
+      if (dispatchHref) coordParts.push('dispatch: ' + dispatchHref);
+      lines.push('4. Once ready, run: ./scripts/chauf-docs.sh hydrate ' + SLUG + ' — check Dispatch orders and live worker state' + (coordParts.length ? ' (' + coordParts.join(', ') + ')' : '') + ', and report readiness before sending anything to Claude.');
+      if (paused) {
+        lines.push('');
+        lines.push('Note: Chauffeur is currently paused on ' + SLUG + ' — inspect recent terminal activity first and wait for explicit hand-back before sending anything to Claude.');
+      }
+      return lines.join('\\n');
+    }
+
+    function renderDynamicHelp(st) {
+      const term = (st && st.terminal) || {};
+      const billing = (st && st.billing) || { mode: 'interactive' };
+      const cs = (st && st.claudeSettings) || { model: '', effort: 'default', promptSuggestionEnabled: false };
+      const tel = (st && st.telemetry && st.telemetry.claude) || {};
+      const gh = (st && st.github) || {};
+      const sid = String((st && st.lastSessionId) || '').trim();
+
+      const chips = [];
+      const bText = billing.mode === 'openrouter'
+        ? 'Billing: OpenRouter'
+        : (billing.mode === 'anthropic-api' ? 'Billing: Anthropic API' : 'Billing: claude sub');
+      chips.push(bText);
+      const mText = shortModel(tel.model || cs.model || billing.defaultModel) || 'default';
+      chips.push('Model: ' + mText + ' · Effort: ' + (cs.effort || tel.effort || 'default'));
+      const acText = cs.autoCompactWindow
+        ? ('Auto-compact: ' + Math.round(cs.autoCompactWindow / 1000) + 'k')
+        : (cs.autoCompactPct ? ('Auto-compact: ' + cs.autoCompactPct + '%') : 'Auto-compact: default');
+      chips.push(acText);
+      chips.push('Suggestions: ' + (cs.promptSuggestionEnabled ? 'On' : 'Off'));
+      chips.push('Nexus: ' + (term.nexusInitialized ? 'Initialized' : 'Fresh (.gitkeep)'));
+      if (typeof gh.connected === 'boolean') {
+        chips.push('GitHub: ' + (gh.connected ? ('✓ ' + (gh.account || 'connected')) : '⚠ not connected'));
+      }
+      if (sid) {
+        chips.push('Session: ' + sid.slice(0, 12));
+      }
+
+      helpSnapshotEl.innerHTML = '';
+      chips.forEach((txt) => {
+        const sp = document.createElement('span');
+        sp.className = 'pill';
+        sp.textContent = txt;
+        helpSnapshotEl.appendChild(sp);
+      });
+
+      helpFullPromptEl.textContent = buildFullHandoffPrompt(st);
     }
 
     async function pollStatus() {
@@ -2555,18 +2697,35 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     });
 
     pickupBtn.addEventListener('click', async () => {
-      const prompt = 'Pick up ' + SLUG;
+      const prompt = 'Take the wheel on ' + SLUG + '.';
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(prompt);
-          showNotice('Copied "' + prompt + '" — paste into cc-chauf', 'ok', 3500);
+          showNotice('Copied "' + prompt + '" (new machine? see ?)', 'ok', 4200);
         } else {
-          showNotice(prompt, 'blue', 4000);
+          showNotice(prompt, 'blue', 4200);
         }
       } catch {
-        showNotice(prompt, 'blue', 4000);
+        showNotice(prompt, 'blue', 4200);
       }
       focusTerminal();
+    });
+
+    helpCopyFullBtn.addEventListener('click', async () => {
+      const fullPrompt = buildFullHandoffPrompt(latestStatus);
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(fullPrompt);
+          const orig = helpCopyFullBtn.textContent;
+          helpCopyFullBtn.textContent = '✓ Copied';
+          setTimeout(() => { helpCopyFullBtn.textContent = orig; }, 1600);
+          showNotice('Copied full Hand-the-Wheel prompt', 'ok', 3500);
+        } else {
+          showNotice('Select & copy prompt from Help box', 'blue', 3500);
+        }
+      } catch {
+        showNotice('Select & copy prompt from Help box', 'blue', 3500);
+      }
     });
 
     toggleChaufBtn.addEventListener('click', async () => {
@@ -2631,6 +2790,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         closeAllPopovers(true);
       } else {
         closeAllPopovers(false);
+        renderDynamicHelp(latestStatus);
         helpBackdrop.classList.add('open');
       }
     });
@@ -2863,6 +3023,7 @@ export const server = http.createServer((req, res) => {
       terminal: inspectTerminalPane(),
       github: getGitHubStatusSummary(),
       claudeSettings: readClaudeSettings(),
+      orgMeta: readOrgMeta(),
       ...readClaudeState(),
     }));
   }

@@ -16,8 +16,9 @@ Before answering substantive requests or sending any command to a CC worker:
    - Run `git status --short`; if clean, run `git pull --ff-only` (best-effort if offline).
    - If `AGENTS.md` or anything under `.agents/skills/` changed in the pull, **stop and ask the Operator to start a fresh session** so the updated system instructions load cleanly.
 2. **Identify `<slug>` (and optional `--org <org>`):**
-   - Resolve `<slug>` from the Operator's message (e.g., *"Pick up `test-worker`"*).
-   - If no `<slug>` was named, run `./scripts/fleet-discover.sh` to list available workers from Dispatch and ask the Operator which worker to pick up.
+   - Resolve `<slug>` from the Operator's message (e.g., *"Take the wheel on `test-worker`"* or *"Pick up `test-worker`"*).
+   - If this is a brand-new machine or operator credentials aren't loaded yet, run `./scripts/chauf-preflight.sh [--org <org>] [--gcp-project <id>] [--slug <slug>]` first and walk the Operator through any missing login (`gcloud auth login` or GitHub access) before acting.
+   - If no `<slug>` was named, run `./scripts/fleet-discover.sh` to list available workers from Dispatch and ask the Operator which worker to drive.
 3. **Hydrate full org & worker context in one step:**
    - Run `./scripts/chauf-docs.sh hydrate <slug>` (this syncs the latest `<org>/chauf-docs` sparse checkout for `<slug>`, prints `shared/PLAYBOOK.md`, reads the **entire** `workers/<slug>/` folder recursively — `PLAYBOOK_local.md`, `northstar.md`, `manifesto.md`, `BRIEF.md`, `HANDOFF.md`, `DECISIONS.md`, and all remaining files/subfolders such as `notes/` — plus live Dispatch active/queued orders, recent progress updates, and live CC worker state).
    - If `chauf-docs.sh hydrate` reports uncommitted local dirt in `workers/<slug>/` from an interrupted local shift, report it to the Operator before overwriting.

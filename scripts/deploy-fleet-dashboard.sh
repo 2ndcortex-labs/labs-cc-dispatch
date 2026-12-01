@@ -60,6 +60,8 @@ ACCOUNT_ID="${SCL_CF_ACCOUNT_ID:?SCL_CF_ACCOUNT_ID required}"
 CLEAN_CF_API_TOKEN="$(printf '%s' "${SCL_CF_API_TOKEN:?SCL_CF_API_TOKEN required}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+//')"
 ORG_LABEL="${SCL_ORG:-}"
 CLEAN_CHAUF_DOCS_REPO="$(printf '%s' "${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
+GCP_PROJECT_LABEL="${SCL_GCP_PROJECT:-}"
+CHAUF_RUNTIME_REPO_LABEL="$(printf '%s' "${SCL_CHAUF_RUNTIME_REPO:-${ORG_LABEL:+${ORG_LABEL}/cc-chauf}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
 
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
@@ -126,9 +128,9 @@ if [ -z "${D1_ID}" ]; then
 fi
 echo "[deploy-fleet-dashboard] Using D1 database '${D1_NAME}' (${D1_ID})."
 
-node - "${STAGE_DIR}/wrangler.jsonc" "${SUBDOMAIN}" "${ACCOUNT_ID}" "${CLEAN_DOMAIN}" "${HOSTNAME}" "${ORG_LABEL}" "${D1_NAME}" "${D1_ID}" "${CLEAN_CHAUF_DOCS_REPO}" << 'NODE_EOF'
+node - "${STAGE_DIR}/wrangler.jsonc" "${SUBDOMAIN}" "${ACCOUNT_ID}" "${CLEAN_DOMAIN}" "${HOSTNAME}" "${ORG_LABEL}" "${D1_NAME}" "${D1_ID}" "${CLEAN_CHAUF_DOCS_REPO}" "${GCP_PROJECT_LABEL}" "${CHAUF_RUNTIME_REPO_LABEL}" << 'NODE_EOF'
 const fs = require('node:fs');
-const [outPath, name, accountId, domain, hostname, orgName, d1Name, d1Id, chaufDocsRepo] = process.argv.slice(2);
+const [outPath, name, accountId, domain, hostname, orgName, d1Name, d1Id, chaufDocsRepo, gcpProjectId, chaufRuntimeRepo] = process.argv.slice(2);
 const cfg = {
   name,
   main: 'worker.mjs',
@@ -157,6 +159,8 @@ const cfg = {
     CF_DOMAIN: domain,
     ORG_NAME: orgName,
     ...(chaufDocsRepo ? { CHAUF_DOCS_REPO: chaufDocsRepo } : {}),
+    ...(gcpProjectId ? { GCP_PROJECT_ID: gcpProjectId } : {}),
+    ...(chaufRuntimeRepo ? { CHAUF_RUNTIME_REPO: chaufRuntimeRepo } : {}),
   },
 };
 fs.writeFileSync(outPath, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });

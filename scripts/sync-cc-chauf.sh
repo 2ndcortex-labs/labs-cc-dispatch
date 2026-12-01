@@ -82,6 +82,7 @@ for f in \
   request-feedback.sh \
   dispatch.sh \
   chauf-docs.sh \
+  chauf-preflight.sh \
   fleet-discover.sh \
   cc-init.sh \
   org-profile.sh; do

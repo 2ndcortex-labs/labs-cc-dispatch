@@ -1603,7 +1603,7 @@ function renderDashboardHtml(env) {
               '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer">Control</a>' +
               '<a class="btn" href="' + esc(w.urls.githubAuth) + '" target="_blank" rel="noopener noreferrer">GitHub</a>' +
               docsBtnHtml +
-              '<button type="button" data-copy-pickup="' + esc(w.slug) + '" title="Copy pickup prompt for cc-chauf">📋 Pickup</button>' +
+              '<button type="button" data-copy-pickup="' + esc(w.slug) + '" title="Copy &quot;Take the wheel on ' + esc(w.slug) + '.&quot; for cc-chauf (new machine? open Terminal → ? for full prompt)">🛞 Hand the Wheel</button>' +
               '<button type="button" data-new-order-slug="' + esc(w.slug) + '">+ Order</button>' +
               quickToggle +
             '</div>' +
@@ -1721,15 +1721,15 @@ function renderDashboardHtml(env) {
       const copyBtn = e.target.closest('button[data-copy-pickup]');
       if (copyBtn) {
         const slug = copyBtn.dataset.copyPickup;
-        const prompt = 'Pick up ' + slug;
+        const prompt = 'Take the wheel on ' + slug + '.';
         try {
           if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(prompt);
           const orig = copyBtn.textContent;
           copyBtn.textContent = '✓ Copied';
           setTimeout(() => { copyBtn.textContent = orig; }, 1400);
-          showBanner('info', 'Copied "' + prompt + '" — paste into cc-chauf (Antigravity or Codex)');
+          showBanner('info', 'Copied "' + prompt + '" — paste into cc-chauf (new machine? open Terminal → ? for the full setup prompt)');
         } catch {
-          showBanner('info', 'Pickup prompt: ' + prompt);
+          showBanner('info', 'Handoff prompt: ' + prompt);
         }
         return;
       }

@@ -52,7 +52,10 @@ Always stage `templates/railway-worker/` in a temporary directory so the orchest
 
     railway variable set --skip-deploys \
       "MCP_BEARER_TOKEN=${WORKER_TOKEN}" \
-      "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" >/dev/null
+      "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" \
+      "ORG_NAME=${SCL_ORG:-}" \
+      "GCP_PROJECT_ID=${SCL_GCP_PROJECT:-}" \
+      "CHAUF_RUNTIME_REPO=${SCL_CHAUF_RUNTIME_REPO:-${SCL_ORG:+${SCL_ORG}/cc-chauf}}" >/dev/null
     # Default auth is persistent interactive OAuth in CLAUDE_CONFIG_DIR=/workspace/.config/claude (enables Remote Control).
     # Only if the user explicitly requests headless-only mode (disables Remote Control), also pass:
     #   "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}"
