@@ -75,6 +75,7 @@ node --check templates/railway-worker/claude-hook.mjs
 node --check templates/railway-worker/claude-statusline.mjs
 node --check templates/fleet-dashboard/orderbook.mjs
 node --check templates/fleet-dashboard/railway.mjs
+node --check templates/fleet-dashboard/docs.mjs
 node --check templates/fleet-dashboard/worker.mjs
 node --check scripts/gsm-fetch.mjs
 
@@ -1367,6 +1368,26 @@ try {
   assert.ok(html.includes('+ New Worker'));
   assert.ok(html.includes('id="fleet-railway-pill"'));
   assert.ok(html.includes('id="new-worker-modal"'));
+  assert.ok(html.includes('id="nw-flavor"'));
+  assert.ok(html.includes('id="doc-preview-modal"'));
+  assert.ok(html.includes('Bare (Empty /workspace)'));
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'dashboard HTML must include inline script');
+  new Function(scriptMatch[1]);
+  // Execute emitted renderMarkdownSafe + formatMdInline directly to verify zero template-literal regex bugs
+  const mdIdx = scriptMatch[1].indexOf('const BT = String.fromCharCode(96);');
+  const mdEnd = scriptMatch[1].indexOf('function setDocPin(');
+  assert.ok(mdIdx > 0 && mdEnd > mdIdx, 'renderMarkdownSafe block found');
+  const runMd = new Function('esc', scriptMatch[1].slice(mdIdx, mdEnd) + '\nreturn renderMarkdownSafe;');
+  const escFn = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const renderMd = runMd(escFn);
+  const renderedMd = renderMd('# Title\n\n- **Bold** and `code` and [link](https://example.com)\n- <script>alert(1)</script>\n\n```\nconst x = 1;\n```');
+  assert.ok(renderedMd.includes('<h1>Title</h1>'));
+  assert.ok(renderedMd.includes('<strong>Bold</strong>'));
+  assert.ok(renderedMd.includes('<code>code</code>'));
+  assert.ok(renderedMd.includes('<a href="https://example.com"'));
+  assert.ok(!renderedMd.includes('<script>'), 'XSS script tag must be escaped');
+  assert.ok(renderedMd.includes('<pre><code>const x = 1;</code></pre>'));
 
   console.log('Mission Control telemetry & Operator Feedback tests passed!');
 } finally {
@@ -2323,6 +2344,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import worker, { deriveWorkerToken } from './templates/fleet-dashboard/worker.mjs';
 import { calculateRailwayCosts, getFleetRailwayUsage, resetRailwayUsageCache } from './templates/fleet-dashboard/railway.mjs';
+import { listFleetWorkerDocs, resetDocsCache, validateDocRelPath } from './templates/fleet-dashboard/docs.mjs';
 
 function makeD1Adapter(sqlite) {
   return {
@@ -2456,6 +2478,20 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes('/cfd_tunnel/tun-alpha/token')) {
     return new Response(JSON.stringify({ success: true, result: 'mock-cf-tunnel-token-alpha' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
+  if (u.includes('api.github.com/repos/2ndcortex-labs/chauf-docs/git/trees/main')) {
+    return new Response(JSON.stringify({
+      tree: [
+        { type: 'blob', path: 'workers/test-worker/BRIEF.md' },
+        { type: 'blob', path: 'workers/test-worker/HANDOFF.md' },
+        { type: 'blob', path: 'workers/test-worker/notes/spec.md' },
+        { type: 'blob', path: 'workers/test-worker/northstar.md' },
+        { type: 'blob', path: 'workers/test-worker/ignore.txt' },
+      ],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.includes('api.github.com/repos/2ndcortex-labs/chauf-docs/contents/workers/test-worker/notes/spec.md')) {
+    return new Response('# Spec\n\nAll good.', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+  }
 
   throw new Error(`Unexpected mocked fetch: ${method} ${u}`);
 };
@@ -2477,6 +2513,8 @@ try {
     MCP_BASE_SECRET: '0123456789abcdef',
     RAILWAY_API_TOKEN: 'rw-tok',
     RAILWAY_WORKER_IMAGE: 'ghcr.io/2ndcortex-labs/cc-railway-worker:latest',
+    CHAUF_DOCS_REPO: '2ndcortex-labs/chauf-docs',
+    CHAUF_DOCS_RO_TOKEN: 'ghp_mock_ro',
   };
 
   // A. Fleet Railway usage sums ONLY rw-* projects (ignores Externalities Endpoints) and caches 5m
@@ -2515,6 +2553,7 @@ try {
     headers: { 'Cf-Access-Jwt-Assertion': 'fake', 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
     body: JSON.stringify({
       slug: 'alpha-site',
+      workerFlavor: 'bare',
       billingMode: 'interactive',
       priority: 1,
       initialWorkTitle: 'Stand up Alpha Site',
@@ -2525,6 +2564,7 @@ try {
   const provData = await provRes.json();
   assert.equal(provData.ok, true);
   assert.equal(provData.slug, 'alpha-site');
+  assert.equal(provData.workerFlavor, 'bare');
   assert.equal(provData.urls.terminal, 'https://alpha-site.mytunnels.fyi/terminal');
   assert.equal(provData.railway.projectId, 'proj-alpha');
   assert.equal(provData.railway.deploymentId, 'dep-alpha-1');
@@ -2534,13 +2574,37 @@ try {
   assert.equal(createdVars.MCP_BEARER_TOKEN, expectedWorkerToken);
   assert.equal(createdVars.CF_TUNNEL_TOKEN, 'mock-cf-tunnel-token-alpha');
   assert.equal(createdVars.PROJECT_SLUG, 'alpha-site');
+  assert.equal(createdVars.WORKER_FLAVOR, 'bare');
   assert.ok(provData.initialOrder && provData.initialOrder.title === 'Stand up Alpha Site');
   assert.equal(provData.initialOrder.priority, 1);
 
-  console.log('Railway live cost tracking & 1-click + New Worker provisioning tests passed!');
+  // D. Read-only chauf-docs .md lister + hover preview content endpoint + path traversal guard
+  resetDocsCache();
+  assert.equal(validateDocRelPath('../secret.md'), '');
+  assert.equal(validateDocRelPath('notes/spec.md'), 'notes/spec.md');
+  const docsIdx = await listFleetWorkerDocs(env, { forceFresh: true });
+  assert.equal(docsIdx.enabled, true);
+  assert.deepEqual(
+    docsIdx.bySlug['test-worker'].map((d) => d.relPath),
+    ['HANDOFF.md', 'northstar.md', 'BRIEF.md', 'notes/spec.md']
+  );
+  const docContentRes = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/workers/test-worker/docs/content?path=notes/spec.md', {
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake' },
+  }), env);
+  assert.equal(docContentRes.status, 200);
+  const docContentData = await docContentRes.json();
+  assert.equal(docContentData.ok, true);
+  assert.ok(docContentData.content.includes('# Spec'));
+  const badDocRes = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/workers/test-worker/docs/content?path=../etc/passwd.md', {
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake' },
+  }), env);
+  assert.equal(badDocRes.status, 400);
+
+  console.log('Railway live cost tracking, bare/corhub flavor, 1-click + New Worker, & chauf-docs .md preview tests passed!');
 } finally {
   globalThis.fetch = origFetch;
   resetRailwayUsageCache();
+  resetDocsCache();
 }
 NODE_EOF
 

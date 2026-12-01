@@ -469,6 +469,7 @@ export async function provisionRailwayWorker(env, {
   slug,
   tunnelToken,
   workerToken,
+  workerFlavor = 'corhub',
   billingMode = 'interactive',
   apiKey = '',
   model = '',
@@ -558,8 +559,10 @@ export async function provisionRailwayWorker(env, {
   }
 
   // 4. Upsert runtime environment variables (skipDeploys: true so image + volume land together)
+  const cleanFlavor = String(workerFlavor || 'corhub').trim().toLowerCase() === 'bare' ? 'bare' : 'corhub';
   const variables = {
     PROJECT_SLUG: slug,
+    WORKER_FLAVOR: cleanFlavor,
     MCP_BEARER_TOKEN: workerToken,
     CF_TUNNEL_TOKEN: tunnelToken,
   };

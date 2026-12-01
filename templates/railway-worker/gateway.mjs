@@ -176,14 +176,22 @@ function getGitHubAuthPaths() {
   };
 }
 
+function getWorkerFlavor() {
+  return String(process.env.WORKER_FLAVOR || 'corhub').trim().toLowerCase() === 'bare' ? 'bare' : 'corhub';
+}
+
 function getGitHubStatusSummary() {
   const { ghBin, corhubAuthScript } = getGitHubAuthPaths();
+  const isBare = getWorkerFlavor() === 'bare';
   const ghRes = spawnSync(ghBin, ['auth', 'status'], { encoding: 'utf8', timeout: 10000 });
-  const hookRes = fs.existsSync(corhubAuthScript)
-    ? spawnSync(corhubAuthScript, ['--check'], { encoding: 'utf8', timeout: 10000 })
-    : { status: 1, stdout: '', stderr: '' };
   const ghOk = ghRes.status === 0;
-  const hookOk = hookRes.status === 0;
+  let hookOk = false;
+  if (isBare) {
+    hookOk = ghOk;
+  } else if (fs.existsSync(corhubAuthScript)) {
+    const hookRes = spawnSync(corhubAuthScript, ['--check'], { encoding: 'utf8', timeout: 10000 });
+    hookOk = hookRes.status === 0;
+  }
   const combined = `${ghRes.stdout || ''}\n${ghRes.stderr || ''}`;
   const acctMatch = combined.match(/account\s+([A-Za-z0-9_.-]+)/i);
   return {
@@ -267,12 +275,12 @@ function renderGitHubAuthPage(prefillRepo = '', rawMode = '', rawPurpose = '') {
     <form id="auth-form">
       <label for="mode">Access Scope</label>
       <select id="mode" name="mode">
-        <option value="primary"${mode === 'primary' ? ' selected' : ''}>Primary project token (nexus-${escapeHtml(slug)} &amp; same-owner repos)</option>
+        <option value="primary"${mode === 'primary' ? ' selected' : ''}>${getWorkerFlavor() === 'bare' ? 'Primary GitHub token (gh CLI &amp; git)' : `Primary project token (nexus-${escapeHtml(slug)} &amp; same-owner repos)`}</option>
         <option value="owner"${mode === 'owner' ? ' selected' : ''}>Additional GitHub owner token (target or private reference repo)</option>
       </select>
 
       <label for="repoUrl">Target Repository URL${mode === 'primary' ? ' (optional — verifies access to this exact repo)' : ' (required for additional owner)'}</label>
-      <input id="repoUrl" name="repoUrl" type="url" autocomplete="off" value="${escapeHtml(prefillRepo)}" placeholder="https://github.com/owner/nexus-${escapeHtml(slug)}" />
+      <input id="repoUrl" name="repoUrl" type="url" autocomplete="off" value="${escapeHtml(prefillRepo)}" placeholder="${getWorkerFlavor() === 'bare' ? 'https://github.com/owner/repo' : `https://github.com/owner/nexus-${escapeHtml(slug)}`}" />
       <div class="hint">When filled in, this worker immediately verifies the token can access that exact repository.</div>
 
       <label for="token">GitHub Fine-Grained Token</label>
@@ -416,6 +424,9 @@ function handleGitHubAuthPost(req, res) {
             error: `Token was accepted by GitHub, but connecting git credentials on worker '${slug}' (--hookup) failed.`,
           });
         }
+      } else {
+        // Bare worker: wire standard gh git credential helper
+        spawnSync(ghBin, ['auth', 'setup-git'], { encoding: 'utf8', timeout: 20000 });
       }
 
       // If a target repo URL was provided, immediately verify access to that exact repository
@@ -947,6 +958,7 @@ export function resetAutoLaunchDebounce() {
 }
 
 function computeNeedsResumeChecks(pane, st) {
+  if (getWorkerFlavor() === 'bare') return false;
   if (!pane?.ok || pane.paneStatus !== 'claude_running' || !pane.nexusInitialized) return false;
   const tel = st?.telemetry?.claude || {};
   const lastTurnMs = Math.max(
@@ -1029,6 +1041,7 @@ export function inspectTerminalPane() {
       currentPath: '',
       panePid: null,
       hasPartialInput: false,
+      workerFlavor: getWorkerFlavor(),
       nexusInitialized: isNexusInitialized(),
     };
   }
@@ -1058,6 +1071,7 @@ export function inspectTerminalPane() {
       currentPath: '',
       panePid: null,
       hasPartialInput: false,
+      workerFlavor: getWorkerFlavor(),
       nexusInitialized: isNexusInitialized(),
     };
   }
@@ -1113,6 +1127,7 @@ export function inspectTerminalPane() {
     currentPath: pane.currentPath,
     panePid: pane.panePid,
     hasPartialInput,
+    workerFlavor: getWorkerFlavor(),
     nexusInitialized: isNexusInitialized(),
   };
 }
@@ -2277,16 +2292,17 @@ function renderTerminalWrapperPage(initialLaunch = null) {
 
     function renderQuickPromptsList(st) {
       const term = (st && st.terminal) || {};
+      const isBare = term.workerFlavor === 'bare';
       const nexusInit = Boolean(term.nexusInitialized);
       const items = [];
-      if (!nexusInit) {
+      if (!isBare && !nexusInit) {
         items.push({
           label: '🛣️ Get On Road',
           desc: 'Worker init incomplete — kick off corhub L1–L8 setup',
           prompt: 'Run launch checks',
           highlight: true,
         });
-      } else if (term.needsResumeChecks) {
+      } else if (!isBare && term.needsResumeChecks) {
         items.push({
           label: '🔄 Get Back On Road',
           desc: 'Re-run corhub L1–L8 launch checks after restart/resume',
@@ -2477,6 +2493,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         : "Claude's greyed-out next-prompt suggestions are OFF by default to save tokens. Click to turn ON (warning: costs extra background tokens on every turn).";
 
       // 9. Context-aware launch, 1-click prompt, & pickup buttons
+      const isBare = term.workerFlavor === 'bare';
       if (paneStatus === 'shell_idle') {
         launchPrimaryBtn.classList.remove('hidden');
         if (billing.mode === 'interactive' && !billing.credentialsPresent) {
@@ -2489,7 +2506,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           launchPrimaryBtn.dataset.launchMode = 'auto';
           launchPrimaryBtn.dataset.tip = lastSid
             ? 'Runs cc-launch (auto-resumes last Claude session via --resume).'
-            : 'Runs cc-launch to start Claude Code in /workspace/corhub/nexus.';
+            : (isBare ? 'Runs cc-launch to start Claude Code in /workspace.' : 'Runs cc-launch to start Claude Code in /workspace/corhub/nexus.');
           if (lastSid) {
             launchFreshBtn.classList.remove('hidden');
           } else {
@@ -2506,12 +2523,12 @@ function renderTerminalWrapperPage(initialLaunch = null) {
 
         if (claudeIdle) {
           promptsMenuBtn.classList.remove('hidden');
-          if (!term.nexusInitialized) {
+          if (!isBare && !term.nexusInitialized) {
             promptPrimaryBtn.classList.remove('hidden');
             promptPrimaryBtn.textContent = '🛣️ Get On Road';
             promptPrimaryBtn.dataset.prompt = 'Run launch checks';
             promptPrimaryBtn.dataset.tip = 'Worker initialization is not complete yet (corhub/nexus is empty). Click to send the opening message and run corhub launch checks L1–L8 (keeps Chauffeur active).';
-          } else if (term.needsResumeChecks) {
+          } else if (!isBare && term.needsResumeChecks) {
             promptPrimaryBtn.classList.remove('hidden');
             promptPrimaryBtn.textContent = '🔄 Get Back On Road';
             promptPrimaryBtn.dataset.prompt = 'Resumed after restart — please run launch checks L1–L8 and report status.';
@@ -2603,7 +2620,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         : (cs.autoCompactPct ? ('Auto-compact: ' + cs.autoCompactPct + '%') : 'Auto-compact: default');
       chips.push(acText);
       chips.push('Suggestions: ' + (cs.promptSuggestionEnabled ? 'On' : 'Off'));
-      chips.push('Nexus: ' + (term.nexusInitialized ? 'Initialized' : 'Fresh (.gitkeep)'));
+      chips.push(term.workerFlavor === 'bare' ? 'Flavor: Bare (/workspace)' : ('Nexus: ' + (term.nexusInitialized ? 'Initialized' : 'Fresh (.gitkeep)')));
       if (typeof gh.connected === 'boolean') {
         chips.push('GitHub: ' + (gh.connected ? ('✓ ' + (gh.account || 'connected')) : '⚠ not connected'));
       }
@@ -3096,9 +3113,11 @@ export const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({
       ok: true,
       worker: slug,
+      workerFlavor: pane.workerFlavor,
       terminal: {
         paneStatus: pane.paneStatus,
         foregroundCommand: pane.foregroundCommand,
+        workerFlavor: pane.workerFlavor,
         nexusInitialized: pane.nexusInitialized,
         needsResumeChecks: computeNeedsResumeChecks(pane, claudeState),
       },

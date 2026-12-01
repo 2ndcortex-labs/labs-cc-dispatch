@@ -29,6 +29,10 @@ import {
   provisionCloudflareTunnel,
   provisionRailwayWorker,
 } from './railway.mjs';
+import {
+  getWorkerDocContent,
+  listFleetWorkerDocs,
+} from './docs.mjs';
 
 const RESERVED_SLUGS = new Set(['cc-dispatch', 'dispatch', 'cc-orchestrations', 'www', 'api']);
 
@@ -351,6 +355,7 @@ export async function probeWorker(tunnel, env) {
 
   const terminal = orchData?.terminal || null;
   const claudeSettings = orchData?.claudeSettings || null;
+  const workerFlavor = (orchData?.workerFlavor || terminal?.workerFlavor) === 'bare' ? 'bare' : 'corhub';
 
   return {
     slug: tunnel.slug,
@@ -358,6 +363,7 @@ export async function probeWorker(tunnel, env) {
     tunnelStatus: tunnel.tunnelStatus,
     online: healthOk,
     fullStatusAvailable: Boolean(orchData),
+    workerFlavor,
     claudeState: orchData?.state || (healthOk ? 'unknown' : 'offline'),
     claudeActivity: orchData?.claudeActivity || (healthOk ? 'unknown' : 'offline'),
     orchestrationPaused: Boolean(orchData?.orchestrationPaused),
@@ -421,12 +427,13 @@ export async function handleFleetApi(env, { forceFresh = false } = {}) {
   }
 
   try {
-    const [tunnels, obSummary, rwUsage] = await Promise.all([
+    const [tunnels, obSummary, rwUsage, docsSummary] = await Promise.all([
       listWorkerTunnels(env),
       env.DB ? getFleetOrderbookSummary(env.DB).catch(() => ({ byWorker: new Map(), totalQueued: 0, totalActive: 0 })) : Promise.resolve({ byWorker: new Map(), totalQueued: 0, totalActive: 0 }),
       env.RAILWAY_API_TOKEN
         ? getFleetRailwayUsage(env, { forceFresh }).catch((err) => ({ enabled: true, error: err instanceof Error ? err.message : String(err), bySlug: {} }))
         : Promise.resolve({ enabled: false, error: '', bySlug: {} }),
+      listFleetWorkerDocs(env, { forceFresh }).catch((err) => ({ enabled: false, needsToken: false, repo: '', bySlug: {}, error: err instanceof Error ? err.message : String(err) })),
     ]);
     const chaufDocsRepo = cleanChaufDocsRepo(env.CHAUF_DOCS_REPO || env.ORCA_DOCS_REPO);
     const workers = await Promise.all(tunnels.map(async (t) => {
@@ -434,7 +441,13 @@ export async function handleFleetApi(env, { forceFresh = false } = {}) {
       const ob = obSummary.byWorker.get(w.slug) || { queuedCount: 0, activeCount: 0, activeOrder: null, items: [], latestProgress: null };
       const staleOrder = computeStaleOrder(w, ob);
       const railway = rwUsage?.bySlug?.[w.slug] || null;
-      return { ...w, orderbook: ob, staleOrder, railway };
+      const docs = {
+        enabled: Boolean(docsSummary?.enabled),
+        needsToken: Boolean(docsSummary?.needsToken),
+        repo: docsSummary?.repo || chaufDocsRepo,
+        files: Array.isArray(docsSummary?.bySlug?.[w.slug]) ? docsSummary.bySlug[w.slug] : [],
+      };
+      return { ...w, orderbook: ob, staleOrder, railway, docs };
     }));
     workers.sort((a, b) => {
       const ra = workerUrgencyRank(a);
@@ -639,6 +652,11 @@ export async function handleProvisionWorker(request, env) {
     }, 400);
   }
 
+  const workerFlavor = String(body.workerFlavor || 'corhub').trim().toLowerCase();
+  if (!['corhub', 'bare'].includes(workerFlavor)) {
+    return jsonResponse({ ok: false, error: 'workerFlavor must be corhub or bare.' }, 400);
+  }
+
   const billingMode = String(body.billingMode || 'interactive').trim().toLowerCase();
   if (!['interactive', 'anthropic-api', 'openrouter'].includes(billingMode)) {
     return jsonResponse({ ok: false, error: 'billingMode must be interactive, anthropic-api, or openrouter.' }, 400);
@@ -663,6 +681,7 @@ export async function handleProvisionWorker(request, env) {
       slug,
       tunnelToken: tunnel.tunnelToken,
       workerToken,
+      workerFlavor,
       billingMode,
       apiKey,
       model,
@@ -684,6 +703,7 @@ export async function handleProvisionWorker(request, env) {
     return jsonResponse({
       ok: true,
       slug,
+      workerFlavor,
       billingMode,
       urls: {
         terminal: `${workerBase}/terminal`,
@@ -1360,9 +1380,51 @@ function renderDashboardHtml(env) {
       overflow: auto;
     }
     .ob-json a { color: #58a6ff; text-decoration: underline; }
-    .docs-links { display: inline-flex; gap: 6px; align-items: center; font-size: 11px; color: #8b949e; }
-    .docs-links a { color: #79c0ff; text-decoration: none; }
-    .docs-links a:hover { text-decoration: underline; }
+    .docs-links { display: inline-flex; gap: 5px; flex-wrap: wrap; align-items: center; justify-content: center; font-size: 11px; color: #8b949e; }
+    .docs-links a.doc-md-link {
+      color: #79c0ff;
+      text-decoration: none;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #0d1117;
+      border: 1px solid #21262d;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .docs-links a.doc-md-link:hover {
+      border-color: #58a6ff;
+      background: #1f6feb22;
+      color: #a5d6ff;
+      text-decoration: none;
+    }
+    .docs-empty { font-size: 11px; color: #6e7681; }
+    .doc-preview-modal-box { max-width: 760px; width: 92vw; max-height: 82vh; }
+    .doc-preview-head-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .doc-preview-head-actions .btn, .doc-preview-head-actions button { padding: 4px 9px; font-size: 11.5px; }
+    .doc-pin-btn.pinned { background: #1f6feb33; border-color: #388bfd; color: #79c0ff; }
+    .md-body {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 9px;
+      padding: 14px 16px;
+      overflow: auto;
+      max-height: 62vh;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #e6edf3;
+    }
+    .md-body h1, .md-body h2, .md-body h3, .md-body h4 { margin: 14px 0 8px; color: #f0f6fc; line-height: 1.3; }
+    .md-body h1 { font-size: 18px; border-bottom: 1px solid #21262d; padding-bottom: 5px; margin-top: 2px; }
+    .md-body h2 { font-size: 15.5px; border-bottom: 1px solid #21262d; padding-bottom: 4px; }
+    .md-body h3 { font-size: 14px; }
+    .md-body p { margin: 7px 0; }
+    .md-body ul, .md-body ol { margin: 6px 0 10px 20px; padding: 0; }
+    .md-body li { margin: 3px 0; }
+    .md-body code { background: #21262d; padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: #79c0ff; }
+    .md-body pre { background: #090c10; border: 1px solid #21262d; border-radius: 7px; padding: 10px 12px; overflow: auto; margin: 8px 0; }
+    .md-body pre code { background: transparent; padding: 0; color: #e6edf3; font-size: 11.5px; }
+    .md-body blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid #30363d; color: #8b949e; }
+    .md-body hr { border: 0; border-top: 1px solid #21262d; margin: 12px 0; }
+    .md-body a { color: #58a6ff; text-decoration: underline; }
     .alert-btn.active { background: #1f6feb33; border-color: #388bfd; color: #79c0ff; }
     a.railway-pill { text-decoration: none; color: #c9d1d9; }
     a.railway-pill:hover { border-color: #58a6ff; color: #f0f6fc; }
@@ -1437,13 +1499,20 @@ function renderDashboardHtml(env) {
             <input id="nw-slug" name="slug" required pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder="e.g. client-alpha" autocomplete="off" />
           </div>
           <div class="field">
-            <label for="nw-billing">Billing Mode</label>
-            <select id="nw-billing" name="billingMode">
-              <option value="interactive" selected>🔑 Claude Sub (Interactive OAuth)</option>
-              <option value="anthropic-api">💳 Anthropic API Key</option>
-              <option value="openrouter">🔀 OpenRouter</option>
+            <label for="nw-flavor">Worker Type</label>
+            <select id="nw-flavor" name="workerFlavor">
+              <option value="corhub" selected>🛣️ Corhub (Roadwork framework)</option>
+              <option value="bare">🧰 Bare (Empty /workspace)</option>
             </select>
           </div>
+        </div>
+        <div class="field">
+          <label for="nw-billing">Billing Mode</label>
+          <select id="nw-billing" name="billingMode">
+            <option value="interactive" selected>🔑 Claude Sub (Interactive OAuth)</option>
+            <option value="anthropic-api">💳 Anthropic API Key</option>
+            <option value="openrouter">🔀 OpenRouter</option>
+          </select>
         </div>
         <div id="nw-preview" class="nw-preview">Railway: rw-&lt;slug&gt; · URL: https://&lt;slug&gt;.${escapeHtml(domain)}/terminal</div>
         <div id="nw-api-fields" class="form-grid" style="display:none">
@@ -1556,6 +1625,22 @@ function renderDashboardHtml(env) {
     </div>
   </div>
 
+  <!-- Read-Only Markdown Preview Modal (opens on ~450ms hover over any .md chip) -->
+  <div id="doc-preview-modal" class="modal-backdrop">
+    <div id="doc-preview-box" class="modal doc-preview-modal-box">
+      <div class="modal-head">
+        <h2 id="doc-preview-title" style="font-size:14.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">📄 Document Preview</h2>
+        <div class="doc-preview-head-actions">
+          <button id="doc-pin-btn" class="doc-pin-btn" type="button" data-tip="Pin preview open so moving the cursor away does not close it.">📌 Pin</button>
+          <a id="doc-view-gh" class="btn" href="#" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>
+          <a id="doc-edit-gh" class="btn primary" href="#" target="_blank" rel="noopener noreferrer">✏️ Edit</a>
+          <button type="button" data-close-modal="doc-preview-modal">✕</button>
+        </div>
+      </div>
+      <div id="doc-preview-body" class="md-body">Loading...</div>
+    </div>
+  </div>
+
   <!-- Worker Card Help Modal -->
   <div id="card-help-modal" class="modal-backdrop">
     <div class="modal">
@@ -1637,6 +1722,7 @@ function renderDashboardHtml(env) {
     const newWorkerForm = document.getElementById('new-worker-form');
     const openNewWorkerBtn = document.getElementById('open-new-worker-btn');
     const nwSlugEl = document.getElementById('nw-slug');
+    const nwFlavorEl = document.getElementById('nw-flavor');
     const nwBillingEl = document.getElementById('nw-billing');
     const nwApiFieldsEl = document.getElementById('nw-api-fields');
     const nwApiKeyEl = document.getElementById('nw-api-key');
@@ -1644,6 +1730,13 @@ function renderDashboardHtml(env) {
     const nwImageEl = document.getElementById('nw-image');
     const nwStatusEl = document.getElementById('nw-status');
     const nwSubmitBtn = document.getElementById('nw-submit-btn');
+    const docPreviewModal = document.getElementById('doc-preview-modal');
+    const docPreviewBox = document.getElementById('doc-preview-box');
+    const docPreviewTitle = document.getElementById('doc-preview-title');
+    const docPreviewBody = document.getElementById('doc-preview-body');
+    const docViewGh = document.getElementById('doc-view-gh');
+    const docEditGh = document.getElementById('doc-edit-gh');
+    const docPinBtn = document.getElementById('doc-pin-btn');
     const newOrderModal = document.getElementById('new-order-modal');
     const orderbookModal = document.getElementById('orderbook-modal');
     const newOrderForm = document.getElementById('new-order-form');
@@ -1925,17 +2018,18 @@ function renderDashboardHtml(env) {
       if (paneStatus === 'busy') {
         return { cls: 'warn', text: '⚙ State: Running ' + (term.foregroundCommand || 'cmd'), tip: 'A non-Claude foreground command is running in tmux.' };
       }
+      const isBare = w.workerFlavor === 'bare' || term.workerFlavor === 'bare';
       if (paneStatus === 'claude_running') {
         if (w.claudeActivity === 'working') {
           return { cls: 'ok', text: '● State: Working', tip: 'Claude Code is actively running a turn.' };
         }
-        if (term.nexusInitialized === false) {
+        if (!isBare && term.nexusInitialized === false) {
           return { cls: 'warn', text: '🛣️ State: Get On Road', tip: 'Claude is idle and worker init is not complete yet (corhub/nexus is empty). Open Terminal and click Get On Road.' };
         }
-        if (term.needsResumeChecks) {
+        if (!isBare && term.needsResumeChecks) {
           return { cls: 'warn', text: '🔄 State: Get Back On Road', tip: 'Session resumed after restart — corhub expects launch checks L1–L8 before continuing.' };
         }
-        return { cls: 'blue', text: '● State: Ready (Idle)', tip: 'Claude Code is running, initialized, and ready for the next instruction.' };
+        return { cls: 'blue', text: '● State: Ready (Idle)', tip: isBare ? 'Bare Claude Code worker is running in /workspace and ready.' : 'Claude Code is running, initialized, and ready for the next instruction.' };
       }
       if (w.claudeActivity === 'working') return { cls: 'ok', text: '● State: Working', tip: 'Claude Code is actively running a turn.' };
       if (w.claudeActivity === 'idle') return { cls: 'blue', text: '● State: Ready (Idle)', tip: 'Claude Code is idle and ready.' };
@@ -2111,9 +2205,13 @@ function renderDashboardHtml(env) {
           const rwTip = 'Railway spend for rw-' + w.slug + ' — Current: $' + Number(w.railway.currentUsd).toFixed(2) + ' (RAM $' + Number(rb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(rb.cpuUsd || 0).toFixed(2) + ', Disk $' + Number(rb.diskUsd || 0).toFixed(2) + ', Egress $' + Number(rb.networkUsd || 0).toFixed(2) + ') · Est/mo: ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + ' (RAM $' + Number(reb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(reb.cpuUsd || 0).toFixed(2) + '). Click to open in Railway.';
           railwayBadgeHtml = '<a class="pill railway-pill" href="' + esc(w.railway.dashboardUrl || 'https://railway.com') + '" target="_blank" rel="noopener noreferrer" data-tip="' + esc(rwTip) + '">🚂 $' + Number(w.railway.currentUsd).toFixed(2) + ' · ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + '/mo</a>';
         }
+        const flavorBadgeHtml = (w.workerFlavor === 'bare' || (w.terminal && w.terminal.workerFlavor === 'bare'))
+          ? '<span class="pill" data-tip="Bare Claude Code worker (empty /workspace; no corhub framework).">🧰 Bare</span>'
+          : '';
         const modeStripHtml =
           '<div class="mode-strip">' +
             statusBadgeHtml +
+            flavorBadgeHtml +
             '<span class="badge ' + esc(modeInfo.cls) + '" data-tip="' + esc(modeInfo.tip) + '">' + esc(modeInfo.text) + '</span>' +
             (w.fullStatusAvailable ? '<span class="badge ' + esc(ccPermInfo.cls) + '" data-tip="' + esc(ccPermInfo.tip) + '">' + esc(ccPermInfo.text) + '</span>' : '') +
             billingBadgeHtml +
@@ -2194,17 +2292,46 @@ function renderDashboardHtml(env) {
           ? '<div class="ticker">' + (tickerRows || '<div class="tick-empty">No recent back-and-forth turns yet</div>') + '</div>'
           : '';
 
-        // Docs row (Docs button on same line as quick docs links)
+        // Docs row (Docs button on same line as all worker .md files; click -> GitHub, hover ~450ms -> read-only modal)
         const docsRowParts = [];
         if (w.urls?.docs) {
           docsRowParts.push('<a class="btn" href="' + esc(w.urls.docs) + '" target="_blank" rel="noopener noreferrer" data-tip="Open workers/' + esc(w.slug) + ' docs folder in GitHub">📄 Docs</a>');
         }
-        if (w.urls?.handoff) {
+        const docInfo = w.docs || {};
+        if (docInfo.enabled) {
+          const mdFiles = Array.isArray(docInfo.files) ? docInfo.files : [];
+          if (mdFiles.length) {
+            docsRowParts.push(
+              '<span class="docs-links">' +
+                mdFiles.map((f) => (
+                  '<a class="doc-md-link" href="' + esc(f.htmlUrl) + '" target="_blank" rel="noopener noreferrer"' +
+                    ' data-doc-preview="1"' +
+                    ' data-doc-slug="' + esc(w.slug) + '"' +
+                    ' data-doc-path="' + esc(f.relPath) + '"' +
+                    ' data-doc-label="' + esc(f.label) + '"' +
+                    ' data-doc-edit="' + esc(f.editUrl) + '">' +
+                    esc(f.label) +
+                  '</a>'
+                )).join('') +
+              '</span>'
+            );
+          } else {
+            docsRowParts.push('<span class="docs-empty">No .md files in workers/' + esc(w.slug) + ' yet</span>');
+          }
+        } else if (w.urls?.handoff) {
+          const fallbackTip = docInfo.needsToken
+            ? 'Click to open on GitHub. Add read-only SCL_CHAUF_DOCS_RO_TOKEN to auto-list all .md files and enable hover preview.'
+            : 'Click to open on GitHub.';
+          const fallbackDocs = [
+            { label: 'HANDOFF', url: w.urls.handoff },
+            { label: 'northstar', url: w.urls.northstar },
+            { label: 'PLAYBOOK_local', url: w.urls.playbookLocal },
+          ];
           docsRowParts.push(
             '<span class="docs-links">' +
-              '<a href="' + esc(w.urls.handoff) + '" target="_blank" rel="noopener noreferrer">HANDOFF</a> · ' +
-              '<a href="' + esc(w.urls.northstar) + '" target="_blank" rel="noopener noreferrer">northstar</a> · ' +
-              '<a href="' + esc(w.urls.playbookLocal) + '" target="_blank" rel="noopener noreferrer">PLAYBOOK_local</a>' +
+              fallbackDocs.map((f) => (
+                '<a class="doc-md-link" href="' + esc(f.url) + '" target="_blank" rel="noopener noreferrer" data-tip="' + esc(fallbackTip) + '">' + esc(f.label) + '</a>'
+              )).join('') +
             '</span>'
           );
         }
@@ -2750,7 +2877,8 @@ function renderDashboardHtml(env) {
       if (!nwPreviewEl || !nwSlugEl) return;
       const raw = (nwSlugEl.value || '').trim().toLowerCase();
       const s = raw || '<slug>';
-      nwPreviewEl.textContent = 'Railway: rw-' + s + ' · URL: https://' + s + '.' + DISPATCH_META.domain + '/terminal';
+      const fl = (nwFlavorEl && nwFlavorEl.value === 'bare') ? 'bare (/workspace)' : 'corhub';
+      nwPreviewEl.textContent = 'Railway: rw-' + s + ' (' + fl + ') · URL: https://' + s + '.' + DISPATCH_META.domain + '/terminal';
     }
     function syncNewWorkerBilling() {
       if (!nwBillingEl || !nwApiFieldsEl) return;
@@ -2759,6 +2887,7 @@ function renderDashboardHtml(env) {
       if (nwApiKeyEl) nwApiKeyEl.required = isApi;
     }
     if (nwSlugEl) nwSlugEl.addEventListener('input', updateNewWorkerPreview);
+    if (nwFlavorEl) nwFlavorEl.addEventListener('change', updateNewWorkerPreview);
     if (nwBillingEl) nwBillingEl.addEventListener('change', syncNewWorkerBilling);
     if (nwImageEl) nwImageEl.addEventListener('input', () => { nwImageEl.dataset.userEdited = '1'; });
     if (openNewWorkerBtn && newWorkerModal) {
@@ -2777,6 +2906,7 @@ function renderDashboardHtml(env) {
       newWorkerForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const slug = (nwSlugEl?.value || '').trim().toLowerCase();
+        const workerFlavor = nwFlavorEl?.value || 'corhub';
         const billingMode = nwBillingEl?.value || 'interactive';
         const apiKey = (nwApiKeyEl?.value || '').trim();
         const model = (document.getElementById('nw-model')?.value || '').trim();
@@ -2788,13 +2918,13 @@ function renderDashboardHtml(env) {
         if (nwSubmitBtn) nwSubmitBtn.disabled = true;
         if (nwStatusEl) {
           nwStatusEl.className = 'nw-status info';
-          nwStatusEl.textContent = 'Provisioning Cloudflare Tunnel, DNS CNAME, Railway project rw-' + slug + ', /workspace volume, and launching container...';
+          nwStatusEl.textContent = 'Provisioning Cloudflare Tunnel, DNS CNAME, Railway project rw-' + slug + ' (' + workerFlavor + '), /workspace volume, and launching container...';
         }
         try {
           const res = await fetch('/api/workers/provision', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-            body: JSON.stringify({ slug, billingMode, apiKey, model, initialWorkTitle, initialWorkDetails, priority, image }),
+            body: JSON.stringify({ slug, workerFlavor, billingMode, apiKey, model, initialWorkTitle, initialWorkDetails, priority, image }),
           });
           const data = await res.json().catch(() => ({ ok: false, error: 'Unexpected response from /api/workers/provision' }));
           if (!res.ok || !data.ok) {
@@ -2808,7 +2938,7 @@ function renderDashboardHtml(env) {
           if (nwStatusEl) {
             nwStatusEl.className = 'nw-status ok';
             nwStatusEl.innerHTML =
-              '<strong>Worker ' + esc(data.slug) + ' provisioned &amp; deploying!</strong>' +
+              '<strong>Worker ' + esc(data.slug) + ' (' + esc(data.workerFlavor || workerFlavor) + ') provisioned &amp; deploying!</strong>' +
               ' Image: <code>' + esc(data.railway?.image || image) + '</code>' +
               (data.initialOrder ? (' · Queued initial work <code>' + esc(data.initialOrder.id) + '</code>') : '') +
               '<div class="nw-links">' +
@@ -2829,6 +2959,209 @@ function renderDashboardHtml(env) {
         }
       });
     }
+
+    // Safe read-only Markdown renderer + ~450ms hover-intent preview for worker .md links
+    const docContentCache = new Map();
+    let docHoverTimer = null;
+    let docCloseTimer = null;
+    let docPreviewPinned = false;
+    let docActiveKey = '';
+
+    const BT = String.fromCharCode(96);
+    const MD_FENCE = BT + BT + BT;
+
+    function formatMdInline(escapedText) {
+      let s = escapedText;
+      s = s.replace(new RegExp(BT + '([^' + BT + ']+)' + BT, 'g'), '<code>$1</code>');
+      s = s.replace(new RegExp('[*][*]([^*]+)[*][*]', 'g'), '<strong>$1</strong>');
+      s = s.replace(new RegExp('__([^_]+)__', 'g'), '<strong>$1</strong>');
+      s = s.replace(new RegExp('\\\\[([^\\\\]]+)\\\\]\\\\((https?://[^\\\\s)]+)\\\\)', 'g'), '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      return s;
+    }
+
+    function renderMarkdownSafe(md) {
+      const nl = String.fromCharCode(10);
+      const lines = String(md || '').replace(new RegExp('\\\\r\\\\n?', 'g'), nl).split(nl);
+      const out = [];
+      let inCode = false;
+      let codeLines = [];
+      let listType = '';
+      const closeList = () => {
+        if (listType) {
+          out.push(listType === 'ol' ? '</ol>' : '</ul>');
+          listType = '';
+        }
+      };
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (trimmed.startsWith(MD_FENCE)) {
+          closeList();
+          if (inCode) {
+            out.push('<pre><code>' + esc(codeLines.join(nl)) + '</code></pre>');
+            codeLines = [];
+            inCode = false;
+          } else {
+            inCode = true;
+          }
+          continue;
+        }
+        if (inCode) {
+          codeLines.push(line);
+          continue;
+        }
+        if (!trimmed) {
+          closeList();
+          continue;
+        }
+        if (new RegExp('^([-*_])\\\\1{2,}$').test(trimmed)) {
+          closeList();
+          out.push('<hr />');
+          continue;
+        }
+        const hMatch = trimmed.match(new RegExp('^(#{1,4})\\\\s+(.+)$'));
+        if (hMatch) {
+          closeList();
+          const lvl = hMatch[1].length;
+          out.push('<h' + lvl + '>' + formatMdInline(esc(hMatch[2])) + '</h' + lvl + '>');
+          continue;
+        }
+        const bqMatch = trimmed.match(new RegExp('^>\\\\s?(.*)$'));
+        if (bqMatch) {
+          closeList();
+          out.push('<blockquote>' + formatMdInline(esc(bqMatch[1])) + '</blockquote>');
+          continue;
+        }
+        const ulMatch = trimmed.match(new RegExp('^[-*+]\\\\s+(.+)$'));
+        if (ulMatch) {
+          if (listType !== 'ul') { closeList(); out.push('<ul>'); listType = 'ul'; }
+          out.push('<li>' + formatMdInline(esc(ulMatch[1])) + '</li>');
+          continue;
+        }
+        const olMatch = trimmed.match(new RegExp('^\\\\d+\\\\.\\\\s+(.+)$'));
+        if (olMatch) {
+          if (listType !== 'ol') { closeList(); out.push('<ol>'); listType = 'ol'; }
+          out.push('<li>' + formatMdInline(esc(olMatch[1])) + '</li>');
+          continue;
+        }
+        closeList();
+        out.push('<p>' + formatMdInline(esc(trimmed)) + '</p>');
+      }
+      if (inCode) {
+        out.push('<pre><code>' + esc(codeLines.join(nl)) + '</code></pre>');
+      }
+      closeList();
+      return out.join('') || '<p style="color:#8b949e">(Empty markdown file)</p>';
+    }
+
+    function setDocPin(pinned) {
+      docPreviewPinned = Boolean(pinned);
+      if (docPinBtn) {
+        docPinBtn.classList.toggle('pinned', docPreviewPinned);
+        docPinBtn.textContent = docPreviewPinned ? '📌 Pinned' : '📌 Pin';
+      }
+    }
+
+    function closeDocPreview() {
+      if (docHoverTimer) { clearTimeout(docHoverTimer); docHoverTimer = null; }
+      if (docCloseTimer) { clearTimeout(docCloseTimer); docCloseTimer = null; }
+      docActiveKey = '';
+      setDocPin(false);
+      if (docPreviewModal) docPreviewModal.classList.remove('open');
+    }
+
+    function scheduleCloseDocPreview() {
+      if (docPreviewPinned) return;
+      if (docCloseTimer) clearTimeout(docCloseTimer);
+      docCloseTimer = setTimeout(() => {
+        if (!docPreviewPinned) closeDocPreview();
+      }, 320);
+    }
+
+    async function openDocPreview(slug, relPath, htmlUrl, editUrl) {
+      if (!docPreviewModal || !docPreviewBody) return;
+      const key = slug + ':' + relPath;
+      docActiveKey = key;
+      setDocPin(false);
+      if (docPreviewTitle) docPreviewTitle.textContent = '📄 ' + slug + ' / ' + relPath;
+      if (docViewGh) docViewGh.href = htmlUrl || '#';
+      if (docEditGh) docEditGh.href = editUrl || htmlUrl || '#';
+      docPreviewModal.classList.add('open');
+
+      const cached = docContentCache.get(key);
+      if (cached && (Date.now() - cached.ts) < 60000) {
+        docPreviewBody.innerHTML = renderMarkdownSafe(cached.content);
+        return;
+      }
+
+      docPreviewBody.innerHTML = '<div class="tick-empty">Loading ' + esc(relPath) + '...</div>';
+      try {
+        const res = await fetch('/api/workers/' + encodeURIComponent(slug) + '/docs/content?path=' + encodeURIComponent(relPath), {
+          headers: { 'X-Requested-With': 'fetch' },
+        });
+        const data = await res.json().catch(() => ({ ok: false, error: 'Failed to load preview' }));
+        if (docActiveKey !== key) return;
+        if (!res.ok || !data.ok) {
+          docPreviewBody.innerHTML = '<div class="tick-empty" style="color:#ff7b72">' + esc(data.error || 'Could not load document') + '</div>';
+          return;
+        }
+        docContentCache.set(key, { ts: Date.now(), content: data.content || '' });
+        docPreviewBody.innerHTML = renderMarkdownSafe(data.content || '');
+      } catch (err) {
+        if (docActiveKey !== key) return;
+        docPreviewBody.innerHTML = '<div class="tick-empty" style="color:#ff7b72">Preview failed: ' + esc(err && err.message ? err.message : err) + '</div>';
+      }
+    }
+
+    if (docPinBtn) {
+      docPinBtn.addEventListener('click', () => setDocPin(!docPreviewPinned));
+    }
+    if (docPreviewModal) {
+      docPreviewModal.addEventListener('click', (e) => {
+        if (e.target === docPreviewModal) closeDocPreview();
+      });
+    }
+    if (docPreviewBox) {
+      docPreviewBox.addEventListener('pointerenter', () => {
+        if (docCloseTimer) { clearTimeout(docCloseTimer); docCloseTimer = null; }
+      });
+      docPreviewBox.addEventListener('pointerleave', scheduleCloseDocPreview);
+      docPreviewBox.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('button, a')) setDocPin(true);
+      });
+    }
+    gridEl.addEventListener('pointerover', (e) => {
+      const link = e.target && e.target.closest ? e.target.closest('a.doc-md-link[data-doc-preview="1"]') : null;
+      if (!link) return;
+      if (docCloseTimer) { clearTimeout(docCloseTimer); docCloseTimer = null; }
+      if (docHoverTimer) clearTimeout(docHoverTimer);
+      docHoverTimer = setTimeout(() => {
+        openDocPreview(link.dataset.docSlug, link.dataset.docPath, link.href, link.dataset.docEdit);
+      }, 450);
+    });
+    gridEl.addEventListener('pointerout', (e) => {
+      const from = e.target && e.target.closest ? e.target.closest('a.doc-md-link[data-doc-preview="1"]') : null;
+      const to = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('a.doc-md-link[data-doc-preview="1"]') : null;
+      if (from && from !== to) {
+        if (docHoverTimer) { clearTimeout(docHoverTimer); docHoverTimer = null; }
+        if (docPreviewModal && docPreviewModal.classList.contains('open')) {
+          scheduleCloseDocPreview();
+        }
+      }
+    });
+    gridEl.addEventListener('click', (e) => {
+      const link = e.target && e.target.closest ? e.target.closest('a.doc-md-link') : null;
+      if (link) {
+        if (docHoverTimer) { clearTimeout(docHoverTimer); docHoverTimer = null; }
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (docPreviewModal && docPreviewModal.classList.contains('open')) closeDocPreview();
+        if (newWorkerModal && newWorkerModal.classList.contains('open')) newWorkerModal.classList.remove('open');
+      }
+    });
 
     refreshBtn.addEventListener('click', () => loadFleet(true));
     autoEl.addEventListener('change', scheduleNextPoll);
@@ -2877,6 +3210,21 @@ export default {
       const auth = await authorizeAdmin(request, env, true);
       if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
       return handleProvisionWorker(request, env);
+    }
+
+    const docContentMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/docs\/content$/);
+    if (request.method === 'GET' && docContentMatch) {
+      const auth = await authorizeAdmin(request, env, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      try {
+        const doc = await getWorkerDocContent(env, docContentMatch[1], url.searchParams.get('path') || '', {
+          forceFresh: url.searchParams.get('refresh') === '1',
+        });
+        return jsonResponse(doc);
+      } catch (err) {
+        const status = Number(err?.status || 400);
+        return jsonResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }, status);
+      }
     }
 
     // Cross-fleet Orderbook & Progress endpoints (Admin Bearer / External Ingest / Dashboard UI)

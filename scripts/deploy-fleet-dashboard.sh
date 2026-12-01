@@ -72,6 +72,7 @@ trap 'rm -rf "${STAGE_DIR}"' EXIT
 cp "${REPO_ROOT}/templates/fleet-dashboard/worker.mjs" "${STAGE_DIR}/worker.mjs"
 cp "${REPO_ROOT}/templates/fleet-dashboard/orderbook.mjs" "${STAGE_DIR}/orderbook.mjs"
 cp "${REPO_ROOT}/templates/fleet-dashboard/railway.mjs" "${STAGE_DIR}/railway.mjs"
+cp "${REPO_ROOT}/templates/fleet-dashboard/docs.mjs" "${STAGE_DIR}/docs.mjs"
 cp "${REPO_ROOT}/templates/fleet-dashboard/schema.sql" "${STAGE_DIR}/schema.sql"
 
 resolve_d1_id() {
@@ -181,8 +182,8 @@ echo "[deploy-fleet-dashboard] Deploying Cloudflare Worker '${SUBDOMAIN}' to htt
 (cd "${STAGE_DIR}" && npx -y wrangler deploy --config "${STAGE_DIR}/wrangler.jsonc")
 
 echo "[deploy-fleet-dashboard] Syncing encrypted Worker secrets in memory (never written to disk)..."
-SECRETS_JSON="$(node - "${CLEAN_CF_API_TOKEN}" "${SCL_CF_ACCESS_CLIENT_ID:?SCL_CF_ACCESS_CLIENT_ID required}" "${SCL_CF_ACCESS_CLIENT_SECRET:?SCL_CF_ACCESS_CLIENT_SECRET required}" "${SCL_MCP_BASE_SECRET:-}" "${SCL_ORDERBOOK_INGEST_TOKEN:-}" "${SCL_RAILWAY_API_TOKEN:-}" "${SCL_GHCR_TOKEN:-}" "${SCL_GHCR_USERNAME:-}" "${LITE_MODE}" << 'NODE_EOF'
-const [cfToken, cid, csec, baseSecret, ingestTok, railwayTok, ghcrTok, ghcrUser, liteRaw] = process.argv.slice(2);
+SECRETS_JSON="$(node - "${CLEAN_CF_API_TOKEN}" "${SCL_CF_ACCESS_CLIENT_ID:?SCL_CF_ACCESS_CLIENT_ID required}" "${SCL_CF_ACCESS_CLIENT_SECRET:?SCL_CF_ACCESS_CLIENT_SECRET required}" "${SCL_MCP_BASE_SECRET:-}" "${SCL_ORDERBOOK_INGEST_TOKEN:-}" "${SCL_RAILWAY_API_TOKEN:-}" "${SCL_GHCR_TOKEN:-}" "${SCL_GHCR_USERNAME:-}" "${SCL_CHAUF_DOCS_RO_TOKEN:-}" "${LITE_MODE}" << 'NODE_EOF'
+const [cfToken, cid, csec, baseSecret, ingestTok, railwayTok, ghcrTok, ghcrUser, docsRoTok, liteRaw] = process.argv.slice(2);
 const payload = {
   CF_API_TOKEN: cfToken,
   CF_ACCESS_CLIENT_ID: cid,
@@ -202,6 +203,9 @@ if (ghcrTok) {
 }
 if (ghcrUser) {
   payload.GHCR_USERNAME = ghcrUser;
+}
+if (docsRoTok) {
+  payload.CHAUF_DOCS_RO_TOKEN = docsRoTok;
 }
 process.stdout.write(JSON.stringify(payload));
 NODE_EOF

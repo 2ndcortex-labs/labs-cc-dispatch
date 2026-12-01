@@ -53,10 +53,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-LAUNCH_DIR="${WORKSPACE_DIR}/corhub/nexus"
-if [ ! -d "${LAUNCH_DIR}" ]; then
-  echo "ERROR: Expected corhub launch directory not found: ${LAUNCH_DIR}" >&2
-  exit 1
+WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-corhub}" | tr '[:upper:]' '[:lower:]')"
+if [ "${WORKER_FLAVOR}" = "bare" ]; then
+  LAUNCH_DIR="${WORKSPACE_DIR}"
+  mkdir -p "${LAUNCH_DIR}"
+else
+  LAUNCH_DIR="${WORKSPACE_DIR}/corhub/nexus"
+  if [ ! -d "${LAUNCH_DIR}" ]; then
+    echo "ERROR: Expected corhub launch directory not found: ${LAUNCH_DIR}" >&2
+    exit 1
+  fi
 fi
 cd "${LAUNCH_DIR}"
 

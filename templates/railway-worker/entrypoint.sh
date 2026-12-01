@@ -3,6 +3,10 @@ set -euo pipefail
 
 export WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"
 export TMUX_SESSION="${TMUX_SESSION:-claude-work}"
+export WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-corhub}" | tr '[:upper:]' '[:lower:]')"
+if [ "${WORKER_FLAVOR}" != "bare" ]; then
+  export WORKER_FLAVOR="corhub"
+fi
 export CORHUB_REPO_URL="${CORHUB_REPO_URL:-https://github.com/2ndcortex-labs/corhub}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${WORKSPACE_DIR}/.config}"
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-${XDG_CONFIG_HOME}/git/config}"
@@ -128,7 +132,11 @@ setup_corhub_instance() {
   fi
 }
 
-setup_corhub_instance
+if [ "${WORKER_FLAVOR}" = "bare" ]; then
+  echo "[entrypoint] WORKER_FLAVOR=bare — skipping corhub setup (empty ${WORKSPACE_DIR})."
+else
+  setup_corhub_instance
+fi
 
 # ---------------------------------------------------------------------------
 # 1b. Configure User-Level Claude Code Observational Hooks (${CLAUDE_CONFIG_DIR}/settings.json)
@@ -255,10 +263,14 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Ensure Persistent Tmux Session (claude-work) Rooted at <root>/corhub/nexus
+# 2. Ensure Persistent Tmux Session (claude-work) Rooted at launch dir
 # ---------------------------------------------------------------------------
-LAUNCH_DIR="${WORKSPACE_DIR}/corhub/nexus"
-[ -d "${LAUNCH_DIR}" ] || LAUNCH_DIR="${WORKSPACE_DIR}"
+if [ "${WORKER_FLAVOR}" = "bare" ]; then
+  LAUNCH_DIR="${WORKSPACE_DIR}"
+else
+  LAUNCH_DIR="${WORKSPACE_DIR}/corhub/nexus"
+  [ -d "${LAUNCH_DIR}" ] || LAUNCH_DIR="${WORKSPACE_DIR}"
+fi
 
 if ! tmux has-session -t "${TMUX_SESSION}" 2>/dev/null; then
   tmux new-session -d -s "${TMUX_SESSION}" -c "${LAUNCH_DIR}"
