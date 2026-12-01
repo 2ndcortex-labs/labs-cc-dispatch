@@ -1918,6 +1918,78 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     button.pill-btn:hover { filter: brightness(1.15); }
     button.btn.sugg-on { background: #d299222e; border-color: #d29922; color: #f2cc60; }
     button.btn.sugg-on:hover { background: #d2992248; }
+    button.btn.preview-live { background: #23863626; border-color: #2ea043; color: #7ee787; }
+    button.btn.preview-live:hover { background: #23863648; }
+    button.btn.preview-ready { background: #1f6feb26; border-color: #388bfd; color: #79c0ff; }
+    button.btn.preview-ready:hover { background: #1f6feb45; }
+    .preview-popover { width: 320px; max-height: 70vh; overflow-y: auto; }
+    .preview-live-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      border: 1px solid #2ea043;
+      background: #23863626;
+      color: #7ee787;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .preview-live-card:hover { background: #23863642; }
+    .preview-file-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 260px;
+      overflow-y: auto;
+    }
+    .preview-file-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #30363d;
+      background: #0d1117;
+      color: #e6edf3;
+      text-decoration: none;
+      font-size: 11.5px;
+    }
+    .preview-file-item:hover { background: #21262d; border-color: #58a6ff; }
+    .preview-file-name {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .preview-file-meta {
+      flex-shrink: 0;
+      font-size: 10.5px;
+      color: #8b949e;
+    }
+    .preview-empty {
+      padding: 10px;
+      border-radius: 7px;
+      border: 1px dashed #30363d;
+      background: #0d1117;
+      color: #8b949e;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .preview-empty code {
+      background: #21262d;
+      padding: 1px 4px;
+      border-radius: 4px;
+      color: #c9d1d9;
+      font-size: 11px;
+    }
     #help-snapshot {
       display: flex;
       flex-wrap: wrap;
@@ -1977,7 +2049,8 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <button id="sugg-btn" class="btn subtle" type="button" data-tip="Claude's greyed-out next-prompt suggestions are OFF by default to save tokens. Click to turn ON (costs extra background tokens on every turn).">💡 Sugg: Off</button>
       <button id="pickup-btn" class="btn hidden" type="button" data-tip="Copies &quot;Take the wheel on ${escapeHtml(slug)}.&quot; for an existing cc-chauf chat (make sure you've run 'Get On Road' if worker init isn't complete yet). Need the full prompt for a new machine or blank chat? Click ? on the far right.">🛞 Hand the Wheel</button>
       <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0" data-tip="Pause Chauffeur automation so you can steer manually (same as /cc-chauf-barge). Click '⏸ Chauffeur Paused' on the left to resume; use 'Get On Road' if worker init is not complete.">⏸ Pause</button>
-      <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer" data-tip="Open this worker's /control page.">Control</a>
+      <button id="preview-btn" class="btn subtle" type="button" data-tip="Private operator previews (/workspace/preview/ files &amp; auto-detected live dev servers). Click to open or copy links.">🌐 Preview ▾</button>
+      <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer" data-tip="Open this bus's /control page.">Control</a>
       <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer" data-tip="Open the fleet-wide CC Dispatch dashboard.">Dispatch</a>
       <a class="btn subtle" href="/terminal/?raw=1" data-tip="Escape hatch (/terminal/?raw=1): opens plain ttyd with no status bar and no auto-launch.">Raw</a>
       <button id="collapse-btn" class="btn subtle" type="button" data-tip="Collapse status bar into a corner pill for full-screen terminal space.">▴</button>
@@ -2048,6 +2121,21 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     <div class="pop-note">Sends only while Claude is idle (preserves Chauffeur active state).</div>
   </div>
 
+  <div id="preview-popover" class="popover preview-popover" role="dialog" aria-label="Operator Previews">
+    <div class="pop-title">
+      <span>🌐 Operator Previews</span>
+      <div style="display:flex;gap:4px;">
+        <button id="preview-refresh-btn" class="btn subtle" type="button" title="Refresh preview files &amp; dev server check" aria-label="Refresh previews">↻</button>
+        <button id="preview-close-btn" class="btn subtle" type="button" aria-label="Close">✕</button>
+      </div>
+    </div>
+    <div id="preview-body"></div>
+    <div class="pop-actions" style="justify-content:space-between;align-items:center;">
+      <button id="preview-copy-btn" class="btn subtle" type="button">📋 Copy URL</button>
+      <a id="preview-gallery-link" class="btn" href="#" target="_blank" rel="noopener noreferrer">Open Gallery ↗</a>
+    </div>
+  </div>
+
   <div id="help-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
     <div id="help-card">
       <div class="help-head">
@@ -2087,7 +2175,8 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           <li><span class="help-key">💡 Sugg: Off / On</span><span>Toggles Claude Code's greyed-out next-prompt suggestions in <code>settings.json</code>. <strong>Off by default</strong> — turning it on costs extra background tokens on every turn.</span></li>
           <li><span class="help-key">🛞 Hand the Wheel</span><span>Copies <code>Take the wheel on ${escapeHtml(slug)}.</code> for an existing <code>cc-chauf</code> chat (run <strong>Get On Road</strong> first if worker init isn't complete). For a fresh machine or blank chat, copy the <strong>Full Prompt</strong> box at the top of this guide.</span></li>
           <li><span class="help-key">⏸ Pause</span><span>Suspends Chauffeur automation so you can steer manually (same as <code>/cc-chauf-barge</code>). Once paused, click the purple <strong>⏸ Chauffeur Paused</strong> pill on the left (or send <code>/cc-chauf-resume</code>) to resume.</span></li>
-          <li><span class="help-key">Control / Dispatch</span><span>Quick links to this worker's <code>/control</code> page and the fleet-wide Dispatch dashboard.</span></li>
+          <li><span class="help-key">🌐 Preview ▾</span><span>Opens private operator previews (files in <code>/workspace/preview/</code> and auto-detected live dev servers on ports 3000/5173/4321/8000/4000/8088) at <code>https://${escapeHtml(slug)}-preview.&lt;domain&gt;</code>.</span></li>
+          <li><span class="help-key">Control / Dispatch</span><span>Quick links to this bus's <code>/control</code> page and the fleet-wide Dispatch dashboard.</span></li>
           <li><span class="help-key">Raw</span><span>Escape hatch (<code>/terminal/?raw=1</code>): opens plain <code>ttyd</code> with no status bar and no auto-launch.</span></li>
           <li><span class="help-key">▴ / ?</span><span>Collapse the bar into a corner pill, or open this live guide.</span></li>
         </ul>
@@ -2160,10 +2249,19 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     const promptsCloseBtn = document.getElementById('prompts-close-btn');
     const promptsListEl = document.getElementById('prompts-list');
 
+    const previewBtn = document.getElementById('preview-btn');
+    const previewPopover = document.getElementById('preview-popover');
+    const previewRefreshBtn = document.getElementById('preview-refresh-btn');
+    const previewCloseBtn = document.getElementById('preview-close-btn');
+    const previewBodyEl = document.getElementById('preview-body');
+    const previewCopyBtn = document.getElementById('preview-copy-btn');
+    const previewGalleryLinkEl = document.getElementById('preview-gallery-link');
+
     let latestStatus = null;
     let noticeTimer = null;
     let tipTimer = null;
     let selectedEffort = 'default';
+    let previewOrigin = '';
 
     function focusTerminal() {
       try {
@@ -2212,6 +2310,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       mePopover.classList.remove('open');
       ctxPopover.classList.remove('open');
       promptsPopover.classList.remove('open');
+      previewPopover.classList.remove('open');
       helpBackdrop.classList.remove('open');
       hideTip();
       if (refocus) focusTerminal();
@@ -2233,8 +2332,17 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       const dotIdx = host.indexOf('.');
       if (dotIdx > 0 && host.indexOf('.', dotIdx + 1) > 0) {
         dispatchLinkEl.href = window.location.protocol + '//cc-dispatch.' + host.slice(dotIdx + 1);
+        previewOrigin = window.location.protocol + '//' + host.slice(0, dotIdx) + '-preview.' + host.slice(dotIdx + 1);
       } else {
         dispatchLinkEl.classList.add('hidden');
+        if (host === 'localhost' || host === '127.0.0.1') {
+          previewOrigin = window.location.protocol + '//' + host + ':8081';
+        }
+      }
+      if (previewOrigin) {
+        previewGalleryLinkEl.href = previewOrigin + '/__files/';
+      } else {
+        previewGalleryLinkEl.classList.add('hidden');
       }
     })();
 
@@ -2568,8 +2676,117 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         feedbackStripEl.classList.remove('open');
       }
 
+      // 12. Operator Previews button badge (/workspace/preview/ files & live dev server)
+      const pv = st.preview || { livePort: null, files: [] };
+      const pvFiles = Array.isArray(pv.files) ? pv.files : [];
+      const pvLivePort = pv.livePort || null;
+      if (pvLivePort && pvFiles.length > 0) {
+        previewBtn.textContent = '🚀 Live + ' + pvFiles.length + ' ▾';
+        previewBtn.className = 'btn preview-live';
+        previewBtn.dataset.tip = 'Live dev server on :' + pvLivePort + ' and ' + pvFiles.length + ' saved file' + (pvFiles.length === 1 ? '' : 's') + ' in /workspace/preview/. Click to open.';
+      } else if (pvLivePort) {
+        previewBtn.textContent = '🚀 Live :' + pvLivePort + ' ▾';
+        previewBtn.className = 'btn preview-live';
+        previewBtn.dataset.tip = 'Live dev server detected on port ' + pvLivePort + '. Click to open ' + (previewOrigin || 'preview') + '.';
+      } else if (pvFiles.length > 0) {
+        previewBtn.textContent = '🌐 Preview (' + pvFiles.length + ') ▾';
+        previewBtn.className = 'btn preview-ready';
+        previewBtn.dataset.tip = pvFiles.length + ' saved preview file' + (pvFiles.length === 1 ? '' : 's') + ' in /workspace/preview/. Click to open.';
+      } else {
+        previewBtn.textContent = '🌐 Preview ▾';
+        previewBtn.className = 'btn subtle';
+        previewBtn.dataset.tip = 'Private operator previews (/workspace/preview/ files & auto-detected live dev servers). Click to open gallery or copy link.';
+      }
+      if (previewPopover.classList.contains('open')) {
+        renderPreviewPopover(st);
+      }
+
       if (helpBackdrop.classList.contains('open')) {
         renderDynamicHelp(st);
+      }
+    }
+
+    function previewIconFor(file) {
+      if (file && file.isDir) return '📁';
+      const ext = String((file && file.ext) || '').toLowerCase();
+      if (ext === '.html' || ext === '.htm') return '🌐';
+      if (ext === '.pdf') return '📕';
+      if (ext === '.md') return '📝';
+      if (ext === '.svg' || ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.gif' || ext === '.webp') return '🖼️';
+      if (ext === '.json' || ext === '.csv') return '📊';
+      return '📄';
+    }
+
+    function fmtPreviewSize(bytes) {
+      const n = Number(bytes || 0);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      if (n < 1024) return n + ' B';
+      if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+      return (n / 1048576).toFixed(1) + ' MB';
+    }
+
+    function renderPreviewPopover(st) {
+      const pv = (st && st.preview) || { livePort: null, files: [] };
+      const pvFiles = Array.isArray(pv.files) ? pv.files : [];
+      const pvLivePort = pv.livePort || null;
+      previewBodyEl.innerHTML = '';
+
+      if (pvLivePort && previewOrigin) {
+        const liveA = document.createElement('a');
+        liveA.className = 'preview-live-card';
+        liveA.href = previewOrigin + '/';
+        liveA.target = '_blank';
+        liveA.rel = 'noopener noreferrer';
+        const leftSpan = document.createElement('span');
+        leftSpan.textContent = '🚀 Live App (port :' + pvLivePort + ')';
+        const rightSpan = document.createElement('span');
+        rightSpan.textContent = 'Open ↗';
+        liveA.appendChild(leftSpan);
+        liveA.appendChild(rightSpan);
+        previewBodyEl.appendChild(liveA);
+      }
+
+      if (pvFiles.length > 0) {
+        const lbl = document.createElement('div');
+        lbl.className = 'pop-label';
+        lbl.style.marginTop = pvLivePort ? '6px' : '0';
+        lbl.textContent = '/workspace/preview/ (' + pvFiles.length + ')';
+        previewBodyEl.appendChild(lbl);
+
+        const list = document.createElement('div');
+        list.className = 'preview-file-list';
+        pvFiles.forEach((f) => {
+          const a = document.createElement('a');
+          a.className = 'preview-file-item';
+          a.href = previewOrigin ? (previewOrigin + (f.urlPath || '/__files/')) : '#';
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          const nameWrap = document.createElement('span');
+          nameWrap.className = 'preview-file-name';
+          nameWrap.textContent = previewIconFor(f) + ' ' + (f.name || f.relPath || 'file');
+          const meta = document.createElement('span');
+          meta.className = 'preview-file-meta';
+          meta.textContent = fmtPreviewSize(f.size) || '↗';
+          a.appendChild(nameWrap);
+          a.appendChild(meta);
+          list.appendChild(a);
+        });
+        previewBodyEl.appendChild(list);
+      } else if (!pvLivePort) {
+        const empty = document.createElement('div');
+        empty.className = 'preview-empty';
+        empty.innerHTML = 'No preview files or running dev servers detected yet.<br /><br />Save HTML/PDF/images/MD into <code>/workspace/preview/</code>, or start a dev server on port <code>3000</code>, <code>5173</code>, <code>4321</code>, <code>8000</code>, <code>4000</code>, or <code>8088</code> (or ask Claude to run <code>/preview</code>).';
+        previewBodyEl.appendChild(empty);
+      }
+
+      if (previewOrigin) {
+        previewGalleryLinkEl.href = pvLivePort ? (previewOrigin + '/__files/') : (previewOrigin + '/');
+        previewGalleryLinkEl.textContent = pvLivePort ? 'Saved Files ↗' : 'Open Gallery ↗';
+        previewGalleryLinkEl.classList.remove('hidden');
+        previewCopyBtn.dataset.url = pvLivePort ? (previewOrigin + '/') : (previewOrigin + '/__files/');
+      } else {
+        previewGalleryLinkEl.classList.add('hidden');
+        previewCopyBtn.dataset.url = '';
       }
     }
 
@@ -2585,10 +2802,10 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       const paused = Boolean(st && st.orchestrationPaused);
 
       const lines = [];
-      lines.push('Take the wheel on worker "' + SLUG + '"' + (orgName ? ' (org: ' + orgName + ')' : '') + '.');
+      lines.push('Take the wheel on bus "' + SLUG + '"' + (orgName ? ' (fleet: ' + orgName + ')' : '') + '.');
       lines.push('');
       lines.push('If this machine is not set up for cc-chauf yet:');
-      lines.push('1. Open an existing local clone of cc-chauf, or clone ' + (runtimeRepoUrl || "your org's cc-chauf repo") + '.');
+      lines.push('1. Open an existing local clone of cc-chauf, or clone ' + (runtimeRepoUrl || "your fleet's cc-chauf repo") + '.');
       lines.push('2. Read its AGENTS.md and .agents/skills/cc-chauf-drive/SKILL.md.');
       const preflightParts = ['./scripts/chauf-preflight.sh'];
       if (orgName) preflightParts.push('--org ' + orgName);
@@ -2596,9 +2813,9 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       preflightParts.push('--slug ' + SLUG);
       lines.push('3. Run: ' + preflightParts.join(' ') + ' — walk me through any missing prerequisite (node >= 22, gcloud auth login, or GitHub access to chauf-docs).');
       const coordParts = [];
-      if (workerOrigin) coordParts.push('worker: ' + workerOrigin);
+      if (workerOrigin) coordParts.push('bus: ' + workerOrigin);
       if (dispatchHref) coordParts.push('dispatch: ' + dispatchHref);
-      lines.push('4. Once ready, run: ./scripts/chauf-docs.sh hydrate ' + SLUG + ' — check Dispatch orders and live worker state' + (coordParts.length ? ' (' + coordParts.join(', ') + ')' : '') + ', and report readiness before sending anything to Claude.');
+      lines.push('4. Once ready, run: ./scripts/chauf-docs.sh hydrate ' + SLUG + ' — check Dispatch orders and live bus state' + (coordParts.length ? ' (' + coordParts.join(', ') + ')' : '') + ', and report readiness before sending anything to Claude.');
       if (paused) {
         lines.push('');
         lines.push('Note: Chauffeur is currently paused on ' + SLUG + ' — inspect recent terminal activity first and wait for explicit hand-back before sending anything to Claude.');
@@ -2612,6 +2829,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       const cs = (st && st.claudeSettings) || { model: '', effort: 'default', promptSuggestionEnabled: false };
       const tel = (st && st.telemetry && st.telemetry.claude) || {};
       const gh = (st && st.github) || {};
+      const pv = (st && st.preview) || { livePort: null, files: [] };
       const sid = String((st && st.lastSessionId) || '').trim();
 
       const chips = [];
@@ -2627,6 +2845,12 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       chips.push(acText);
       chips.push('Suggestions: ' + (cs.promptSuggestionEnabled ? 'On' : 'Off'));
       chips.push(term.workerFlavor === 'bare' ? 'Bus Type: ⚡ Express (Bare)' : ('Bus Type: 🚌 Coach · Nexus: ' + (term.nexusInitialized ? 'Initialized' : 'Fresh (.gitkeep)')));
+      if (pv.livePort || (Array.isArray(pv.files) && pv.files.length > 0)) {
+        const pvParts = [];
+        if (pv.livePort) pvParts.push('Live :' + pv.livePort);
+        if (Array.isArray(pv.files) && pv.files.length > 0) pvParts.push(pv.files.length + ' file' + (pv.files.length === 1 ? '' : 's'));
+        chips.push('Preview: ' + pvParts.join(' · '));
+      }
       if (typeof gh.connected === 'boolean') {
         chips.push('GitHub: ' + (gh.connected ? ('✓ ' + (gh.account || 'connected')) : '⚠ not connected'));
       }
@@ -2645,9 +2869,10 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       helpFullPromptEl.textContent = buildFullHandoffPrompt(st);
     }
 
-    async function pollStatus() {
+    async function pollStatus(forceFresh = false) {
       try {
-        const res = await fetch('/terminal/status', { headers: { 'X-Requested-With': 'fetch' } });
+        const url = forceFresh ? '/terminal/status?refresh=1' : '/terminal/status';
+        const res = await fetch(url, { headers: { 'X-Requested-With': 'fetch' } });
         if (!res.ok) return;
         const data = await res.json();
         if (data && data.ok) applyStatus(data);
@@ -2922,6 +3147,40 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       focusTerminal();
     });
 
+    previewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (previewPopover.classList.contains('open')) {
+        closeAllPopovers(true);
+        return;
+      }
+      closeAllPopovers(false);
+      renderPreviewPopover(latestStatus);
+      positionPopover(previewPopover, previewBtn, true);
+      pollStatus(true);
+    });
+    previewCloseBtn.addEventListener('click', () => closeAllPopovers(true));
+    previewRefreshBtn.addEventListener('click', async () => {
+      previewRefreshBtn.disabled = true;
+      try {
+        await pollStatus(true);
+      } finally {
+        previewRefreshBtn.disabled = false;
+      }
+    });
+    previewCopyBtn.addEventListener('click', async () => {
+      const targetUrl = previewCopyBtn.dataset.url || (previewOrigin ? (previewOrigin + '/__files/') : '');
+      if (!targetUrl) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(targetUrl);
+          const orig = previewCopyBtn.textContent;
+          previewCopyBtn.textContent = '✓ Copied';
+          setTimeout(() => { previewCopyBtn.textContent = orig; }, 1400);
+          showNotice('Copied ' + targetUrl, 'ok', 3200);
+        }
+      } catch {}
+    });
+
     helpBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (helpBackdrop.classList.contains('open')) {
@@ -2946,9 +3205,12 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       if (promptsPopover.classList.contains('open') && !promptsPopover.contains(e.target) && !promptsMenuBtn.contains(e.target)) {
         promptsPopover.classList.remove('open');
       }
+      if (previewPopover.classList.contains('open') && !previewPopover.contains(e.target) && !previewBtn.contains(e.target)) {
+        previewPopover.classList.remove('open');
+      }
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && (helpBackdrop.classList.contains('open') || mePopover.classList.contains('open') || ctxPopover.classList.contains('open') || promptsPopover.classList.contains('open'))) {
+      if (e.key === 'Escape' && (helpBackdrop.classList.contains('open') || mePopover.classList.contains('open') || ctxPopover.classList.contains('open') || promptsPopover.classList.contains('open') || previewPopover.classList.contains('open'))) {
         closeAllPopovers(true);
       }
     });
@@ -3195,16 +3457,33 @@ export const server = http.createServer((req, res) => {
     const slug = process.env.PROJECT_SLUG || 'claude-worker';
     const pane = inspectTerminalPane();
     const claudeState = readClaudeState();
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({
-      ok: true,
-      worker: slug,
-      terminal: { ...pane, needsResumeChecks: computeNeedsResumeChecks(pane, claudeState) },
-      github: getGitHubStatusSummary(),
-      claudeSettings: readClaudeSettings(),
-      orgMeta: readOrgMeta(),
-      ...claudeState,
-    }));
+    const forceFresh = urlObj.searchParams.get('refresh') === '1';
+    getPreviewSummary({ forceFresh }).then((preview) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({
+        ok: true,
+        worker: slug,
+        terminal: { ...pane, needsResumeChecks: computeNeedsResumeChecks(pane, claudeState) },
+        github: getGitHubStatusSummary(),
+        claudeSettings: readClaudeSettings(),
+        orgMeta: readOrgMeta(),
+        preview,
+        ...claudeState,
+      }));
+    }).catch(() => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({
+        ok: true,
+        worker: slug,
+        terminal: { ...pane, needsResumeChecks: computeNeedsResumeChecks(pane, claudeState) },
+        github: getGitHubStatusSummary(),
+        claudeSettings: readClaudeSettings(),
+        orgMeta: readOrgMeta(),
+        preview: { dir: '', livePort: null, files: [] },
+        ...claudeState,
+      }));
+    });
+    return;
   }
   if (req.method === 'POST' && urlObj.pathname === '/terminal/launch') {
     return handleTerminalLaunch(req, res);

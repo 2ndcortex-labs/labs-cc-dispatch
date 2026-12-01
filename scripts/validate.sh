@@ -2180,9 +2180,22 @@ try {
   await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
   assert.equal(readTmuxLog().length, 0, 'running Claude must never receive auto-launch keys');
 
+  // Verify terminal wrapper HTML includes preview popover and valid inline JS
+  const termPreviewRes = await fetch(`${baseUrl}/terminal`, { headers: authHeaders });
+  assert.equal(termPreviewRes.status, 200);
+  const termPreviewHtml = await termPreviewRes.text();
+  assert.ok(termPreviewHtml.includes('id="preview-btn"'), 'terminal bar should include Preview button');
+  assert.ok(termPreviewHtml.includes('id="preview-popover"'), 'terminal bar should include Preview popover');
+  const termScriptMatch = termPreviewHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(termScriptMatch && termScriptMatch[1], 'terminal wrapper should include inline script');
+  new Function(termScriptMatch[1]);
+
   process.env.ORG_NAME = 'demo-org';
   process.env.GCP_PROJECT_ID = 'demo-gcp-proj';
-  const stRes = await fetch(`${baseUrl}/terminal/status`, { headers: authHeaders });
+  const termPreviewDir = path.join(wsDir, 'preview');
+  fs.mkdirSync(termPreviewDir, { recursive: true });
+  fs.writeFileSync(path.join(termPreviewDir, 'demo.html'), '<h1>Demo</h1>');
+  const stRes = await fetch(`${baseUrl}/terminal/status?refresh=1`, { headers: authHeaders });
   assert.equal(stRes.status, 200);
   const stData = await stRes.json();
   assert.equal(stData.terminal.paneStatus, 'claude_running');
@@ -2191,6 +2204,9 @@ try {
   assert.equal(stData.orgMeta.gcpProject, 'demo-gcp-proj');
   assert.equal(stData.orgMeta.chaufRuntimeRepoUrl, 'https://github.com/demo-org/cc-chauf');
   assert.equal(stData.terminal.needsResumeChecks, false, 'uninitialized nexus should show Get On Road, not needsResumeChecks');
+  assert.ok(stData.preview && Array.isArray(stData.preview.files), '/terminal/status should include preview summary');
+  assert.ok(stData.preview.files.some((f) => f.name === 'demo.html' && f.urlPath === '/__files/demo.html'), '/terminal/status should list files in /workspace/preview/');
+  fs.unlinkSync(path.join(termPreviewDir, 'demo.html'));
 
   // Initialized nexus with no turn since boot -> needsResumeChecks=true (Get Back On Road)
   fs.writeFileSync(path.join(wsDir, 'corhub/nexus/CLAUDE.md'), '# nexus\n');
