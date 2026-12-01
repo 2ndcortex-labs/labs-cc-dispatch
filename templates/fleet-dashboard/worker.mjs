@@ -1512,7 +1512,7 @@ function renderDashboardHtml(env) {
           } else if (bil.mode === 'anthropic-api' || bil.mode === 'custom-api') {
             metaPills.push('<span class="badge blue" title="Pay-as-you-go API (' + esc(bil.providerHost || 'api.anthropic.com') + ')">💳 ' + (bil.mode === 'anthropic-api' ? 'Anthropic API' : esc(bil.providerHost || 'Custom API')) + esc(costStr) + '</span>');
           } else {
-            metaPills.push('<span class="pill" title="Interactive claude.ai subscription OAuth">🔑 Sub (claude.ai)</span>');
+            metaPills.push('<span class="pill" title="Billing: Interactive claude.ai Pro/Max subscription (OAuth)">🔑 Billing (claude sub)</span>');
           }
         }
         const chaufIdentity = orch.name || ob.latestProgress?.author || ob.activeOrder?.claimed_by || '';

@@ -553,7 +553,7 @@ function renderControlPage() {
     ? `🔀 OpenRouter${billing.sessionCostUsd !== null && billing.sessionCostUsd !== undefined ? ` · $${Number(billing.sessionCostUsd).toFixed(2)}` : ''}`
     : (billing.mode === 'anthropic-api' || billing.mode === 'custom-api'
         ? `💳 ${billing.mode === 'anthropic-api' ? 'Anthropic API' : billing.providerHost}${billing.sessionCostUsd !== null && billing.sessionCostUsd !== undefined ? ` · $${Number(billing.sessionCostUsd).toFixed(2)}` : ''}`
-        : '🔑 Sub (claude.ai)');
+        : '🔑 Billing (claude sub)');
   const badgeClass = paused ? 'badge warn' : 'badge ok';
   const badgeText = paused ? 'Paused by Human (Barge-In Active)' : 'Chauffeur Active';
   const btnClass = paused ? 'btn-resume' : 'btn-pause';
@@ -1528,10 +1528,10 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         <h3>Left — Live Status Indicators</h3>
         <ul class="help-list">
           <li><span class="help-key">State Pill</span><span>Shows live tmux &amp; Claude state: <strong>Working</strong>, <strong>Claude Idle</strong>, <strong>Chauffeur Paused</strong>, <strong>Needs Input</strong>, <strong>Shell Idle</strong>, or a running foreground command.</span></li>
-          <li><span class="help-key">🔑 Sub (claude.ai)</span><span><strong>Billing mode:</strong> interactive claude.ai Pro/Max <strong>subscription</strong> (OAuth persisted on <code>/workspace</code>; enables Claude Remote Control).</span></li>
+          <li><span class="help-key">🔑 Billing (claude sub)</span><span><strong>Billing mode:</strong> interactive claude.ai Pro/Max <strong>subscription</strong> (OAuth persisted on <code>/workspace</code>; enables Claude Remote Control).</span></li>
           <li><span class="help-key">💳 API / 🔀 OpenRouter</span><span><strong>Billing mode:</strong> pay-as-you-go API key or OpenRouter gateway billing with live session spend (<code>$x.xx</code>). Consumer OAuth is automatically parked so it can never fall back silently.</span></li>
           <li><span class="help-key">Model · Ctx %</span><span>Active Claude model and context-window fill (turns amber at ≥70%, red at ≥85%).</span></li>
-          <li><span class="help-key">5h % · 7d %</span><span>Rolling 5-hour and 7-day subscription quota usage (shown only in <code>Sub</code> mode).</span></li>
+          <li><span class="help-key">5h % · 7d %</span><span>Rolling 5-hour and 7-day subscription quota usage (shown only in <code>claude sub</code> mode).</span></li>
           <li><span class="help-key">GH ✓ / GH ⚠</span><span>Whether this worker has a verified GitHub token connected. Click to manage tokens at <code>/github-auth</code>.</span></li>
         </ul>
       </div>
@@ -1540,7 +1540,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         <ul class="help-list">
           <li><span class="help-key">▶ Launch / Resume</span><span>Appears only when tmux is at an idle bash shell. Runs <code>cc-launch</code> (automatically passes <code>--resume</code> if a prior session exists). Opening <code>/terminal</code> also auto-launches when idle while never interrupting a running session.</span></li>
           <li><span class="help-key">✨ Fresh</span><span>Starts a brand-new Claude session via <code>cc-launch --fresh</code> (ignoring the previous session ID).</span></li>
-          <li><span class="help-key">🔑 Login &amp; Launch</span><span>Shown in <code>Sub</code> mode when not yet signed in; runs <code>claude auth login &amp;&amp; cc-launch</code>.</span></li>
+          <li><span class="help-key">🔑 Login &amp; Launch</span><span>Shown in <code>claude sub</code> mode when not yet signed in; runs <code>claude auth login &amp;&amp; cc-launch</code>.</span></li>
           <li><span class="help-key">📋 Pickup</span><span>Shown when Claude is running. Copies <code>Pick up ${escapeHtml(slug)}</code> to paste into Antigravity or Codex (<code>cc-chauf</code>).</span></li>
           <li><span class="help-key">⏸ Pause / ▶ Resume</span><span>Suspends or resumes Chauffeur automation (same as typing <code>/cc-chauf-barge</code> or <code>/cc-chauf-resume</code> in Claude). Sending any manual message also auto-pauses Chauffeur until resumed.</span></li>
           <li><span class="help-key">Control / Dispatch</span><span>Quick links to this worker's <code>/control</code> page and the fleet-wide Dispatch dashboard.</span></li>
@@ -1716,7 +1716,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         billingPillEl.title = 'Billing: Pay-as-you-go API (' + (billing.providerHost || 'api.anthropic.com') + ')';
       } else {
         billingPillEl.className = 'pill blue';
-        billingPillEl.textContent = '🔑 Sub (claude.ai)';
+        billingPillEl.textContent = '🔑 Billing (claude sub)';
         billingPillEl.title = 'Billing: Interactive claude.ai Pro/Max subscription (OAuth)';
       }
 
