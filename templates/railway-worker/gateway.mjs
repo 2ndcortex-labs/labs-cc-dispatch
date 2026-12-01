@@ -1929,10 +1929,10 @@ function renderTerminalWrapperPage(initialLaunch = null) {
   <header id="bar">
     <div class="group">
       <span class="slug"><span id="state-dot" class="dot"></span><span id="slug-label">${escapeHtml(slug)}</span></span>
-      <span id="state-pill" class="pill" data-tip="Live tmux pane & Claude Code activity (auto-refreshes every 5s).">Connecting…</span>
+      <button id="state-pill" class="pill" type="button" style="cursor:default;font-family:inherit;" data-tip="Live tmux pane & Claude Code activity (auto-refreshes every 5s).">Connecting…</button>
       <span id="billing-pill" class="pill hidden" data-tip="Active Claude billing mode for this worker."></span>
       <button id="model-effort-btn" class="pill pill-btn" type="button" data-tip="Active Claude model & thinking effort. Click to switch model or effort level live (and save to settings.json).">⚙ Model · default ▾</button>
-      <button id="ctx-pill" class="pill pill-btn hidden" type="button" data-tip="Context window fill (amber ≥70%, red ≥85%). Click to run /compact or view auto-compact setup (e.g. 400k on a 1M window to save tokens).">Ctx 0% ▾</button>
+      <button id="ctx-pill" class="pill pill-btn hidden" type="button" data-tip="Context window fill (amber ≥70%, red ≥85%). Click to run /compact or to compact and set ongoing context efficiency run /autocompact XXXk on the command line (suggest /autocompact 400k).">Ctx 0% ▾</button>
       <span id="quota-pill" class="pill hidden" data-tip="Rolling 5-hour and 7-day claude.ai subscription quota usage (shown only in claude sub mode)."></span>
       <span id="tool-pill" class="pill hidden" data-tip="Tool Claude Code is currently executing."></span>
       <a id="gh-pill" class="pill hidden" href="/github-auth" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo access status. Click to open /github-auth."></a>
@@ -1993,20 +1993,18 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <button id="ctx-close-btn" class="btn subtle" type="button" aria-label="Close">✕</button>
     </div>
     <button id="ctx-compact-btn" class="btn primary" type="button" style="width:100%;justify-content:center;">🧹 Run /compact now</button>
-    <div id="ctx-compact-note" class="pop-note">Summarizes current conversation history immediately when Claude is idle (keeps Chauffeur active).</div>
-    <label class="pop-label" style="margin-top:12px;">Auto-Compact Instructions (Saves Tokens)</label>
+    <button id="ctx-autocompact-400k-btn" class="btn" type="button" style="width:100%;justify-content:center;margin-top:6px;">⚡ Run /autocompact 400k (Suggested)</button>
+    <div id="ctx-compact-note" class="pop-note">Runs directly in Claude Code when idle (keeps Chauffeur active).</div>
+    <label class="pop-label" style="margin-top:12px;">Ongoing Context Efficiency (/autocompact)</label>
     <div id="ctx-autocompact-status" class="pop-note" style="margin-top:0;color:#c9d1d9;">Current: default</div>
     <div class="pop-note">
-      To auto-compact earlier (e.g. <strong>400k</strong> on a 1M window), set one of:
-      <br />• <code>/config</code> inside Claude → toggle <strong>Auto-compact</strong>
-      <br />• Env var: <code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40</code>
-      <br />• Or add to <code>/workspace/.config/claude/settings.json</code>:
+      To compact and set ongoing context efficiency, run <code>/autocompact XXXk</code> on the Claude command line (suggest <code>/autocompact 400k</code>), or set <code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40</code> / <code>"autoCompactWindow": 400000</code> in <code>settings.json</code>.
     </div>
     <div class="help-prompt-box" style="margin-top:6px;padding:7px 9px;">
-      <pre id="ctx-autocompact-snippet" style="margin:0;font-size:10.5px;color:#e6edf3;white-space:pre-wrap;">"autoCompactWindow": 400000</pre>
+      <pre id="ctx-autocompact-snippet" style="margin:0;font-size:10.5px;color:#e6edf3;white-space:pre-wrap;">/autocompact 400k</pre>
     </div>
     <div class="pop-actions" style="margin-top:8px;">
-      <button id="ctx-copy-snippet-btn" class="btn subtle" type="button">📋 Copy 400k Snippet</button>
+      <button id="ctx-copy-snippet-btn" class="btn subtle" type="button">📋 Copy /autocompact 400k</button>
     </div>
   </div>
 
@@ -2039,11 +2037,11 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <div class="help-sec">
         <h3>Left — Live Status Indicators</h3>
         <ul class="help-list">
-          <li><span class="help-key">State Pill</span><span>Shows live tmux &amp; Claude state: <strong>Working</strong>, <strong>Claude Idle</strong>, <strong>Chauffeur Paused</strong>, <strong>Needs Input</strong>, <strong>Shell Idle</strong>, or a running foreground command.</span></li>
+          <li><span class="help-key">State Pill</span><span>Shows live tmux &amp; Claude state: <strong>Working</strong>, <strong>Claude Idle</strong>, <strong>Chauffeur Paused</strong> (click directly to resume!), <strong>Needs Input</strong>, <strong>Shell Idle</strong>, or a running foreground command.</span></li>
           <li><span class="help-key">🔑 Billing (claude sub)</span><span><strong>Billing mode:</strong> interactive claude.ai Pro/Max <strong>subscription</strong> (OAuth persisted on <code>/workspace</code>; enables Claude Remote Control).</span></li>
           <li><span class="help-key">💳 API / 🔀 OpenRouter</span><span><strong>Billing mode:</strong> pay-as-you-go API key or OpenRouter gateway billing with live session spend (<code>$x.xx</code>). Consumer OAuth is automatically parked so it can never fall back silently.</span></li>
           <li><span class="help-key">⚙ Model · effort ▾</span><span>Shows active Claude model &amp; thinking effort. <strong>Click to switch</strong> model or effort live (applies via <code>/model</code> &amp; <code>/effort</code> when idle and persists to <code>settings.json</code>).</span></li>
-          <li><span class="help-key">Ctx % ▾</span><span>Context window fill (amber ≥70%, red ≥85%). <strong>Click</strong> to run <code>/compact</code> now or view <code>auto-compact</code> instructions (e.g. 400k on a 1M window via <code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40</code> or <code>"autoCompactWindow": 400000</code> in <code>settings.json</code>) to save tokens.</span></li>
+          <li><span class="help-key">Ctx % ▾</span><span>Context window fill (amber ≥70%, red ≥85%). <strong>Click</strong> to run <code>/compact</code> or <code>/autocompact 400k</code>, or run <code>/autocompact XXXk</code> on the command line to set ongoing context efficiency and save tokens.</span></li>
           <li><span class="help-key">5h % · 7d %</span><span>Rolling 5-hour and 7-day subscription quota usage (shown only in <code>claude sub</code> mode).</span></li>
           <li><span class="help-key">GH ✓ / GH ⚠</span><span>Whether this worker has a verified GitHub token connected. Click to manage tokens at <code>/github-auth</code>.</span></li>
         </ul>
@@ -2122,6 +2120,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     const ctxPopover = document.getElementById('ctx-popover');
     const ctxCloseBtn = document.getElementById('ctx-close-btn');
     const ctxCompactBtn = document.getElementById('ctx-compact-btn');
+    const ctxAutoCompact400kBtn = document.getElementById('ctx-autocompact-400k-btn');
     const ctxCompactNoteEl = document.getElementById('ctx-compact-note');
     const ctxAutoCompactStatusEl = document.getElementById('ctx-autocompact-status');
     const ctxCopySnippetBtn = document.getElementById('ctx-copy-snippet-btn');
@@ -2372,7 +2371,12 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         label = 'No tmux session';
       }
       stateDotEl.className = dotCls;
-      statePillEl.className = pillCls;
+      statePillEl.className = paused ? (pillCls + ' pill-btn') : pillCls;
+      statePillEl.style.cursor = paused ? 'pointer' : 'default';
+      statePillEl.dataset.paused = paused ? '1' : '0';
+      statePillEl.dataset.tip = paused
+        ? 'Chauffeur is paused — click here to resume Chauffeur driving (same as ▶ Resume or /cc-chauf-resume).'
+        : 'Live tmux pane & Claude Code activity (auto-refreshes every 5s).';
       statePillEl.textContent = label;
 
       // 2. Billing & Spend pill
@@ -2406,15 +2410,16 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         const curAuto = cs.autoCompactWindow
           ? (' Current autoCompactWindow: ' + Math.round(cs.autoCompactWindow / 1000) + 'k.')
           : (cs.autoCompactPct ? (' Current CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: ' + cs.autoCompactPct + '%.') : '');
-        ctxPillEl.dataset.tip = 'Context window fill (amber ≥70%, red ≥85%).' + curAuto + ' Click to run /compact or view auto-compact setup (e.g. 400k on a 1M window to save tokens).';
+        ctxPillEl.dataset.tip = 'Context window fill (amber ≥70%, red ≥85%).' + curAuto + ' Click to run /compact or to compact and set ongoing context efficiency run /autocompact XXXk on the command line (suggest /autocompact 400k).';
         ctxAutoCompactStatusEl.textContent = cs.autoCompactWindow
           ? ('Current: autoCompactWindow = ' + cs.autoCompactWindow + ' (' + Math.round(cs.autoCompactWindow / 1000) + 'k)')
           : (cs.autoCompactPct
               ? ('Current: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = ' + cs.autoCompactPct + '%')
               : 'Current: default (not overridden)');
         ctxCompactBtn.disabled = !claudeIdle;
+        ctxAutoCompact400kBtn.disabled = !claudeIdle;
         ctxCompactNoteEl.textContent = claudeIdle
-          ? 'Summarizes current conversation history immediately (keeps Chauffeur active).'
+          ? 'Runs directly in Claude Code when idle (keeps Chauffeur active).'
           : 'Available once Claude Code is running and idle.';
       } else {
         ctxPillEl.className = 'pill pill-btn hidden';
@@ -2734,15 +2739,19 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       closeAllPopovers(false);
       sendQuickPrompt('/compact');
     });
+    ctxAutoCompact400kBtn.addEventListener('click', () => {
+      closeAllPopovers(false);
+      sendQuickPrompt('/autocompact 400k');
+    });
     ctxCopySnippetBtn.addEventListener('click', async () => {
-      const snippet = '"autoCompactWindow": 400000';
+      const snippet = '/autocompact 400k';
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(snippet);
           const orig = ctxCopySnippetBtn.textContent;
           ctxCopySnippetBtn.textContent = '✓ Copied';
           setTimeout(() => { ctxCopySnippetBtn.textContent = orig; }, 1400);
-          showNotice('Copied 400k autoCompactWindow snippet', 'ok', 3000);
+          showNotice('Copied "/autocompact 400k"', 'ok', 3000);
         }
       } catch {}
     });
@@ -2815,11 +2824,11 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       }
     });
 
-    toggleChaufBtn.addEventListener('click', async () => {
-      const paused = toggleChaufBtn.dataset.paused === '1';
+    async function setChauffeurPaused(nextPaused) {
       toggleChaufBtn.disabled = true;
+      statePillEl.disabled = true;
       try {
-        const res = await fetch(paused ? '/orchestration/resume' : '/orchestration/pause', {
+        const res = await fetch(nextPaused ? '/orchestration/pause' : '/orchestration/resume', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
           body: JSON.stringify({ source: 'terminal-bar' }),
@@ -2830,8 +2839,19 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         }
       } finally {
         toggleChaufBtn.disabled = false;
+        statePillEl.disabled = false;
         pollStatus();
         focusTerminal();
+      }
+    }
+
+    toggleChaufBtn.addEventListener('click', () => {
+      const currentlyPaused = toggleChaufBtn.dataset.paused === '1';
+      setChauffeurPaused(!currentlyPaused);
+    });
+    statePillEl.addEventListener('click', () => {
+      if (statePillEl.dataset.paused === '1') {
+        setChauffeurPaused(false);
       }
     });
 
