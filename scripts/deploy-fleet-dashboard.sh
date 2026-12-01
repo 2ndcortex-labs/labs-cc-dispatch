@@ -62,11 +62,16 @@ ORG_LABEL="${SCL_ORG:-}"
 CLEAN_CHAUF_DOCS_REPO="$(printf '%s' "${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
 GCP_PROJECT_LABEL="${SCL_GCP_PROJECT:-}"
 CHAUF_RUNTIME_REPO_LABEL="$(printf '%s' "${SCL_CHAUF_RUNTIME_REPO:-${ORG_LABEL:+${ORG_LABEL}/cc-chauf}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
+ZONE_ID="${SCL_CF_ZONE_ID:-}"
+ORG_LOWER="$(printf '%s' "${ORG_LABEL}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9._-')"
+WORKER_IMAGE_LABEL="${SCL_RAILWAY_WORKER_IMAGE:-${ORG_LOWER:+ghcr.io/${ORG_LOWER}/cc-railway-worker:latest}}"
+RAILWAY_WORKSPACE_LABEL="${SCL_RAILWAY_WORKSPACE_ID:-}"
 
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 cp "${REPO_ROOT}/templates/fleet-dashboard/worker.mjs" "${STAGE_DIR}/worker.mjs"
 cp "${REPO_ROOT}/templates/fleet-dashboard/orderbook.mjs" "${STAGE_DIR}/orderbook.mjs"
+cp "${REPO_ROOT}/templates/fleet-dashboard/railway.mjs" "${STAGE_DIR}/railway.mjs"
 cp "${REPO_ROOT}/templates/fleet-dashboard/schema.sql" "${STAGE_DIR}/schema.sql"
 
 resolve_d1_id() {
@@ -128,9 +133,9 @@ if [ -z "${D1_ID}" ]; then
 fi
 echo "[deploy-fleet-dashboard] Using D1 database '${D1_NAME}' (${D1_ID})."
 
-node - "${STAGE_DIR}/wrangler.jsonc" "${SUBDOMAIN}" "${ACCOUNT_ID}" "${CLEAN_DOMAIN}" "${HOSTNAME}" "${ORG_LABEL}" "${D1_NAME}" "${D1_ID}" "${CLEAN_CHAUF_DOCS_REPO}" "${GCP_PROJECT_LABEL}" "${CHAUF_RUNTIME_REPO_LABEL}" << 'NODE_EOF'
+node - "${STAGE_DIR}/wrangler.jsonc" "${SUBDOMAIN}" "${ACCOUNT_ID}" "${CLEAN_DOMAIN}" "${HOSTNAME}" "${ORG_LABEL}" "${D1_NAME}" "${D1_ID}" "${CLEAN_CHAUF_DOCS_REPO}" "${GCP_PROJECT_LABEL}" "${CHAUF_RUNTIME_REPO_LABEL}" "${ZONE_ID}" "${WORKER_IMAGE_LABEL}" "${RAILWAY_WORKSPACE_LABEL}" << 'NODE_EOF'
 const fs = require('node:fs');
-const [outPath, name, accountId, domain, hostname, orgName, d1Name, d1Id, chaufDocsRepo, gcpProjectId, chaufRuntimeRepo] = process.argv.slice(2);
+const [outPath, name, accountId, domain, hostname, orgName, d1Name, d1Id, chaufDocsRepo, gcpProjectId, chaufRuntimeRepo, zoneId, workerImage, railwayWorkspaceId] = process.argv.slice(2);
 const cfg = {
   name,
   main: 'worker.mjs',
@@ -158,9 +163,12 @@ const cfg = {
     CF_ACCOUNT_ID: accountId,
     CF_DOMAIN: domain,
     ORG_NAME: orgName,
+    ...(zoneId ? { CF_ZONE_ID: zoneId } : {}),
     ...(chaufDocsRepo ? { CHAUF_DOCS_REPO: chaufDocsRepo } : {}),
     ...(gcpProjectId ? { GCP_PROJECT_ID: gcpProjectId } : {}),
     ...(chaufRuntimeRepo ? { CHAUF_RUNTIME_REPO: chaufRuntimeRepo } : {}),
+    ...(workerImage ? { RAILWAY_WORKER_IMAGE: workerImage } : {}),
+    ...(railwayWorkspaceId ? { RAILWAY_WORKSPACE_ID: railwayWorkspaceId } : {}),
   },
 };
 fs.writeFileSync(outPath, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
@@ -173,8 +181,8 @@ echo "[deploy-fleet-dashboard] Deploying Cloudflare Worker '${SUBDOMAIN}' to htt
 (cd "${STAGE_DIR}" && npx -y wrangler deploy --config "${STAGE_DIR}/wrangler.jsonc")
 
 echo "[deploy-fleet-dashboard] Syncing encrypted Worker secrets in memory (never written to disk)..."
-SECRETS_JSON="$(node - "${CLEAN_CF_API_TOKEN}" "${SCL_CF_ACCESS_CLIENT_ID:?SCL_CF_ACCESS_CLIENT_ID required}" "${SCL_CF_ACCESS_CLIENT_SECRET:?SCL_CF_ACCESS_CLIENT_SECRET required}" "${SCL_MCP_BASE_SECRET:-}" "${SCL_ORDERBOOK_INGEST_TOKEN:-}" "${LITE_MODE}" << 'NODE_EOF'
-const [cfToken, cid, csec, baseSecret, ingestTok, liteRaw] = process.argv.slice(2);
+SECRETS_JSON="$(node - "${CLEAN_CF_API_TOKEN}" "${SCL_CF_ACCESS_CLIENT_ID:?SCL_CF_ACCESS_CLIENT_ID required}" "${SCL_CF_ACCESS_CLIENT_SECRET:?SCL_CF_ACCESS_CLIENT_SECRET required}" "${SCL_MCP_BASE_SECRET:-}" "${SCL_ORDERBOOK_INGEST_TOKEN:-}" "${SCL_RAILWAY_API_TOKEN:-}" "${SCL_GHCR_TOKEN:-}" "${SCL_GHCR_USERNAME:-}" "${LITE_MODE}" << 'NODE_EOF'
+const [cfToken, cid, csec, baseSecret, ingestTok, railwayTok, ghcrTok, ghcrUser, liteRaw] = process.argv.slice(2);
 const payload = {
   CF_API_TOKEN: cfToken,
   CF_ACCESS_CLIENT_ID: cid,
@@ -185,6 +193,15 @@ if (liteRaw !== '1' && baseSecret) {
 }
 if (ingestTok) {
   payload.ORDERBOOK_INGEST_TOKEN = ingestTok;
+}
+if (railwayTok) {
+  payload.RAILWAY_API_TOKEN = railwayTok;
+}
+if (ghcrTok) {
+  payload.GHCR_TOKEN = ghcrTok;
+}
+if (ghcrUser) {
+  payload.GHCR_USERNAME = ghcrUser;
 }
 process.stdout.write(JSON.stringify(payload));
 NODE_EOF

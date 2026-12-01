@@ -23,6 +23,14 @@ import {
   recordProgressUpdate,
   updateWorkOrder,
 } from './orderbook.mjs';
+import {
+  defaultWorkerImage,
+  getFleetRailwayUsage,
+  provisionCloudflareTunnel,
+  provisionRailwayWorker,
+} from './railway.mjs';
+
+const RESERVED_SLUGS = new Set(['cc-dispatch', 'dispatch', 'cc-orchestrations', 'www', 'api']);
 
 const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
@@ -391,7 +399,7 @@ function workerUrgencyRank(w) {
   return 4;
 }
 
-export async function handleFleetApi(env) {
+export async function handleFleetApi(env, { forceFresh = false } = {}) {
   const domain = cleanDomain(env.CF_DOMAIN);
   const org = String(env.ORG_NAME || '').trim();
   const missing = [];
@@ -413,16 +421,20 @@ export async function handleFleetApi(env) {
   }
 
   try {
-    const [tunnels, obSummary] = await Promise.all([
+    const [tunnels, obSummary, rwUsage] = await Promise.all([
       listWorkerTunnels(env),
       env.DB ? getFleetOrderbookSummary(env.DB).catch(() => ({ byWorker: new Map(), totalQueued: 0, totalActive: 0 })) : Promise.resolve({ byWorker: new Map(), totalQueued: 0, totalActive: 0 }),
+      env.RAILWAY_API_TOKEN
+        ? getFleetRailwayUsage(env, { forceFresh }).catch((err) => ({ enabled: true, error: err instanceof Error ? err.message : String(err), bySlug: {} }))
+        : Promise.resolve({ enabled: false, error: '', bySlug: {} }),
     ]);
     const chaufDocsRepo = cleanChaufDocsRepo(env.CHAUF_DOCS_REPO || env.ORCA_DOCS_REPO);
     const workers = await Promise.all(tunnels.map(async (t) => {
       const w = await probeWorker(t, env);
       const ob = obSummary.byWorker.get(w.slug) || { queuedCount: 0, activeCount: 0, activeOrder: null, items: [], latestProgress: null };
       const staleOrder = computeStaleOrder(w, ob);
-      return { ...w, orderbook: ob, staleOrder };
+      const railway = rwUsage?.bySlug?.[w.slug] || null;
+      return { ...w, orderbook: ob, staleOrder, railway };
     }));
     workers.sort((a, b) => {
       const ra = workerUrgencyRank(a);
@@ -501,6 +513,23 @@ export async function handleFleetApi(env) {
         fableStats: fleetFableStats,
         orchestrator: fleetOrchPlan,
       },
+      fleetRailway: rwUsage?.enabled
+        ? {
+            enabled: true,
+            workspaceName: rwUsage.workspaceName || '',
+            workerProjectCount: rwUsage.workerProjectCount || 0,
+            currentUsd: rwUsage.currentUsd ?? null,
+            estimatedUsd: rwUsage.estimatedUsd ?? null,
+            breakdown: rwUsage.breakdown || null,
+            estimatedBreakdown: rwUsage.estimatedBreakdown || null,
+            fetchedAt: rwUsage.fetchedAt || '',
+            error: rwUsage.error || '',
+          }
+        : { enabled: false },
+      provisioning: {
+        enabled: Boolean(env.RAILWAY_API_TOKEN && env.CF_ZONE_ID && env.MCP_BASE_SECRET),
+        defaultImage: defaultWorkerImage(env),
+      },
       workers,
     });
   } catch (err) {
@@ -578,6 +607,111 @@ export async function handleWorkerAction(request, env, slug, action) {
     }, res.status || 502);
   }
   return jsonResponse({ ok: true, ...res.data });
+}
+
+export async function handleProvisionWorker(request, env) {
+  const missing = [];
+  if (!env.CF_ACCOUNT_ID) missing.push('CF_ACCOUNT_ID');
+  if (!env.CF_ZONE_ID) missing.push('CF_ZONE_ID');
+  if (!env.CF_API_TOKEN) missing.push('CF_API_TOKEN');
+  if (!env.CF_DOMAIN) missing.push('CF_DOMAIN');
+  if (!env.MCP_BASE_SECRET) missing.push('MCP_BASE_SECRET');
+  if (!env.RAILWAY_API_TOKEN) missing.push('RAILWAY_API_TOKEN');
+  if (missing.length) {
+    return jsonResponse({
+      ok: false,
+      error: `Worker provisioning requires: ${missing.join(', ')}. Re-run ./scripts/deploy-fleet-dashboard.sh to sync secrets.`,
+    }, 503);
+  }
+
+  let body;
+  try {
+    body = await parseJsonRequest(request);
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400);
+  }
+
+  const slug = String(body.slug || body.worker_slug || '').trim().toLowerCase();
+  if (!VALID_SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) {
+    return jsonResponse({
+      ok: false,
+      error: 'Invalid worker slug. Use lowercase letters, digits, and hyphens (e.g. my-app).',
+    }, 400);
+  }
+
+  const billingMode = String(body.billingMode || 'interactive').trim().toLowerCase();
+  if (!['interactive', 'anthropic-api', 'openrouter'].includes(billingMode)) {
+    return jsonResponse({ ok: false, error: 'billingMode must be interactive, anthropic-api, or openrouter.' }, 400);
+  }
+
+  const apiKey = String(body.apiKey || '').trim();
+  if ((billingMode === 'anthropic-api' || billingMode === 'openrouter') && !apiKey) {
+    return jsonResponse({ ok: false, error: `API key is required for ${billingMode} billing mode.` }, 400);
+  }
+
+  const model = String(body.model || '').trim();
+  const image = String(body.image || '').trim() || defaultWorkerImage(env);
+  const initialWorkTitle = String(body.initialWorkTitle || '').trim();
+  const initialWorkDetails = String(body.initialWorkDetails || '').trim();
+  const priorityNum = Number.isFinite(Number(body.priority)) ? Math.max(0, Math.min(3, Math.round(Number(body.priority)))) : 2;
+  const domain = cleanDomain(env.CF_DOMAIN);
+
+  try {
+    const tunnel = await provisionCloudflareTunnel(env, slug);
+    const workerToken = await deriveWorkerToken(env.MCP_BASE_SECRET, slug);
+    const railway = await provisionRailwayWorker(env, {
+      slug,
+      tunnelToken: tunnel.tunnelToken,
+      workerToken,
+      billingMode,
+      apiKey,
+      model,
+      image,
+    });
+
+    let initialOrder = null;
+    if (initialWorkTitle && env.DB) {
+      const created = await createWorkOrder(env.DB, {
+        worker_slug: slug,
+        title: initialWorkTitle,
+        priority: priorityNum,
+        payload: initialWorkDetails ? { notes: initialWorkDetails } : {},
+      });
+      initialOrder = created?.order || null;
+    }
+
+    const workerBase = `https://${slug}.${domain}`;
+    return jsonResponse({
+      ok: true,
+      slug,
+      billingMode,
+      urls: {
+        terminal: `${workerBase}/terminal`,
+        control: `${workerBase}/control`,
+        githubAuth: `${workerBase}/github-auth`,
+        railway: railway.projectUrl,
+      },
+      tunnel: {
+        id: tunnel.tunnelId,
+        name: tunnel.tunnelName,
+        hostname: tunnel.hostname,
+        existed: tunnel.existed,
+      },
+      railway: {
+        projectId: railway.projectId,
+        serviceId: railway.serviceId,
+        image: railway.image,
+        deploymentId: railway.deploymentId,
+        existed: railway.existed,
+      },
+      initialOrder,
+    }, 201);
+  } catch (err) {
+    return jsonResponse({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    }, 502);
+  }
 }
 
 function renderDashboardHtml(env) {
@@ -1230,6 +1364,28 @@ function renderDashboardHtml(env) {
     .docs-links a { color: #79c0ff; text-decoration: none; }
     .docs-links a:hover { text-decoration: underline; }
     .alert-btn.active { background: #1f6feb33; border-color: #388bfd; color: #79c0ff; }
+    a.railway-pill { text-decoration: none; color: #c9d1d9; }
+    a.railway-pill:hover { border-color: #58a6ff; color: #f0f6fc; }
+    .nw-preview {
+      font-size: 11.5px;
+      color: #8b949e;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 6px 9px;
+    }
+    .nw-status {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .nw-status.info { display: block; background: #1f6feb22; border: 1px solid #1f6feb; color: #79c0ff; }
+    .nw-status.ok { display: block; background: #23863626; border: 1px solid #2ea043; color: #7ee787; }
+    .nw-status.err { display: block; background: #da363326; border: 1px solid #f85149; color: #ff7b72; }
+    .nw-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -1241,13 +1397,15 @@ function renderDashboardHtml(env) {
           ${org ? `<span class="pill">Org: ${escapeHtml(org)}</span>` : ''}
           <span class="pill">Domain: ${escapeHtml(domain)}</span>
           <span id="summary-pill" class="pill">Loading fleet...</span>
+          <span id="fleet-railway-pill" class="pill" style="display:none"></span>
           <span id="fleet-turns-pill" class="pill" style="display:none"></span>
           <span id="fleet-orders-pill" class="pill" style="display:none"></span>
           <span id="heartbeat-pill" class="pill"><span class="dot green pulse"></span>Live</span>
         </div>
       </div>
       <div class="controls">
-        <button id="open-new-order-btn" class="primary" type="button">+ New Order</button>
+        <button id="open-new-worker-btn" class="primary" type="button" data-tip="Provision a new isolated Railway worker (Cloudflare Tunnel + Railway project + /workspace volume) directly from Dispatch.">+ New Worker</button>
+        <button id="open-new-order-btn" type="button">+ New Order</button>
         <button id="open-orderbook-btn" type="button">📋 Orderbook &amp; Progress</button>
         <button id="alerts-toggle-btn" class="alert-btn" type="button" title="Desktop notifications & subtle chime for Operator Feedback or Stale Orders">🔕 Alerts</button>
         <label class="toggle-label">
@@ -1263,6 +1421,74 @@ function renderDashboardHtml(env) {
     <main id="fleet-grid" class="grid">
       <div class="empty">Discovering active <code>rw-*</code> Railway workers...</div>
     </main>
+  </div>
+
+  <!-- Provision New Worker Modal -->
+  <div id="new-worker-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>🚀 Provision New Railway Worker</h2>
+        <button type="button" data-close-modal="new-worker-modal">✕</button>
+      </div>
+      <form id="new-worker-form" style="display:flex;flex-direction:column;gap:12px">
+        <div class="form-grid">
+          <div class="field">
+            <label for="nw-slug">Worker Slug</label>
+            <input id="nw-slug" name="slug" required pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder="e.g. client-alpha" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="nw-billing">Billing Mode</label>
+            <select id="nw-billing" name="billingMode">
+              <option value="interactive" selected>🔑 Claude Sub (Interactive OAuth)</option>
+              <option value="anthropic-api">💳 Anthropic API Key</option>
+              <option value="openrouter">🔀 OpenRouter</option>
+            </select>
+          </div>
+        </div>
+        <div id="nw-preview" class="nw-preview">Railway: rw-&lt;slug&gt; · URL: https://&lt;slug&gt;.${escapeHtml(domain)}/terminal</div>
+        <div id="nw-api-fields" class="form-grid" style="display:none">
+          <div class="field">
+            <label for="nw-api-key">API Key (sent directly to Railway env, never stored in D1)</label>
+            <input id="nw-api-key" name="apiKey" type="password" placeholder="sk-ant-... or sk-or-..." autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="nw-model">Model Override (optional)</label>
+            <input id="nw-model" name="model" placeholder="e.g. anthropic/claude-sonnet-4" autocomplete="off" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="nw-work-title">Initial Work Item (optional)</label>
+            <input id="nw-work-title" name="initialWorkTitle" placeholder="e.g. Stand up landing page & CI" />
+          </div>
+          <div class="field">
+            <label for="nw-prio">Initial Work Priority</label>
+            <select id="nw-prio" name="priority">
+              <option value="0">P0 · Critical</option>
+              <option value="1">P1 · High</option>
+              <option value="2" selected>P2 · Normal</option>
+              <option value="3">P3 · Background</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="nw-work-notes">Initial Work Notes (optional)</label>
+          <textarea id="nw-work-notes" name="initialWorkDetails" style="min-height:58px" placeholder="Optional repo URL, acceptance criteria, or brief..."></textarea>
+        </div>
+        <details class="ob-details">
+          <summary>Advanced: Pre-built Worker Container Image</summary>
+          <div class="field" style="margin-top:8px">
+            <label for="nw-image">GHCR / Docker Image</label>
+            <input id="nw-image" name="image" placeholder="${escapeHtml(defaultWorkerImage(env))}" value="${escapeHtml(defaultWorkerImage(env))}" autocomplete="off" />
+          </div>
+        </details>
+        <div id="nw-status" class="nw-status" role="status"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" data-close-modal="new-worker-modal">Close</button>
+          <button id="nw-submit-btn" type="submit" class="primary">🚀 Provision Worker</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- New Work Order Modal -->
@@ -1399,6 +1625,7 @@ function renderDashboardHtml(env) {
     const gridEl = document.getElementById('fleet-grid');
     const planBarEl = document.getElementById('plan-bar');
     const summaryEl = document.getElementById('summary-pill');
+    const fleetRailwayEl = document.getElementById('fleet-railway-pill');
     const fleetTurnsEl = document.getElementById('fleet-turns-pill');
     const fleetOrdersEl = document.getElementById('fleet-orders-pill');
     const attentionEl = document.getElementById('attention-badge');
@@ -1406,6 +1633,17 @@ function renderDashboardHtml(env) {
     const bannerEl = document.getElementById('banner');
     const refreshBtn = document.getElementById('refresh-btn');
     const autoEl = document.getElementById('auto-refresh');
+    const newWorkerModal = document.getElementById('new-worker-modal');
+    const newWorkerForm = document.getElementById('new-worker-form');
+    const openNewWorkerBtn = document.getElementById('open-new-worker-btn');
+    const nwSlugEl = document.getElementById('nw-slug');
+    const nwBillingEl = document.getElementById('nw-billing');
+    const nwApiFieldsEl = document.getElementById('nw-api-fields');
+    const nwApiKeyEl = document.getElementById('nw-api-key');
+    const nwPreviewEl = document.getElementById('nw-preview');
+    const nwImageEl = document.getElementById('nw-image');
+    const nwStatusEl = document.getElementById('nw-status');
+    const nwSubmitBtn = document.getElementById('nw-submit-btn');
     const newOrderModal = document.getElementById('new-order-modal');
     const orderbookModal = document.getElementById('orderbook-modal');
     const newOrderForm = document.getElementById('new-order-form');
@@ -1754,6 +1992,21 @@ function renderDashboardHtml(env) {
         fleetTurnsEl.style.display = 'inline-flex';
         fleetTurnsEl.textContent = 'Fleet Turns: 24h ' + (fr.turns24h || 0) + ' · 48h ' + (fr.turns48h || 0) + ' · 7d ' + (fr.turns7d || 0) + (fr.tokens24h ? ' (' + fmtTokens(fr.tokens24h) + ' tok/24h)' : '');
       }
+      const rw = data.fleetRailway || {};
+      if (fleetRailwayEl) {
+        if (rw.enabled && rw.currentUsd !== null && rw.currentUsd !== undefined) {
+          fleetRailwayEl.style.display = 'inline-flex';
+          fleetRailwayEl.textContent = '🚂 Railway: $' + Number(rw.currentUsd).toFixed(2) + ' · ~$' + Number(rw.estimatedUsd || 0).toFixed(2) + '/mo';
+          const b = rw.breakdown || {};
+          const eb = rw.estimatedBreakdown || {};
+          fleetRailwayEl.dataset.tip = 'Fleet Railway compute spend across ' + (rw.workerProjectCount || 0) + ' rw-* worker(s) — Current: RAM $' + Number(b.memoryUsd || 0).toFixed(2) + ' · CPU $' + Number(b.cpuUsd || 0).toFixed(2) + ' · Disk $' + Number(b.diskUsd || 0).toFixed(2) + ' · Egress $' + Number(b.networkUsd || 0).toFixed(2) + ' | Est/mo: RAM $' + Number(eb.memoryUsd || 0).toFixed(2) + ' · CPU $' + Number(eb.cpuUsd || 0).toFixed(2) + ' (cached 5m; click Refresh for live pull).';
+        } else {
+          fleetRailwayEl.style.display = 'none';
+        }
+      }
+      if (data.provisioning && data.provisioning.defaultImage && nwImageEl && !nwImageEl.dataset.userEdited) {
+        nwImageEl.value = data.provisioning.defaultImage;
+      }
       const fob = data.fleetOrderbook || {};
       if (fob.enabled) {
         fleetOrdersEl.style.display = 'inline-flex';
@@ -1851,12 +2104,20 @@ function renderDashboardHtml(env) {
             billingBadgeHtml = '<span class="pill" data-tip="Billing: Interactive claude.ai Pro/Max subscription (OAuth persisted on /workspace; Remote Control enabled).">🔑 Billing (claude sub)</span>';
           }
         }
+        let railwayBadgeHtml = '';
+        if (w.railway && w.railway.currentUsd !== null && w.railway.currentUsd !== undefined) {
+          const rb = w.railway.breakdown || {};
+          const reb = w.railway.estimatedBreakdown || {};
+          const rwTip = 'Railway spend for rw-' + w.slug + ' — Current: $' + Number(w.railway.currentUsd).toFixed(2) + ' (RAM $' + Number(rb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(rb.cpuUsd || 0).toFixed(2) + ', Disk $' + Number(rb.diskUsd || 0).toFixed(2) + ', Egress $' + Number(rb.networkUsd || 0).toFixed(2) + ') · Est/mo: ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + ' (RAM $' + Number(reb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(reb.cpuUsd || 0).toFixed(2) + '). Click to open in Railway.';
+          railwayBadgeHtml = '<a class="pill railway-pill" href="' + esc(w.railway.dashboardUrl || 'https://railway.com') + '" target="_blank" rel="noopener noreferrer" data-tip="' + esc(rwTip) + '">🚂 $' + Number(w.railway.currentUsd).toFixed(2) + ' · ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + '/mo</a>';
+        }
         const modeStripHtml =
           '<div class="mode-strip">' +
             statusBadgeHtml +
             '<span class="badge ' + esc(modeInfo.cls) + '" data-tip="' + esc(modeInfo.tip) + '">' + esc(modeInfo.text) + '</span>' +
             (w.fullStatusAvailable ? '<span class="badge ' + esc(ccPermInfo.cls) + '" data-tip="' + esc(ccPermInfo.tip) + '">' + esc(ccPermInfo.text) + '</span>' : '') +
             billingBadgeHtml +
+            railwayBadgeHtml +
           '</div>';
 
         const isWorking = w.online && w.claudeActivity === 'working';
@@ -2102,10 +2363,10 @@ function renderDashboardHtml(env) {
       pollTimer = setTimeout(loadFleet, currentIntervalMs);
     }
 
-    async function loadFleet() {
+    async function loadFleet(forceFresh = false) {
       refreshBtn.disabled = true;
       try {
-        const res = await fetch('/api/fleet', { headers: { 'X-Requested-With': 'fetch' } });
+        const res = await fetch(forceFresh ? '/api/fleet?refresh=1' : '/api/fleet', { headers: { 'X-Requested-With': 'fetch' } });
         const data = await res.json().catch(() => ({ ok: false, error: 'Invalid response from /api/fleet' }));
         if (!res.ok || !data.ok) {
           showBanner('err', data.error || ('Failed to load fleet (HTTP ' + res.status + ')'));
@@ -2485,11 +2746,95 @@ function renderDashboardHtml(env) {
       await loadFleet();
     });
 
-    refreshBtn.addEventListener('click', loadFleet);
+    function updateNewWorkerPreview() {
+      if (!nwPreviewEl || !nwSlugEl) return;
+      const raw = (nwSlugEl.value || '').trim().toLowerCase();
+      const s = raw || '<slug>';
+      nwPreviewEl.textContent = 'Railway: rw-' + s + ' · URL: https://' + s + '.' + DISPATCH_META.domain + '/terminal';
+    }
+    function syncNewWorkerBilling() {
+      if (!nwBillingEl || !nwApiFieldsEl) return;
+      const isApi = nwBillingEl.value === 'anthropic-api' || nwBillingEl.value === 'openrouter';
+      nwApiFieldsEl.style.display = isApi ? 'grid' : 'none';
+      if (nwApiKeyEl) nwApiKeyEl.required = isApi;
+    }
+    if (nwSlugEl) nwSlugEl.addEventListener('input', updateNewWorkerPreview);
+    if (nwBillingEl) nwBillingEl.addEventListener('change', syncNewWorkerBilling);
+    if (nwImageEl) nwImageEl.addEventListener('input', () => { nwImageEl.dataset.userEdited = '1'; });
+    if (openNewWorkerBtn && newWorkerModal) {
+      openNewWorkerBtn.addEventListener('click', () => {
+        if (nwStatusEl) { nwStatusEl.className = 'nw-status'; nwStatusEl.innerHTML = ''; }
+        syncNewWorkerBilling();
+        updateNewWorkerPreview();
+        newWorkerModal.classList.add('open');
+        if (nwSlugEl) nwSlugEl.focus();
+      });
+      newWorkerModal.addEventListener('click', (e) => {
+        if (e.target === newWorkerModal) newWorkerModal.classList.remove('open');
+      });
+    }
+    if (newWorkerForm) {
+      newWorkerForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const slug = (nwSlugEl?.value || '').trim().toLowerCase();
+        const billingMode = nwBillingEl?.value || 'interactive';
+        const apiKey = (nwApiKeyEl?.value || '').trim();
+        const model = (document.getElementById('nw-model')?.value || '').trim();
+        const initialWorkTitle = (document.getElementById('nw-work-title')?.value || '').trim();
+        const initialWorkDetails = (document.getElementById('nw-work-notes')?.value || '').trim();
+        const priority = Number(document.getElementById('nw-prio')?.value ?? 2);
+        const image = (nwImageEl?.value || '').trim();
+
+        if (nwSubmitBtn) nwSubmitBtn.disabled = true;
+        if (nwStatusEl) {
+          nwStatusEl.className = 'nw-status info';
+          nwStatusEl.textContent = 'Provisioning Cloudflare Tunnel, DNS CNAME, Railway project rw-' + slug + ', /workspace volume, and launching container...';
+        }
+        try {
+          const res = await fetch('/api/workers/provision', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+            body: JSON.stringify({ slug, billingMode, apiKey, model, initialWorkTitle, initialWorkDetails, priority, image }),
+          });
+          const data = await res.json().catch(() => ({ ok: false, error: 'Unexpected response from /api/workers/provision' }));
+          if (!res.ok || !data.ok) {
+            if (nwStatusEl) {
+              nwStatusEl.className = 'nw-status err';
+              nwStatusEl.textContent = data.error || ('Provisioning failed (HTTP ' + res.status + ')');
+            }
+            return;
+          }
+          if (nwApiKeyEl) nwApiKeyEl.value = '';
+          if (nwStatusEl) {
+            nwStatusEl.className = 'nw-status ok';
+            nwStatusEl.innerHTML =
+              '<strong>Worker ' + esc(data.slug) + ' provisioned &amp; deploying!</strong>' +
+              ' Image: <code>' + esc(data.railway?.image || image) + '</code>' +
+              (data.initialOrder ? (' · Queued initial work <code>' + esc(data.initialOrder.id) + '</code>') : '') +
+              '<div class="nw-links">' +
+                '<a class="btn primary" href="' + esc(data.urls?.terminal || '#') + '" target="_blank" rel="noopener noreferrer">Open Terminal</a>' +
+                '<a class="btn" href="' + esc(data.urls?.githubAuth || '#') + '" target="_blank" rel="noopener noreferrer">Connect GitHub</a>' +
+                '<a class="btn" href="' + esc(data.urls?.railway || '#') + '" target="_blank" rel="noopener noreferrer">Open Railway</a>' +
+              '</div>';
+          }
+          showBanner('info', 'Provisioned worker ' + data.slug + ' (rw-' + data.slug + ') — booting on Railway now.');
+          await loadFleet(true);
+        } catch (err) {
+          if (nwStatusEl) {
+            nwStatusEl.className = 'nw-status err';
+            nwStatusEl.textContent = 'Provisioning request failed: ' + (err && err.message ? err.message : err);
+          }
+        } finally {
+          if (nwSubmitBtn) nwSubmitBtn.disabled = false;
+        }
+      });
+    }
+
+    refreshBtn.addEventListener('click', () => loadFleet(true));
     autoEl.addEventListener('change', scheduleNextPoll);
 
     setInterval(tickClocks, 1000);
-    loadFleet();
+    loadFleet(false);
   </script>
 </body>
 </html>`;
@@ -2525,7 +2870,13 @@ export default {
     if (request.method === 'GET' && url.pathname === '/api/fleet') {
       const auth = await authorizeAdmin(request, env, false);
       if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
-      return handleFleetApi(env);
+      return handleFleetApi(env, { forceFresh: url.searchParams.get('refresh') === '1' });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/workers/provision') {
+      const auth = await authorizeAdmin(request, env, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      return handleProvisionWorker(request, env);
     }
 
     // Cross-fleet Orderbook & Progress endpoints (Admin Bearer / External Ingest / Dashboard UI)

@@ -74,6 +74,7 @@ node --check templates/railway-worker/gateway.mjs
 node --check templates/railway-worker/claude-hook.mjs
 node --check templates/railway-worker/claude-statusline.mjs
 node --check templates/fleet-dashboard/orderbook.mjs
+node --check templates/fleet-dashboard/railway.mjs
 node --check templates/fleet-dashboard/worker.mjs
 node --check scripts/gsm-fetch.mjs
 
@@ -1363,6 +1364,9 @@ try {
   assert.ok(html.includes('Fable'));
   assert.ok(html.includes('Use +Work button to add work item'));
   assert.ok(html.includes('+ Work'));
+  assert.ok(html.includes('+ New Worker'));
+  assert.ok(html.includes('id="fleet-railway-pill"'));
+  assert.ok(html.includes('id="new-worker-modal"'));
 
   console.log('Mission Control telemetry & Operator Feedback tests passed!');
 } finally {
@@ -2309,6 +2313,235 @@ try {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 console.log('Context-aware /terminal status bar, auto-launch, model/effort switcher, quick prompts, and ?raw=1 tests passed!');
+NODE_EOF
+
+echo "24. Testing Railway live cost tracking & 1-click + New Worker provisioning (CF Tunnel + Railway GraphQL + D1)..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+
+import worker, { deriveWorkerToken } from './templates/fleet-dashboard/worker.mjs';
+import { calculateRailwayCosts, getFleetRailwayUsage, resetRailwayUsageCache } from './templates/fleet-dashboard/railway.mjs';
+
+function makeD1Adapter(sqlite) {
+  return {
+    prepare(sql) {
+      const stmt = sqlite.prepare(sql);
+      return {
+        _params: [],
+        bind(...params) { this._params = params; return this; },
+        async first() { return stmt.get(...this._params) ?? null; },
+        async all() { return { results: stmt.all(...this._params) }; },
+        async run() {
+          const info = stmt.run(...this._params);
+          return { success: true, meta: { changes: Number(info.changes || 0), last_row_id: Number(info.lastInsertRowid || 0) } };
+        },
+      };
+    },
+  };
+}
+
+// 1. Exact Railway cost calculation math
+const costRes = calculateRailwayCosts([
+  { measurement: 'MEMORY_USAGE_GB', value: 2490.42 },
+  { measurement: 'CPU_USAGE', value: 49.03 },
+  { measurement: 'NETWORK_TX_GB', value: 0.335 },
+  { measurement: 'DISK_USAGE_GB', value: 835.37 },
+], 'value');
+assert.equal(costRes.breakdown.memoryUsd, 0.58);
+assert.equal(costRes.breakdown.cpuUsd, 0.02);
+assert.equal(costRes.breakdown.networkUsd, 0.02);
+assert.equal(costRes.totalUsd, 0.62);
+
+// 2. Mock Cloudflare + Railway GraphQL for getFleetRailwayUsage & POST /api/workers/provision
+const origFetch = globalThis.fetch;
+const calls = [];
+let createdVars = null;
+let updatedImage = null;
+let deployedServiceId = null;
+
+globalThis.fetch = async (url, init = {}) => {
+  const u = String(url);
+  const method = (init.method || 'GET').toUpperCase();
+  const body = init.body ? JSON.parse(String(init.body)) : null;
+  calls.push({ url: u, method, body });
+
+  if (u.startsWith('https://backboard.railway.com/graphql/v2')) {
+    const q = String(body?.query || '');
+    if (q.includes('ListWorkspacesAndProjects')) {
+      return new Response(JSON.stringify({
+        data: {
+          me: {
+            workspaces: [{
+              id: 'ws-1',
+              name: '2ndcortex-labs Projects',
+              projects: {
+                edges: [
+                  { node: { id: 'proj-test', name: 'rw-test-worker', environments: { edges: [{ node: { id: 'env-1', name: 'production' } }] }, services: { edges: [{ node: { id: 'svc-1', name: 'worker' } }] } } },
+                  { node: { id: 'proj-other', name: 'Externalities Endpoints', environments: { edges: [] }, services: { edges: [] } } },
+                ],
+              },
+            }],
+          },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (q.includes('ProjectUsage')) {
+      return new Response(JSON.stringify({
+        data: {
+          usage: [
+            { measurement: 'MEMORY_USAGE_GB', value: 2490.42 },
+            { measurement: 'CPU_USAGE', value: 49.03 },
+            { measurement: 'NETWORK_TX_GB', value: 0.335 },
+            { measurement: 'DISK_USAGE_GB', value: 835.37 },
+          ],
+          estimatedUsage: [
+            { measurement: 'MEMORY_USAGE_GB', estimatedValue: 6333.82 },
+            { measurement: 'CPU_USAGE', estimatedValue: 126.14 },
+            { measurement: 'NETWORK_TX_GB', estimatedValue: 0.858 },
+            { measurement: 'DISK_USAGE_GB', estimatedValue: 2190.12 },
+          ],
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (q.includes('projectCreate')) {
+      assert.equal(body.variables.input.name, 'rw-alpha-site');
+      return new Response(JSON.stringify({
+        data: { projectCreate: { id: 'proj-alpha', name: 'rw-alpha-site', environments: { edges: [{ node: { id: 'env-alpha', name: 'production' } }] } } },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (q.includes('serviceCreate')) {
+      assert.equal(body.variables.input.name, 'worker');
+      return new Response(JSON.stringify({
+        data: { serviceCreate: { id: 'svc-alpha', name: 'worker' } },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (q.includes('volumeCreate')) {
+      assert.equal(body.variables.input.mountPath, '/workspace');
+      return new Response(JSON.stringify({
+        data: { volumeCreate: { id: 'vol-alpha', name: 'workspace' } },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (q.includes('variableCollectionUpsert')) {
+      createdVars = body.variables.input.variables;
+      assert.equal(body.variables.input.skipDeploys, true);
+      return new Response(JSON.stringify({ data: { variableCollectionUpsert: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (q.includes('serviceInstanceUpdate')) {
+      updatedImage = body.variables.input.source.image;
+      return new Response(JSON.stringify({ data: { serviceInstanceUpdate: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (q.includes('serviceInstanceDeployV2')) {
+      deployedServiceId = body.variables.serviceId;
+      return new Response(JSON.stringify({ data: { serviceInstanceDeployV2: 'dep-alpha-1' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+  }
+
+  if (u.includes('/cfd_tunnel?name=rw-alpha-site')) {
+    return new Response(JSON.stringify({ success: true, result: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.endsWith('/cfd_tunnel') && method === 'POST') {
+    return new Response(JSON.stringify({ success: true, result: { id: 'tun-alpha' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.includes('/cfd_tunnel/tun-alpha/configurations') && method === 'PUT') {
+    return new Response(JSON.stringify({ success: true, result: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.includes('/dns_records?type=CNAME')) {
+    return new Response(JSON.stringify({ success: true, result: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.endsWith('/dns_records') && method === 'POST') {
+    return new Response(JSON.stringify({ success: true, result: { id: 'dns-alpha' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.includes('/cfd_tunnel/tun-alpha/token')) {
+    return new Response(JSON.stringify({ success: true, result: 'mock-cf-tunnel-token-alpha' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  throw new Error(`Unexpected mocked fetch: ${method} ${u}`);
+};
+
+try {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(fs.readFileSync('./templates/fleet-dashboard/schema.sql', 'utf8'));
+  const db = makeD1Adapter(sqlite);
+
+  const env = {
+    DB: db,
+    ORG_NAME: '2ndcortex-labs',
+    CF_ACCOUNT_ID: 'acc-1',
+    CF_ZONE_ID: 'zone-1',
+    CF_DOMAIN: 'mytunnels.fyi',
+    CF_API_TOKEN: 'cf-tok',
+    CF_ACCESS_CLIENT_ID: 'cid',
+    CF_ACCESS_CLIENT_SECRET: 'csec',
+    MCP_BASE_SECRET: '0123456789abcdef',
+    RAILWAY_API_TOKEN: 'rw-tok',
+    RAILWAY_WORKER_IMAGE: 'ghcr.io/2ndcortex-labs/cc-railway-worker:latest',
+  };
+
+  // A. Fleet Railway usage sums ONLY rw-* projects (ignores Externalities Endpoints) and caches 5m
+  resetRailwayUsageCache();
+  const u1 = await getFleetRailwayUsage(env, { nowMs: 1000000 });
+  assert.equal(u1.enabled, true);
+  assert.equal(u1.workerProjectCount, 1);
+  assert.equal(u1.currentUsd, 0.62);
+  assert.equal(u1.estimatedUsd, 1.57);
+  assert.equal(u1.bySlug['test-worker'].projectId, 'proj-test');
+  const callsAfterFirst = calls.length;
+  const u2 = await getFleetRailwayUsage(env, { nowMs: 1005000 });
+  assert.equal(calls.length, callsAfterFirst, 'second call within 5m should hit cache');
+  assert.equal(u2.currentUsd, 0.62);
+  await getFleetRailwayUsage(env, { forceFresh: true, nowMs: 1006000 });
+  assert.ok(calls.length > callsAfterFirst, 'forceFresh should bypass cache');
+
+  // B. POST /api/workers/provision requires admin auth + blocks reserved slugs
+  const unauthRes = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/workers/provision', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug: 'alpha-site' }),
+  }), env);
+  assert.equal(unauthRes.status, 403);
+
+  const reservedRes = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/workers/provision', {
+    method: 'POST',
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake', 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug: 'cc-dispatch' }),
+  }), env);
+  assert.equal(reservedRes.status, 400);
+
+  // C. Full 1-click provision: CF Tunnel + DNS + Railway project/service/volume/vars/image/deploy + D1 initial work order
+  const provRes = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/workers/provision', {
+    method: 'POST',
+    headers: { 'Cf-Access-Jwt-Assertion': 'fake', 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      slug: 'alpha-site',
+      billingMode: 'interactive',
+      priority: 1,
+      initialWorkTitle: 'Stand up Alpha Site',
+      initialWorkDetails: 'Initialize repo and deploy MVP',
+    }),
+  }), env);
+  assert.equal(provRes.status, 201);
+  const provData = await provRes.json();
+  assert.equal(provData.ok, true);
+  assert.equal(provData.slug, 'alpha-site');
+  assert.equal(provData.urls.terminal, 'https://alpha-site.mytunnels.fyi/terminal');
+  assert.equal(provData.railway.projectId, 'proj-alpha');
+  assert.equal(provData.railway.deploymentId, 'dep-alpha-1');
+  assert.equal(updatedImage, 'ghcr.io/2ndcortex-labs/cc-railway-worker:latest');
+  assert.equal(deployedServiceId, 'svc-alpha');
+  const expectedWorkerToken = await deriveWorkerToken('0123456789abcdef', 'alpha-site');
+  assert.equal(createdVars.MCP_BEARER_TOKEN, expectedWorkerToken);
+  assert.equal(createdVars.CF_TUNNEL_TOKEN, 'mock-cf-tunnel-token-alpha');
+  assert.equal(createdVars.PROJECT_SLUG, 'alpha-site');
+  assert.ok(provData.initialOrder && provData.initialOrder.title === 'Stand up Alpha Site');
+  assert.equal(provData.initialOrder.priority, 1);
+
+  console.log('Railway live cost tracking & 1-click + New Worker provisioning tests passed!');
+} finally {
+  globalThis.fetch = origFetch;
+  resetRailwayUsageCache();
+}
 NODE_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."
