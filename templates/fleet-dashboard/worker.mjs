@@ -1397,6 +1397,17 @@ function renderDashboardHtml(env) {
       text-decoration: none;
     }
     .docs-empty { font-size: 11px; color: #6e7681; }
+    .docs-help-btn { width: 22px; height: 22px; font-size: 11px; flex-shrink: 0; }
+    .docs-help-callout {
+      background: #2b2111;
+      border: 1px solid #d29922;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.48;
+      color: #f0c674;
+    }
+    .docs-help-callout strong { color: #ffd97d; }
     .doc-preview-modal-box { max-width: 760px; width: 92vw; max-height: 82vh; }
     .doc-preview-head-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .doc-preview-head-actions .btn, .doc-preview-head-actions button { padding: 4px 9px; font-size: 11.5px; }
@@ -1660,6 +1671,35 @@ function renderDashboardHtml(env) {
         </div>
       </div>
       <div id="doc-preview-body" class="md-body">Loading...</div>
+    </div>
+  </div>
+
+  <!-- Chauf Docs Concept & Setup Help Modal -->
+  <div id="docs-help-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="docs-help-title">📄 Chauf Docs Guide</h2>
+        <button type="button" data-close-modal="docs-help-modal">✕</button>
+      </div>
+      <div class="docs-help-callout">
+        <strong>Complete these docs before starting a drive!</strong> Chauf Docs are read by the <strong>Chauffeur session</strong> (typically running in Antigravity or Codex) to define <em>how the Chauffeur is to drive this worker to its intended destination</em>. Starting a drive on empty stubs leaves an ephemeral Chauffeur without a destination, quality bar, or escalation boundaries.
+      </div>
+      <div class="help-prompt-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:#8b949e;flex-wrap:wrap;">
+          <span><strong>Guided Setup (Recommended):</strong> Paste into a <code>cc-chauf</code> session (Antigravity / Codex)</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button id="docs-help-copy-btn" type="button" class="primary" style="padding:3px 9px;font-size:11px;">📋 Copy Prompt</button>
+            <a id="docs-help-gh-link" class="btn" href="#" target="_blank" rel="noopener noreferrer" style="padding:3px 9px;font-size:11px;">Open in GitHub ↗</a>
+          </div>
+        </div>
+        <pre id="docs-help-prompt" class="help-prompt-pre"></pre>
+      </div>
+      <ul class="help-list">
+        <li><span class="help-key">Where They Live</span><span id="docs-help-arch">Stored in your org&rsquo;s private <code>chauf-docs</code> GitHub repo under <code>workers/&lt;slug&gt;/</code> — strictly separate from the worker&rsquo;s code repo (<code>nexus-&lt;slug&gt;</code> or bare <code>/workspace</code>). Org-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>workers/&lt;slug&gt;/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.</span></li>
+        <li><span class="help-key">How Chauffeur Uses Them</span><span>Every Chauffeur shift is <strong>ephemeral</strong> (can switch between Antigravity, Codex, or hosts anytime). On Turn 1 it runs <code>chauf-docs.sh hydrate &lt;slug&gt;</code> to load <code>shared/PLAYBOOK.md</code> + all worker docs, drives Claude Code in the Operator&rsquo;s voice (never revealing <code>chauf-docs</code> to Claude Code), and saves updated handoff/decisions via <code>chauf-docs.sh save</code> at shift end.</span></li>
+        <li><span class="help-key">What to Complete</span><span><strong><code>northstar.md</code></strong> (destination &amp; definition of done) · <strong><code>manifesto.md</code></strong> (principles, quality bar &amp; non-negotiables) · <strong><code>BRIEF.md</code></strong> (scope, stack, repos &amp; constraints) · <strong><code>PLAYBOOK_local.md</code></strong> (worker-specific driving rules, test/deploy gates &amp; when to escalate to you) · <strong><code>HANDOFF.md</code></strong> (current starting state &amp; next concrete step) · <strong><code>DECISIONS.md</code></strong> (locked-in choices).</span></li>
+        <li><span class="help-key">How to Edit</span><span>Run the <strong><code>cc-chauf-docs</code></strong> skill in a Chauffeur session (scaffolds missing stubs, interviews you, writes &amp; pushes safely with secret-scanning) — or hover any <code>.md</code> chip on the card for a read-only preview and click it to edit directly in GitHub.</span></li>
+      </ul>
     </div>
   </div>
 
@@ -2316,11 +2356,12 @@ function renderDashboardHtml(env) {
           ? '<div class="ticker">' + (tickerRows || '<div class="tick-empty">No recent back-and-forth turns yet</div>') + '</div>'
           : '';
 
-        // Docs row (Docs button on same line as all worker .md files; click -> GitHub, hover ~450ms -> read-only modal)
+        // Docs row (Docs button + ? Chauf Docs guide on same line as all worker .md files; click -> GitHub, hover ~450ms -> read-only modal)
         const docsRowParts = [];
         if (w.urls?.docs) {
           docsRowParts.push('<a class="btn" href="' + esc(w.urls.docs) + '" target="_blank" rel="noopener noreferrer" data-tip="Open workers/' + esc(w.slug) + ' docs folder in GitHub">📄 Docs</a>');
         }
+        docsRowParts.push('<button type="button" class="help-circle docs-help-btn" data-open-docs-help="' + esc(w.slug) + '" data-tip="About Chauf Docs — where they live, how Chauffeur uses them to drive ' + esc(w.slug) + ', and why to complete them before starting a drive." aria-label="Chauf Docs Guide for ' + esc(w.slug) + '">?</button>');
         const docInfo = w.docs || {};
         if (docInfo.enabled) {
           const mdFiles = Array.isArray(docInfo.files) ? docInfo.files : [];
@@ -2595,6 +2636,12 @@ function renderDashboardHtml(env) {
         return;
       }
 
+      const docsHelpBtn = e.target.closest('button[data-open-docs-help]');
+      if (docsHelpBtn) {
+        openDocsHelpModal(docsHelpBtn.dataset.openDocsHelp);
+        return;
+      }
+
       const copyBtn = e.target.closest('button[data-copy-pickup]');
       if (copyBtn) {
         const slug = copyBtn.dataset.copyPickup;
@@ -2798,14 +2845,64 @@ function renderDashboardHtml(env) {
         } catch {}
       });
     }
+    const docsHelpModal = document.getElementById('docs-help-modal');
+    const docsHelpTitleEl = document.getElementById('docs-help-title');
+    const docsHelpPromptEl = document.getElementById('docs-help-prompt');
+    const docsHelpCopyBtn = document.getElementById('docs-help-copy-btn');
+    const docsHelpGhLink = document.getElementById('docs-help-gh-link');
+    const docsHelpArchEl = document.getElementById('docs-help-arch');
+
+    function openDocsHelpModal(slug) {
+      const w = (latestData && Array.isArray(latestData.workers))
+        ? latestData.workers.find((item) => item.slug === slug)
+        : null;
+      const cleanSlug = (w && w.slug) || slug || '<slug>';
+      const repo = (w && w.docs && w.docs.repo) || (latestData && latestData.chaufDocsRepo) || '<org>/chauf-docs';
+      const docsUrl = (w && w.urls && w.urls.docs) || ('https://github.com/' + repo + '/tree/main/workers/' + encodeURIComponent(cleanSlug));
+      if (docsHelpTitleEl) docsHelpTitleEl.textContent = '📄 Chauf Docs Guide — ' + cleanSlug;
+      if (docsHelpPromptEl) {
+        docsHelpPromptEl.textContent = 'Set up or update chauf-docs for ' + cleanSlug + ' using the cc-chauf-docs skill (.agents/skills/cc-chauf-docs/SKILL.md).';
+      }
+      if (docsHelpGhLink) {
+        docsHelpGhLink.href = docsUrl;
+        docsHelpGhLink.textContent = 'Open workers/' + cleanSlug + ' in GitHub ↗';
+      }
+      if (docsHelpArchEl) {
+        docsHelpArchEl.innerHTML =
+          'Stored in your org&rsquo;s private <code>' + esc(repo) + '</code> GitHub repo under <code>workers/' + esc(cleanSlug) + '/</code> — strictly separate from the worker&rsquo;s code repo (<code>nexus-' + esc(cleanSlug) + '</code> or bare <code>/workspace</code>). Org-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>workers/' + esc(cleanSlug) + '/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.';
+      }
+      if (docsHelpModal) docsHelpModal.classList.add('open');
+    }
+
+    if (docsHelpCopyBtn) {
+      docsHelpCopyBtn.addEventListener('click', async () => {
+        const text = (docsHelpPromptEl && docsHelpPromptEl.textContent) || '';
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            const orig = docsHelpCopyBtn.textContent;
+            docsHelpCopyBtn.textContent = '✓ Copied';
+            setTimeout(() => { docsHelpCopyBtn.textContent = orig; }, 1600);
+            showBanner('info', 'Copied cc-chauf-docs prompt — paste into your Chauffeur session (Antigravity or Codex).');
+          }
+        } catch {}
+      });
+    }
+    if (docsHelpModal) {
+      docsHelpModal.addEventListener('click', (e) => {
+        if (e.target === docsHelpModal) docsHelpModal.classList.remove('open');
+      });
+    }
+
     if (cardHelpModal) {
       cardHelpModal.addEventListener('click', (e) => {
         if (e.target === cardHelpModal) cardHelpModal.classList.remove('open');
       });
     }
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && cardHelpModal && cardHelpModal.classList.contains('open')) {
-        cardHelpModal.classList.remove('open');
+      if (e.key === 'Escape') {
+        if (cardHelpModal && cardHelpModal.classList.contains('open')) cardHelpModal.classList.remove('open');
+        if (docsHelpModal && docsHelpModal.classList.contains('open')) docsHelpModal.classList.remove('open');
       }
     });
 

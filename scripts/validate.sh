@@ -1370,6 +1370,8 @@ try {
   assert.ok(html.includes('id="new-worker-modal"'));
   assert.ok(html.includes('id="nw-flavor"'));
   assert.ok(html.includes('id="doc-preview-modal"'));
+  assert.ok(html.includes('id="docs-help-modal"'));
+  assert.ok(html.includes('cc-chauf-docs'));
   assert.ok(html.includes('Bare (Empty /workspace)'));
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch, 'dashboard HTML must include inline script');

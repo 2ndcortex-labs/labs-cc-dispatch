@@ -9,6 +9,7 @@ on:
     paths:
       - 'templates/chauf-runtime/**'
       - '.agents/skills/cc-chauf-drive/**'
+      - '.agents/skills/cc-chauf-docs/**'
       - 'scripts/sync-cc-chauf.sh'
       - 'scripts/load-env.sh'
       - 'scripts/gsm-fetch.mjs'
@@ -21,6 +22,7 @@ on:
       - 'scripts/request-feedback.sh'
       - 'scripts/dispatch.sh'
       - 'scripts/chauf-docs.sh'
+      - 'scripts/chauf-preflight.sh'
       - 'scripts/fleet-discover.sh'
       - 'scripts/cc-init.sh'
       - 'scripts/org-profile.sh'

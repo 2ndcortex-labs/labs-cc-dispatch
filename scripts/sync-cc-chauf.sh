@@ -69,6 +69,8 @@ cp "${REPO_ROOT}/templates/chauf-runtime/AGENTS.md" "${WORK_DIR}/target/AGENTS.m
 cp "${REPO_ROOT}/templates/chauf-runtime/README.md" "${WORK_DIR}/target/README.md"
 cp -R "${REPO_ROOT}/.agents/skills/cc-chauf-drive" \
   "${WORK_DIR}/target/.agents/skills/"
+cp -R "${REPO_ROOT}/.agents/skills/cc-chauf-docs" \
+  "${WORK_DIR}/target/.agents/skills/"
 
 for f in \
   load-env.sh \
