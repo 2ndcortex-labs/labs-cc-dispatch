@@ -3080,8 +3080,21 @@ export const server = http.createServer((req, res) => {
   }
   if (req.method === 'GET' && urlObj.pathname === '/orchestration/status') {
     const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const pane = inspectTerminalPane();
+    const claudeState = readClaudeState();
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ ok: true, worker: slug, ...readClaudeState() }));
+    return res.end(JSON.stringify({
+      ok: true,
+      worker: slug,
+      terminal: {
+        paneStatus: pane.paneStatus,
+        foregroundCommand: pane.foregroundCommand,
+        nexusInitialized: pane.nexusInitialized,
+        needsResumeChecks: computeNeedsResumeChecks(pane, claudeState),
+      },
+      claudeSettings: readClaudeSettings(),
+      ...claudeState,
+    }));
   }
   if (req.method === 'POST' && urlObj.pathname === '/orchestration/pause') {
     return handleOrchestrationToggle(req, res, true);

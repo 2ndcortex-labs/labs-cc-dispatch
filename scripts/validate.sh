@@ -1349,11 +1349,15 @@ try {
     new Request('https://cc-orchestrations.mytunnels.fyi/', { headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' } }),
     { CF_DOMAIN: 'mytunnels.fyi', ORG_NAME: '2ndcortex-labs', MCP_BASE_SECRET: '0123456789abcdef' }
   )).text();
-  assert.ok(html.includes('🧭 AG'));
+  assert.ok(html.includes('🚘 Chauf'));
   assert.ok(html.includes('👤 YOU'));
   assert.ok(html.includes('✦ CC'));
   assert.ok(html.includes('🔔 ASK'));
   assert.ok(html.includes('Operator Feedback Requested'));
+  assert.ok(html.includes('Barge status: Paused'));
+  assert.ok(html.includes('Priority 0 — Critical'));
+  assert.ok(html.includes('mode-strip'));
+  assert.ok(html.includes('id="tip-box"'));
 
   console.log('Mission Control telemetry & Operator Feedback tests passed!');
 } finally {
