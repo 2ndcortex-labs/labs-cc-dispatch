@@ -21,6 +21,7 @@ CLEAN_DOMAIN=$(printf '%s' "${SCL_CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's/^\*\./
 
 TUNNEL_NAME="rw-${PROJECT_SLUG}"
 HOSTNAME="${PROJECT_SLUG}.${CLEAN_DOMAIN}"
+PREVIEW_HOSTNAME="${PROJECT_SLUG}-preview.${CLEAN_DOMAIN}"
 CF_API="https://api.cloudflare.com/client/v4"
 
 EXISTING_ID=$(curl -fsSL "${CF_API}/accounts/${SCL_CF_ACCOUNT_ID}/cfd_tunnel?name=${TUNNEL_NAME}&is_deleted=false" \
@@ -45,25 +46,30 @@ fi
 curl -fsSL -X PUT "${CF_API}/accounts/${SCL_CF_ACCOUNT_ID}/cfd_tunnel/${TUNNEL_ID}/configurations" \
   -H "Authorization: Bearer ${CLEAN_TOKEN}" \
   -H "Content-Type: application/json" \
-  --data "{\"config\":{\"ingress\":[{\"hostname\":\"${HOSTNAME}\",\"service\":\"http://127.0.0.1:8080\"},{\"service\":\"http_status:404\"}]}}" >/dev/null
+  --data "{\"config\":{\"ingress\":[{\"hostname\":\"${HOSTNAME}\",\"service\":\"http://127.0.0.1:8080\"},{\"hostname\":\"${PREVIEW_HOSTNAME}\",\"service\":\"http://127.0.0.1:8081\"},{\"service\":\"http_status:404\"}]}}" >/dev/null
 
-DNS_RECORD_ID=$(curl -fsSL "${CF_API}/zones/${SCL_CF_ZONE_ID}/dns_records?type=CNAME&name=${HOSTNAME}" \
-  -H "Authorization: Bearer ${CLEAN_TOKEN}" \
-  -H "Content-Type: application/json" | jq -r '.result[0].id // empty')
-
-DNS_PAYLOAD="{\"type\":\"CNAME\",\"name\":\"${HOSTNAME}\",\"content\":\"${TUNNEL_ID}.cfargotunnel.com\",\"proxied\":true}"
-
-if [ -n "${DNS_RECORD_ID}" ] && [ "${DNS_RECORD_ID}" != "null" ]; then
-  curl -fsSL -X PUT "${CF_API}/zones/${SCL_CF_ZONE_ID}/dns_records/${DNS_RECORD_ID}" \
+upsert_cname() {
+  local host="$1"
+  local rec_id
+  rec_id=$(curl -fsSL "${CF_API}/zones/${SCL_CF_ZONE_ID}/dns_records?type=CNAME&name=${host}" \
     -H "Authorization: Bearer ${CLEAN_TOKEN}" \
-    -H "Content-Type: application/json" \
-    --data "${DNS_PAYLOAD}" >/dev/null
-else
-  curl -fsSL -X POST "${CF_API}/zones/${SCL_CF_ZONE_ID}/dns_records" \
-    -H "Authorization: Bearer ${CLEAN_TOKEN}" \
-    -H "Content-Type: application/json" \
-    --data "${DNS_PAYLOAD}" >/dev/null
-fi
+    -H "Content-Type: application/json" | jq -r '.result[0].id // empty')
+  local payload="{\"type\":\"CNAME\",\"name\":\"${host}\",\"content\":\"${TUNNEL_ID}.cfargotunnel.com\",\"proxied\":true}"
+  if [ -n "${rec_id}" ] && [ "${rec_id}" != "null" ]; then
+    curl -fsSL -X PUT "${CF_API}/zones/${SCL_CF_ZONE_ID}/dns_records/${rec_id}" \
+      -H "Authorization: Bearer ${CLEAN_TOKEN}" \
+      -H "Content-Type: application/json" \
+      --data "${payload}" >/dev/null
+  else
+    curl -fsSL -X POST "${CF_API}/zones/${SCL_CF_ZONE_ID}/dns_records" \
+      -H "Authorization: Bearer ${CLEAN_TOKEN}" \
+      -H "Content-Type: application/json" \
+      --data "${payload}" >/dev/null
+  fi
+}
+
+upsert_cname "${HOSTNAME}"
+upsert_cname "${PREVIEW_HOSTNAME}"
 
 CF_TUNNEL_TOKEN=$(curl -fsSL "${CF_API}/accounts/${SCL_CF_ACCOUNT_ID}/cfd_tunnel/${TUNNEL_ID}/token" \
   -H "Authorization: Bearer ${CLEAN_TOKEN}" \

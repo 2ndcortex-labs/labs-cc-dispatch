@@ -21,8 +21,13 @@ import {
   writeAtomicJson,
   writeRationPolicy,
 } from './orchestration-control.mjs';
+import {
+  createPreviewServer,
+  getPreviewSummary,
+} from './preview-server.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
+const PREVIEW_PORT = Number(process.env.PREVIEW_PORT ?? 8081);
 const HOST = process.env.HOST || '127.0.0.1';
 const EXPECTED_TOKEN = process.env.MCP_BEARER_TOKEN || '';
 
@@ -3109,21 +3114,42 @@ export const server = http.createServer((req, res) => {
     const slug = process.env.PROJECT_SLUG || 'claude-worker';
     const pane = inspectTerminalPane();
     const claudeState = readClaudeState();
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({
-      ok: true,
-      worker: slug,
-      workerFlavor: pane.workerFlavor,
-      terminal: {
-        paneStatus: pane.paneStatus,
-        foregroundCommand: pane.foregroundCommand,
+    getPreviewSummary().then((preview) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({
+        ok: true,
+        worker: slug,
         workerFlavor: pane.workerFlavor,
-        nexusInitialized: pane.nexusInitialized,
-        needsResumeChecks: computeNeedsResumeChecks(pane, claudeState),
-      },
-      claudeSettings: readClaudeSettings(),
-      ...claudeState,
-    }));
+        terminal: {
+          paneStatus: pane.paneStatus,
+          foregroundCommand: pane.foregroundCommand,
+          workerFlavor: pane.workerFlavor,
+          nexusInitialized: pane.nexusInitialized,
+          needsResumeChecks: computeNeedsResumeChecks(pane, claudeState),
+        },
+        preview,
+        claudeSettings: readClaudeSettings(),
+        ...claudeState,
+      }));
+    }).catch(() => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({
+        ok: true,
+        worker: slug,
+        workerFlavor: pane.workerFlavor,
+        terminal: {
+          paneStatus: pane.paneStatus,
+          foregroundCommand: pane.foregroundCommand,
+          workerFlavor: pane.workerFlavor,
+          nexusInitialized: pane.nexusInitialized,
+          needsResumeChecks: computeNeedsResumeChecks(pane, claudeState),
+        },
+        preview: { dir: '', livePort: null, files: [] },
+        claudeSettings: readClaudeSettings(),
+        ...claudeState,
+      }));
+    });
+    return;
   }
   if (req.method === 'POST' && urlObj.pathname === '/orchestration/pause') {
     return handleOrchestrationToggle(req, res, true);
@@ -3300,8 +3326,15 @@ server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => proxySocket.destroy());
 });
 
+export const previewServer = createPreviewServer({
+  isAuthorized: (req) => isValidToken(req) || Boolean(req.headers['cf-access-jwt-assertion']),
+});
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   server.listen(PORT, HOST, () => {
     console.log(`MCP Auth Gateway listening on ${HOST}:${PORT}`);
+  });
+  previewServer.listen(PREVIEW_PORT, HOST, () => {
+    console.log(`Operator Preview Server listening on ${HOST}:${PREVIEW_PORT}`);
   });
 }

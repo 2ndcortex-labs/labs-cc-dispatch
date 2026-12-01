@@ -333,6 +333,7 @@ export async function provisionCloudflareTunnel(env, slug) {
 
   const tunnelName = `rw-${slug}`;
   const hostname = `${slug}.${domain}`;
+  const previewHostname = `${slug}-preview.${domain}`;
 
   // 1. Reuse existing active tunnel or create new one
   const existing = await cfRequest(
@@ -357,7 +358,7 @@ export async function provisionCloudflareTunnel(env, slug) {
     if (!tunnelId) throw new Error('Cloudflare Tunnel creation succeeded without returning a tunnel ID.');
   }
 
-  // 2. Configure ingress -> local gateway on port 8080
+  // 2. Configure dual-hostname ingress: primary gateway (:8080) + isolated preview server (:8081)
   await cfRequest(
     apiToken,
     `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel/${encodeURIComponent(tunnelId)}/configurations`,
@@ -366,39 +367,44 @@ export async function provisionCloudflareTunnel(env, slug) {
       config: {
         ingress: [
           { hostname, service: 'http://127.0.0.1:8080' },
+          { hostname: previewHostname, service: 'http://127.0.0.1:8081' },
           { service: 'http_status:404' },
         ],
       },
     }
   );
 
-  // 3. Upsert proxied CNAME record
-  const existingDns = await cfRequest(
-    apiToken,
-    `/zones/${encodeURIComponent(zoneId)}/dns_records?type=CNAME&name=${encodeURIComponent(hostname)}`
-  );
-  const dnsRecordId = Array.isArray(existingDns) && existingDns[0]?.id ? existingDns[0].id : '';
-  const dnsPayload = {
-    type: 'CNAME',
-    name: hostname,
-    content: `${tunnelId}.cfargotunnel.com`,
-    proxied: true,
+  // 3. Upsert proxied CNAME records for both primary and preview hostnames
+  const upsertCname = async (host) => {
+    const existingDns = await cfRequest(
+      apiToken,
+      `/zones/${encodeURIComponent(zoneId)}/dns_records?type=CNAME&name=${encodeURIComponent(host)}`
+    );
+    const dnsRecordId = Array.isArray(existingDns) && existingDns[0]?.id ? existingDns[0].id : '';
+    const dnsPayload = {
+      type: 'CNAME',
+      name: host,
+      content: `${tunnelId}.cfargotunnel.com`,
+      proxied: true,
+    };
+    if (dnsRecordId) {
+      await cfRequest(
+        apiToken,
+        `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(dnsRecordId)}`,
+        'PUT',
+        dnsPayload
+      );
+    } else {
+      await cfRequest(
+        apiToken,
+        `/zones/${encodeURIComponent(zoneId)}/dns_records`,
+        'POST',
+        dnsPayload
+      );
+    }
   };
-  if (dnsRecordId) {
-    await cfRequest(
-      apiToken,
-      `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(dnsRecordId)}`,
-      'PUT',
-      dnsPayload
-    );
-  } else {
-    await cfRequest(
-      apiToken,
-      `/zones/${encodeURIComponent(zoneId)}/dns_records`,
-      'POST',
-      dnsPayload
-    );
-  }
+  await upsertCname(hostname);
+  await upsertCname(previewHostname);
 
   // 4. Fetch Tunnel token
   const tunnelToken = await cfRequest(
@@ -409,7 +415,7 @@ export async function provisionCloudflareTunnel(env, slug) {
     throw new Error('Failed to fetch Cloudflare Tunnel token.');
   }
 
-  return { tunnelId, tunnelName, hostname, tunnelToken, existed };
+  return { tunnelId, tunnelName, hostname, previewHostname, tunnelToken, existed };
 }
 
 const PROJECT_CREATE_MUTATION = `
@@ -567,6 +573,7 @@ export async function provisionRailwayWorker(env, {
     CF_TUNNEL_TOKEN: tunnelToken,
   };
   if (env.ORG_NAME) variables.ORG_NAME = String(env.ORG_NAME).trim();
+  if (env.CF_DOMAIN) variables.CF_DOMAIN = String(env.CF_DOMAIN).trim().replace(/^\*\./, '');
   if (env.GCP_PROJECT_ID) variables.GCP_PROJECT_ID = String(env.GCP_PROJECT_ID).trim();
   if (env.CHAUF_RUNTIME_REPO) variables.CHAUF_RUNTIME_REPO = String(env.CHAUF_RUNTIME_REPO).trim();
   if (env.CHAUF_DOCS_REPO) variables.CHAUF_DOCS_REPO = String(env.CHAUF_DOCS_REPO).trim();

@@ -356,6 +356,27 @@ export async function probeWorker(tunnel, env) {
   const terminal = orchData?.terminal || null;
   const claudeSettings = orchData?.claudeSettings || null;
   const workerFlavor = (orchData?.workerFlavor || terminal?.workerFlavor) === 'bare' ? 'bare' : 'corhub';
+  const previewBase = domain ? `https://${tunnel.slug}-preview.${domain}` : '';
+  const rawPreview = orchData?.preview || null;
+  const previewFiles = Array.isArray(rawPreview?.files)
+    ? rawPreview.files.map((f) => ({
+        name: f.name || f.relPath || '',
+        relPath: f.relPath || f.name || '',
+        ext: f.ext || '',
+        isDir: Boolean(f.isDir),
+        size: Number(f.size || 0),
+        updatedAt: f.updatedAt || '',
+        url: previewBase && f.urlPath ? `${previewBase}${f.urlPath}` : '',
+      }))
+    : [];
+  const preview = previewBase
+    ? {
+        url: previewBase,
+        galleryUrl: `${previewBase}/__files/`,
+        livePort: Number.isInteger(rawPreview?.livePort) ? rawPreview.livePort : null,
+        files: previewFiles,
+      }
+    : null;
 
   return {
     slug: tunnel.slug,
@@ -374,6 +395,7 @@ export async function probeWorker(tunnel, env) {
     operatorFeedback,
     billing,
     terminal,
+    preview,
     claudeSettings,
     policy,
     rationing,
@@ -384,6 +406,7 @@ export async function probeWorker(tunnel, env) {
       terminal: `${workerBase}/terminal`,
       control: `${workerBase}/control`,
       githubAuth: `${workerBase}/github-auth`,
+      ...(previewBase ? { preview: previewBase, previewGallery: `${previewBase}/__files/` } : {}),
       ...(docsBase ? {
         docs: docsBase,
         handoff: `${docsBlobBase}/HANDOFF.md`,
@@ -700,6 +723,7 @@ export async function handleProvisionWorker(request, env) {
     }
 
     const workerBase = `https://${slug}.${domain}`;
+    const previewBase = `https://${slug}-preview.${domain}`;
     return jsonResponse({
       ok: true,
       slug,
@@ -709,12 +733,14 @@ export async function handleProvisionWorker(request, env) {
         terminal: `${workerBase}/terminal`,
         control: `${workerBase}/control`,
         githubAuth: `${workerBase}/github-auth`,
+        preview: previewBase,
         railway: railway.projectUrl,
       },
       tunnel: {
         id: tunnel.tunnelId,
         name: tunnel.tunnelName,
         hostname: tunnel.hostname,
+        previewHostname: tunnel.previewHostname,
         existed: tunnel.existed,
       },
       railway: {
@@ -1381,7 +1407,7 @@ function renderDashboardHtml(env) {
     }
     .ob-json a { color: #58a6ff; text-decoration: underline; }
     .docs-links { display: inline-flex; gap: 5px; flex-wrap: wrap; align-items: center; justify-content: center; font-size: 11px; color: #8b949e; }
-    .docs-links a.doc-md-link {
+    .docs-links a.doc-md-link, .docs-links a.preview-chip {
       color: #79c0ff;
       text-decoration: none;
       padding: 2px 7px;
@@ -1390,7 +1416,7 @@ function renderDashboardHtml(env) {
       border: 1px solid #21262d;
       transition: border-color 0.12s ease, background 0.12s ease;
     }
-    .docs-links a.doc-md-link:hover {
+    .docs-links a.doc-md-link:hover, .docs-links a.preview-chip:hover {
       border-color: #58a6ff;
       background: #1f6feb22;
       color: #a5d6ff;
@@ -1723,7 +1749,7 @@ function renderDashboardHtml(env) {
         <li><span class="help-key">Status</span><span><strong>Barge status</strong> (click Paused to resume Chauffeur), live <strong>State</strong> (Shell Idle / Get On Road / Working / Idle), Claude <strong>CC Mode</strong> (Manual / Auto / Accept Edits / Plan / Bypass), and <strong>Billing</strong> mode.</span></li>
         <li><span class="help-key">Conversation</span><span>Side-by-side <strong>Chauffeur</strong> vs <strong>Claude Code</strong> liveness, context window fill &amp; turns (use <code>/autocompact 400k</code> in Terminal for ongoing token efficiency), and recent back-and-forth ticker.</span></li>
         <li><span class="help-key">Work</span><span>Click <strong>+ Work</strong> to queue a Dispatch work item for this worker; the box beside it displays up to 5 active/queued work items (click to open the full Orderbook).</span></li>
-        <li><span class="help-key">Controls / Docs</span><span><strong>Hand the Wheel</strong> (1-line copy for an active <code>cc-chauf</code> chat), <strong>Terminal</strong> (auto-launches Claude when idle), <strong>Control</strong>, <strong>Priority (P0–P3)</strong>, <strong>Pause Chauffeur</strong> (when active), plus <strong>Docs</strong> &amp; quick links (<code>HANDOFF</code> / <code>northstar</code> / <code>PLAYBOOK_local</code>).</span></li>
+        <li><span class="help-key">Controls / Docs</span><span><strong>Hand the Wheel</strong> (1-line copy for an active <code>cc-chauf</code> chat), <strong>Terminal</strong> (auto-launches Claude when idle), <strong>Control</strong>, <strong>Priority (P0–P3)</strong>, <strong>Pause Chauffeur</strong> (when active), <strong>Docs</strong> &amp; quick links (hover to preview, click to edit), plus <strong>🌐 Preview</strong> links whenever files exist in <code>/workspace/preview/</code> or a live dev server is running.</span></li>
         <li><span class="help-key">Session (Bottom)</span><span>Click <strong>▶ Session: &lt;id&gt;</strong> at the bottom of the card to open Terminal and resume that persisted Claude Code session directly.</span></li>
       </ul>
     </div>
@@ -2403,6 +2429,34 @@ function renderDashboardHtml(env) {
         }
         if (!w.fullStatusAvailable) docsRowParts.push('<span class="pill">Tunnel: ' + esc(w.tunnelStatus) + '</span>');
 
+        // Operator Review Preview row (auto-appears when /workspace/preview/ has files or a live dev server is listening)
+        const pv = w.preview || null;
+        const pvFiles = Array.isArray(pv?.files) ? pv.files : [];
+        const pvLivePort = pv && Number.isInteger(pv.livePort) ? pv.livePort : null;
+        const previewRowParts = [];
+        if (pv && (pvLivePort || pvFiles.length > 0)) {
+          previewRowParts.push(
+            '<a class="btn" href="' + esc(pv.galleryUrl || pv.url) + '" target="_blank" rel="noopener noreferrer" data-tip="Open isolated private preview gallery for /workspace/preview/ on ' + esc(w.slug) + ' (' + esc(pv.url) + ').">🌐 Preview</a>'
+          );
+          if (pvLivePort) {
+            previewRowParts.push(
+              '<a class="badge ok" href="' + esc(pv.url) + '" target="_blank" rel="noopener noreferrer" data-tip="Live dev server running on 127.0.0.1:' + pvLivePort + ' — opens at root of ' + esc(pv.url) + ' behind Cloudflare Access.">🚀 Live App (:' + pvLivePort + ')</a>'
+            );
+          }
+          if (pvFiles.length > 0) {
+            const shown = pvFiles.slice(0, 6);
+            const extra = pvFiles.length - shown.length;
+            previewRowParts.push(
+              '<span class="docs-links">' +
+                shown.map((f) => (
+                  '<a class="preview-chip" href="' + esc(f.url) + '" target="_blank" rel="noopener noreferrer" data-tip="Open /workspace/preview/' + esc(f.relPath) + ' on private preview domain">' + esc(f.name) + '</a>'
+                )).join('') +
+                (extra > 0 ? '<a class="preview-chip" href="' + esc(pv.galleryUrl || pv.url) + '" target="_blank" rel="noopener noreferrer" data-tip="View all ' + pvFiles.length + ' preview files in gallery">+' + extra + ' more</a>' : '') +
+              '</span>'
+            );
+          }
+        }
+
         const sessionFooterHtml = w.lastSessionId
           ? '<div class="session-footer">' +
               '<a class="session-resume-btn" href="' + esc(w.urls.terminal + '?resume=' + encodeURIComponent(w.lastSessionId)) + '" target="_blank" rel="noopener noreferrer" data-tip="Click to open Terminal and resume Claude Code session ' + esc(w.lastSessionId) + ' (or attach if already running).">▶ Session: ' + esc(w.lastSessionId.slice(0, 12)) + '</a>' +
@@ -2518,6 +2572,7 @@ function renderDashboardHtml(env) {
               '</div>' +
               (quickToggle ? '<div class="actions">' + quickToggle + '</div>' : '') +
               (docsRowParts.length ? '<div class="meta">' + docsRowParts.join('') + '</div>' : '') +
+              (previewRowParts.length ? '<div class="meta">' + previewRowParts.join('') + '</div>' : '') +
             '</div>' +
             sessionFooterHtml +
           '</section>'

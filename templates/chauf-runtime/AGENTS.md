@@ -92,6 +92,7 @@ The human Operator can grab the wheel directly in CC at any moment (via web term
   - `workers/<slug>/notes/**` (and other working notes under `workers/<slug>/`)
 - **Do not touch CC's nexus directly:** Never write into `/workspace/corhub/nexus/` on a Railway worker — CC (AIR) is the single writer for `nexus-<project>`.
 - **No secrets or binaries in git:** Never write tokens, API keys, passwords, cookies, or large binaries into `<org>/chauf-docs`. Keep heavy artifacts on the worker's `/workspace/.chauf-artifacts/` and summarize or link them instead.
+- **Operator Visual Review (`/workspace/preview/` & live dev servers):** Every worker exposes a dedicated private preview origin at `https://<slug>-preview.<domain>` behind Cloudflare Access (zero public ports). Whenever you want the Operator to visually review an HTML report, mockup, diagram, screenshot, PDF, or running web app, ask CC naturally (in Operator persona) to save it into `/workspace/preview/` or start a local dev server on port `3000`, `5173`, `4321`, or `8000` — links automatically appear on the worker's Dispatch card, and you can include the preview URL in `request-feedback.sh`, Dispatch progress updates, and `HANDOFF.md`.
 
 ---
 

@@ -70,6 +70,7 @@ bash -n \
 
 echo "4. Checking Node.js syntax on orchestration-control.mjs, gateway.mjs, claude-hook.mjs, fleet-dashboard/worker.mjs, and gsm-fetch.mjs..."
 node --check templates/railway-worker/orchestration-control.mjs
+node --check templates/railway-worker/preview-server.mjs
 node --check templates/railway-worker/gateway.mjs
 node --check templates/railway-worker/claude-hook.mjs
 node --check templates/railway-worker/claude-statusline.mjs
@@ -2568,6 +2569,8 @@ try {
   assert.equal(provData.slug, 'alpha-site');
   assert.equal(provData.workerFlavor, 'bare');
   assert.equal(provData.urls.terminal, 'https://alpha-site.mytunnels.fyi/terminal');
+  assert.equal(provData.urls.preview, 'https://alpha-site-preview.mytunnels.fyi');
+  assert.equal(provData.tunnel.previewHostname, 'alpha-site-preview.mytunnels.fyi');
   assert.equal(provData.railway.projectId, 'proj-alpha');
   assert.equal(provData.railway.deploymentId, 'dep-alpha-1');
   assert.equal(updatedImage, 'ghcr.io/2ndcortex-labs/cc-railway-worker:latest');
@@ -2577,6 +2580,7 @@ try {
   assert.equal(createdVars.CF_TUNNEL_TOKEN, 'mock-cf-tunnel-token-alpha');
   assert.equal(createdVars.PROJECT_SLUG, 'alpha-site');
   assert.equal(createdVars.WORKER_FLAVOR, 'bare');
+  assert.equal(createdVars.CF_DOMAIN, 'mytunnels.fyi');
   assert.ok(provData.initialOrder && provData.initialOrder.title === 'Stand up Alpha Site');
   assert.equal(provData.initialOrder.priority, 1);
 
@@ -2607,6 +2611,108 @@ try {
   globalThis.fetch = origFetch;
   resetRailwayUsageCache();
   resetDocsCache();
+}
+NODE_EOF
+
+echo "25. Testing dedicated Operator Review Preview Server (static /workspace/preview/, symlink/traversal guard, & live dev-server proxy)..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-test-'));
+const previewDir = path.join(tmpDir, 'preview');
+const outsideFile = path.join(tmpDir, 'secret.txt');
+fs.mkdirSync(path.join(previewDir, 'demo-app'), { recursive: true });
+fs.writeFileSync(path.join(previewDir, 'report.html'), '<h1>Q4 Report</h1>');
+fs.writeFileSync(path.join(previewDir, 'notes.md'), '# Review Notes\nHello');
+fs.writeFileSync(path.join(previewDir, 'demo-app', 'index.html'), '<div>Demo App</div>');
+fs.writeFileSync(outsideFile, 'TOP_SECRET');
+fs.symlinkSync(outsideFile, path.join(previewDir, 'escape.txt'));
+
+process.env.PROJECT_SLUG = 'demo-preview';
+process.env.PREVIEW_DIR = previewDir;
+
+const { createPreviewServer, getPreviewSummary, resetPreviewPortCache } = await import('./templates/railway-worker/preview-server.mjs');
+const pvServer = createPreviewServer({
+  isAuthorized: (req) => Boolean(req.headers['cf-access-jwt-assertion'] || req.headers['authorization'] === 'Bearer test-pv'),
+});
+await new Promise((r) => pvServer.listen(0, '127.0.0.1', r));
+const pvBase = `http://127.0.0.1:${pvServer.address().port}`;
+
+// Spin up a mock local dev server on an ephemeral port and expose via PREVIEW_APP_PORT
+const mockDev = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`LIVE_DEV_OK:${req.url}`);
+});
+await new Promise((r) => mockDev.listen(0, '127.0.0.1', r));
+const devPort = mockDev.address().port;
+
+try {
+  // 1. Health endpoint works without auth; gallery requires auth (401)
+  const hRes = await fetch(`${pvBase}/__preview/health`);
+  assert.equal(hRes.status, 200);
+  const hData = await hRes.json();
+  assert.equal(hData.ok, true);
+  assert.equal(hData.service, 'cc-preview');
+
+  const unauthRes = await fetch(`${pvBase}/__files/`);
+  assert.equal(unauthRes.status, 401);
+
+  const authHeaders = { 'Cf-Access-Jwt-Assertion': 'fake-jwt' };
+
+  // 2. Gallery lists saved files & folder index
+  const galRes = await fetch(`${pvBase}/__files/`, { headers: authHeaders });
+  assert.equal(galRes.status, 200);
+  const galHtml = await galRes.text();
+  assert.ok(galHtml.includes('report.html'));
+  assert.ok(galHtml.includes('demo-app/'));
+
+  // 3. Serves HTML, subfolder index.html, and rendered Markdown
+  const repRes = await fetch(`${pvBase}/__files/report.html`, { headers: authHeaders });
+  assert.equal(repRes.status, 200);
+  assert.ok(repRes.headers.get('content-type').includes('text/html'));
+  assert.equal(await repRes.text(), '<h1>Q4 Report</h1>');
+
+  const subRes = await fetch(`${pvBase}/__files/demo-app/`, { headers: authHeaders });
+  assert.equal(subRes.status, 200);
+  assert.equal(await subRes.text(), '<div>Demo App</div>');
+
+  const mdRawRes = await fetch(`${pvBase}/__files/notes.md?raw=1`, { headers: authHeaders });
+  assert.equal(mdRawRes.status, 200);
+  assert.ok((await mdRawRes.text()).includes('# Review Notes'));
+
+  // 4. Blocks path traversal AND symlink escape outside PREVIEW_DIR
+  const travRes = await fetch(`${pvBase}/__files/%2e%2e/secret.txt`, { headers: authHeaders });
+  assert.equal(travRes.status, 404);
+  const symRes = await fetch(`${pvBase}/__files/escape.txt`, { headers: authHeaders });
+  assert.equal(symRes.status, 404);
+
+  // 5. Detects active live dev server and proxies root / while keeping /__files/ accessible!
+  process.env.PREVIEW_APP_PORT = String(devPort);
+  resetPreviewPortCache();
+  const sum = await getPreviewSummary({ forceFresh: true });
+  assert.equal(sum.livePort, devPort);
+  assert.ok(sum.files.some((f) => f.name === 'report.html'));
+
+  const liveRes = await fetch(`${pvBase}/hello?x=1`, { headers: authHeaders });
+  assert.equal(liveRes.status, 200);
+  assert.equal(await liveRes.text(), 'LIVE_DEV_OK:/hello?x=1');
+
+  const stillFilesRes = await fetch(`${pvBase}/__files/report.html`, { headers: authHeaders });
+  assert.equal(stillFilesRes.status, 200);
+  assert.equal(await stillFilesRes.text(), '<h1>Q4 Report</h1>');
+
+  console.log('Operator Review Preview Server tests passed!');
+} finally {
+  delete process.env.PREVIEW_APP_PORT;
+  delete process.env.PREVIEW_DIR;
+  resetPreviewPortCache();
+  await new Promise((r) => pvServer.close(r));
+  await new Promise((r) => mockDev.close(r));
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 NODE_EOF
 

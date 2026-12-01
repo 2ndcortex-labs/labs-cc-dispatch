@@ -2,6 +2,11 @@
 set -euo pipefail
 
 export WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"
+export PREVIEW_DIR="${PREVIEW_DIR:-${WORKSPACE_DIR}/preview}"
+if [ -n "${PROJECT_SLUG:-}" ] && [ -n "${CF_DOMAIN:-}" ] && [ -z "${PREVIEW_URL:-}" ]; then
+  CLEAN_CF_DOMAIN="$(printf '%s' "${CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's/^\*\.//')"
+  export PREVIEW_URL="https://${PROJECT_SLUG}-preview.${CLEAN_CF_DOMAIN}"
+fi
 export TMUX_SESSION="${TMUX_SESSION:-claude-work}"
 export WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-corhub}" | tr '[:upper:]' '[:lower:]')"
 if [ "${WORKER_FLAVOR}" != "bare" ]; then
@@ -12,7 +17,7 @@ export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${WORKSPACE_DIR}/.config}"
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-${XDG_CONFIG_HOME}/git/config}"
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-${XDG_CONFIG_HOME}/claude}"
 
-mkdir -p "${WORKSPACE_DIR}" "${XDG_CONFIG_HOME}/git" "${CLAUDE_CONFIG_DIR}"
+mkdir -p "${WORKSPACE_DIR}" "${PREVIEW_DIR}" "${XDG_CONFIG_HOME}/git" "${CLAUDE_CONFIG_DIR}"
 chmod 700 "${XDG_CONFIG_HOME}" "${CLAUDE_CONFIG_DIR}"
 [ -f "${GIT_CONFIG_GLOBAL}" ] || : > "${GIT_CONFIG_GLOBAL}"
 
@@ -215,11 +220,27 @@ NODE_EOF
     fi
   fi
 
-  # Install user-level Chauffeur barge/resume slash-command skills in ${CLAUDE_CONFIG_DIR}/skills/
+  # Install user-level Chauffeur barge/resume & /preview slash-command skills in ${CLAUDE_CONFIG_DIR}/skills/
   # (strictly outside /workspace/corhub/ so corhub's git worktree stays clean).
   # Cleanly remove any legacy cc-orchestration-{barge,resume} skill folders on persistent volumes.
   rm -rf "${config_dir}/skills/cc-orchestration-barge" "${config_dir}/skills/cc-orchestration-resume"
-  mkdir -p "${config_dir}/skills/cc-chauf-barge" "${config_dir}/skills/cc-chauf-resume"
+  mkdir -p "${config_dir}/skills/cc-chauf-barge" "${config_dir}/skills/cc-chauf-resume" "${config_dir}/skills/preview"
+
+  cat << 'SKILL_EOF' > "${config_dir}/skills/preview/SKILL.md"
+---
+name: preview
+description: Publish an HTML page, report, mockup, diagram, screenshot, PDF, or live dev server to this worker's private Operator Review preview URL.
+---
+
+This worker has a private, tunnel-protected Operator Review preview surface:
+- **Static Review Drop Folder:** `/workspace/preview/` (persisted across restarts). Save standalone HTML pages, interactive reports, mockups, SVGs, screenshots, PDFs, or static site folders (`<name>/index.html`) here. They appear automatically as clickable links on the dashboard card and in the preview gallery (`/__files/`).
+- **Live Dev Server Auto-Proxy:** Start any local web app on `127.0.0.1` port `3000`, `5173`, `4321`, `8000`, `4000`, or `8088` (Vite, Next.js, Astro, FastAPI, etc.). It is automatically proxied (HTTP + WebSocket HMR) at the root of the preview URL (`$PREVIEW_URL` when set) and linked on the dashboard card.
+
+When the user asks for a preview or visual review:
+1. For reports, mockups, diagrams, screenshots, or static pages: write clean, self-contained files into `/workspace/preview/` (use descriptive filenames like `architecture-review.html` or `landing-mockup/index.html`).
+2. For interactive web apps: run the dev server bound to `127.0.0.1` on port `3000` or `5173` (backgrounded cleanly so it stays up).
+3. Reply with the exact file path in `/workspace/preview/` (or local port) and the `$PREVIEW_URL` link if set.
+SKILL_EOF
 
   cat << 'SKILL_EOF' > "${config_dir}/skills/cc-chauf-barge/SKILL.md"
 ---
@@ -248,7 +269,38 @@ The UserPromptSubmit hook has ALREADY cleared the Chauffeur suspension lock (`or
 SKILL_EOF
 }
 
+configure_preview_guidance() {
+  local config_dir="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
+  local preview_dir="${PREVIEW_DIR:-${WORKSPACE_DIR:-/workspace}/preview}"
+  mkdir -p "${config_dir}" "${preview_dir}"
+  node - "${config_dir}/CLAUDE.md" "${preview_dir}" "${PREVIEW_URL:-}" << 'PREVIEW_NODE_EOF'
+  const fs = require('node:fs');
+  const [claudeMdPath, previewDir, previewUrl] = process.argv.slice(2);
+  const startMarker = '<!-- CC-PREVIEW:START -->';
+  const endMarker = '<!-- CC-PREVIEW:END -->';
+  const urlNote = previewUrl ? ` (\`${previewUrl}\`)` : '';
+  const block = [
+    startMarker,
+    '## Operator Review & Web Preview',
+    `- **Saved web docs & visual artifacts:** Save HTML reports, mockups, diagrams, screenshots, PDFs, or static bundles to \`${previewDir}/\` — they persist across restarts and automatically appear as private review links on the dashboard${urlNote}.`,
+    `- **Live web apps:** Start any dev server on \`127.0.0.1\` port \`3000\`, \`5173\`, \`4321\`, or \`8000\` — it is automatically proxied privately${urlNote} with live reload.`,
+    endMarker,
+  ].join('\n');
+
+  let existing = '';
+  if (fs.existsSync(claudeMdPath)) {
+    try { existing = fs.readFileSync(claudeMdPath, 'utf8'); } catch { existing = ''; }
+  }
+  const re = new RegExp(`${startMarker}[\\s\\S]*?${endMarker}`, 'm');
+  const next = re.test(existing)
+    ? existing.replace(re, block)
+    : (existing.trim() ? `${existing.trimEnd()}\n\n${block}\n` : `${block}\n`);
+  fs.writeFileSync(claudeMdPath, next, { mode: 0o600 });
+PREVIEW_NODE_EOF
+}
+
 configure_claude_hooks
+configure_preview_guidance
 
 if [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; then
   echo "[entrypoint] Claude billing mode: gateway/OpenRouter (${ANTHROPIC_BASE_URL}; Remote Control disabled; consumer OAuth parked)."
