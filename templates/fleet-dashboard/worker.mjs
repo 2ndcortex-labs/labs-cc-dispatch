@@ -1448,6 +1448,15 @@ function renderDashboardHtml(env) {
     .nw-status.ok { display: block; background: #23863626; border: 1px solid #2ea043; color: #7ee787; }
     .nw-status.err { display: block; background: #da363326; border: 1px solid #f85149; color: #ff7b72; }
     .nw-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .nw-help-panel {
+      display: none;
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 9px;
+      padding: 11px 13px;
+    }
+    .nw-help-panel.open { display: block; }
+    .nw-help-btn.active { border-color: #58a6ff; background: #1f6feb33; color: #79c0ff; }
   </style>
 </head>
 <body>
@@ -1490,7 +1499,20 @@ function renderDashboardHtml(env) {
     <div class="modal">
       <div class="modal-head">
         <h2>🚀 Provision New Railway Worker</h2>
-        <button type="button" data-close-modal="new-worker-modal">✕</button>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button id="nw-help-btn" type="button" class="help-circle nw-help-btn" data-tip="Show field guide &amp; post-provisioning checklist" aria-label="Provision Worker Help">?</button>
+          <button type="button" data-close-modal="new-worker-modal">✕</button>
+        </div>
+      </div>
+      <div id="nw-help-panel" class="nw-help-panel">
+        <ul class="help-list">
+          <li><span class="help-key">Worker Slug</span><span>Lowercase letters, digits, and hyphens (e.g. <code>client-alpha</code>). Creates Railway project <code>rw-&lt;slug&gt;</code>, a persistent <code>/workspace</code> volume, and Cloudflare Tunnel <code>https://&lt;slug&gt;.${escapeHtml(domain)}</code>.</span></li>
+          <li><span class="help-key">Worker Type</span><span><strong>Corhub</strong> installs the Roadwork framework in <code>/workspace/corhub/nexus</code>. <strong>Bare</strong> starts with an empty <code>/workspace</code> (plain Claude Code + persistent <code>/workspace/.config</code> for OAuth &amp; GitHub).</span></li>
+          <li><span class="help-key">Billing Mode</span><span><strong>Claude Sub</strong> persists interactive OAuth on <code>/workspace</code> (Remote Control ready). <strong>Anthropic API</strong> or <strong>OpenRouter</strong> sends the API key straight to Railway encrypted env vars (never stored in D1; parks OAuth).</span></li>
+          <li><span class="help-key">Initial Work</span><span>Optional first task queued straight into the Dispatch Orderbook so it appears in the worker card's <strong>WORK</strong> section immediately.</span></li>
+          <li><span class="help-key">Image (Adv.)</span><span>Pre-built GHCR worker image (defaults to <code>${escapeHtml(defaultWorkerImage(env))}</code>). Make sure the GHCR package is published &amp; Public (or <code>GHCR_TOKEN</code> is synced).</span></li>
+          <li><span class="help-key">Next Steps</span><span>Wait ~30–60s for Railway to boot → click <strong>Connect GitHub</strong> (<code>/github-auth</code>) → click <strong>Open Terminal</strong> to sign in (if Claude Sub) &amp; start rolling.</span></li>
+        </ul>
       </div>
       <form id="new-worker-form" style="display:flex;flex-direction:column;gap:12px">
         <div class="form-grid">
@@ -1730,6 +1752,8 @@ function renderDashboardHtml(env) {
     const nwImageEl = document.getElementById('nw-image');
     const nwStatusEl = document.getElementById('nw-status');
     const nwSubmitBtn = document.getElementById('nw-submit-btn');
+    const nwHelpBtn = document.getElementById('nw-help-btn');
+    const nwHelpPanel = document.getElementById('nw-help-panel');
     const docPreviewModal = document.getElementById('doc-preview-modal');
     const docPreviewBox = document.getElementById('doc-preview-box');
     const docPreviewTitle = document.getElementById('doc-preview-title');
@@ -2890,9 +2914,17 @@ function renderDashboardHtml(env) {
     if (nwFlavorEl) nwFlavorEl.addEventListener('change', updateNewWorkerPreview);
     if (nwBillingEl) nwBillingEl.addEventListener('change', syncNewWorkerBilling);
     if (nwImageEl) nwImageEl.addEventListener('input', () => { nwImageEl.dataset.userEdited = '1'; });
+    if (nwHelpBtn && nwHelpPanel) {
+      nwHelpBtn.addEventListener('click', () => {
+        const isOpen = nwHelpPanel.classList.toggle('open');
+        nwHelpBtn.classList.toggle('active', isOpen);
+      });
+    }
     if (openNewWorkerBtn && newWorkerModal) {
       openNewWorkerBtn.addEventListener('click', () => {
         if (nwStatusEl) { nwStatusEl.className = 'nw-status'; nwStatusEl.innerHTML = ''; }
+        if (nwHelpPanel) nwHelpPanel.classList.remove('open');
+        if (nwHelpBtn) nwHelpBtn.classList.remove('active');
         syncNewWorkerBilling();
         updateNewWorkerPreview();
         newWorkerModal.classList.add('open');
