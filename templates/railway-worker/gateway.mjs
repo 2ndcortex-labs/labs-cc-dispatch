@@ -2046,7 +2046,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       const tipRect = tipBoxEl.getBoundingClientRect();
       let left = rect.left + (rect.width / 2) - (tipRect.width / 2);
       left = Math.max(8, Math.min(left, window.innerWidth - tipRect.width - 8));
-      const top = Math.min(rect.bottom + 6, window.innerHeight - tipRect.height - 8);
+      const top = Math.min(Math.max(rect.bottom + 64, 100), window.innerHeight - tipRect.height - 8);
       tipBoxEl.style.left = Math.round(left) + 'px';
       tipBoxEl.style.top = Math.round(top) + 'px';
     }
