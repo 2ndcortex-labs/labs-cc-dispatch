@@ -6,6 +6,7 @@
 #
 # Usage:
 #   ./scripts/org-setup-gsm.sh [org-name] [gcp-project-id]
+#   ./scripts/org-setup-gsm.sh --org <org-name> --set-admin-key <KEY_NAME>
 set -euo pipefail
 
 export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:${PATH}"
@@ -106,8 +107,43 @@ echo "========================================================================"
 echo " CC Orchestrator — Organization Google Secret Manager Setup Wizard"
 echo "========================================================================"
 
-ORG="${1:-}"
-GCP_PROJECT="${2:-}"
+ORG=""
+GCP_PROJECT=""
+SET_ADMIN_KEY=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --org)
+      ORG="${2:?Missing value for --org}"
+      shift 2
+      ;;
+    --gcp-project)
+      GCP_PROJECT="${2:?Missing value for --gcp-project}"
+      shift 2
+      ;;
+    --set-admin-key)
+      SET_ADMIN_KEY="${2:?Missing value for --set-admin-key}"
+      shift 2
+      ;;
+    -h|--help)
+      echo "Usage:"
+      echo "  ./scripts/org-setup-gsm.sh [org-name] [gcp-project-id]"
+      echo "  ./scripts/org-setup-gsm.sh --org <org-name> --set-admin-key <KEY_NAME>"
+      exit 0
+      ;;
+    *)
+      if [ -z "${ORG}" ]; then
+        ORG="$1"
+      elif [ -z "${GCP_PROJECT}" ]; then
+        GCP_PROJECT="$1"
+      else
+        echo "ERROR: Unexpected argument: $1" >&2
+        exit 2
+      fi
+      shift
+      ;;
+  esac
+done
 
 if [ -z "${ORG}" ]; then
   ORG="$(prompt_plain "Organization short name (lowercase, e.g. 2ndcortex or acme)")"
@@ -115,6 +151,47 @@ fi
 validate_org_name "${ORG}"
 # gcloud configuration names must start with a lowercase letter [a-z]
 GCLOUD_CFG="cce-${ORG}"
+
+if [ -n "${SET_ADMIN_KEY}" ]; then
+  case "${SET_ADMIN_KEY}" in
+    ''|[0-9]*|*[!A-Z0-9_]*)
+      echo "ERROR: Key name must be uppercase letters, numbers, and underscores (got: '${SET_ADMIN_KEY}')" >&2
+      exit 2
+      ;;
+  esac
+  if [ -z "${GCP_PROJECT}" ]; then
+    GCP_PROJECT="$(gcloud config get-value project --configuration="${GCLOUD_CFG}" 2>/dev/null | tr -d '\r\n ' || true)"
+    [ "${GCP_PROJECT}" = "(unset)" ] && GCP_PROJECT=""
+  fi
+  if [ -z "${GCP_PROJECT}" ]; then
+    echo "ERROR: Could not resolve GCP project for gcloud config '${GCLOUD_CFG}'. Pass --gcp-project <id>." >&2
+    exit 1
+  fi
+  echo "Updating single key '${SET_ADMIN_KEY}' in 'cce-orchestrator-admin' (org: ${ORG}, project: ${GCP_PROJECT})..."
+  NEW_VAL="$(prompt_secret "${SET_ADMIN_KEY}")"
+  EXISTING_ADMIN="$(gcloud secrets versions access latest --secret="cce-orchestrator-admin" --project="${GCP_PROJECT}" --configuration="${GCLOUD_CFG}" 2>/dev/null || true)"
+  MERGED_ADMIN="$(EXISTING_ADMIN="${EXISTING_ADMIN}" KEY_NAME="${SET_ADMIN_KEY}" NEW_VAL="${NEW_VAL}" node - << 'NODE_EOF'
+const existing = String(process.env.EXISTING_ADMIN || '').replace(/\r\n?/g, '\n');
+const key = String(process.env.KEY_NAME || '');
+const val = String(process.env.NEW_VAL || '');
+const lines = existing ? existing.split('\n').filter((l) => l.trim() !== '') : [];
+let replaced = false;
+const next = lines.map((line) => {
+  if (line.startsWith(key + '=')) {
+    replaced = true;
+    return `${key}=${val}`;
+  }
+  return line;
+});
+if (!replaced) next.push(`${key}=${val}`);
+process.stdout.write(next.join('\n'));
+NODE_EOF
+  )"
+  upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-admin" "${MERGED_ADMIN}"
+  unset NEW_VAL EXISTING_ADMIN MERGED_ADMIN
+  echo "Done! Re-run './scripts/deploy-fleet-dashboard.sh --org ${ORG}' if this secret should be synced to CC Dispatch."
+  exit 0
+fi
 
 echo ""
 echo "--- Step 1: Isolated gcloud configuration ('${GCLOUD_CFG}') & Google Sign-In ---"
@@ -209,6 +286,8 @@ case "${DO_ADMIN}" in
     CLAUDE_TOK="$(prompt_secret "SCL_CLAUDE_CODE_OAUTH_TOKEN (optional headless fallback from 'claude setup-token')" "1")"
     ANTHROPIC_KEY="$(prompt_secret "SCL_ANTHROPIC_API_KEY (optional direct Anthropic API key for pay-as-you-go workers)" "1")"
     OPENROUTER_KEY="$(prompt_secret "SCL_OPENROUTER_API_KEY (optional OpenRouter key for pay-as-you-go / multi-model workers)" "1")"
+    echo "  (Optional — Fine-Grained GitHub PAT scoped ONLY to chauf-docs with 'Contents: Read-only' so CC Dispatch lists all worker .md files & enables hover previews)"
+    CHAUF_DOCS_RO_TOK="$(prompt_secret "SCL_CHAUF_DOCS_RO_TOKEN (optional read-only GitHub PAT for chauf-docs)" "1")"
 
     ADMIN_PAYLOAD="$(printf 'SCL_RAILWAY_API_TOKEN=%s\nSCL_CF_API_TOKEN=%s\nSCL_CF_ACCOUNT_ID=%s\nSCL_CF_ZONE_ID=%s\nSCL_MCP_BASE_SECRET=%s' \
       "${RAILWAY_TOK}" "${CF_API_TOK}" "${CF_ACCT_ID}" "${CF_ZONE_ID}" "${MCP_BASE}")"
@@ -221,8 +300,11 @@ case "${DO_ADMIN}" in
     if [ -n "${OPENROUTER_KEY}" ]; then
       ADMIN_PAYLOAD="$(printf '%s\nSCL_OPENROUTER_API_KEY=%s' "${ADMIN_PAYLOAD}" "${OPENROUTER_KEY}")"
     fi
+    if [ -n "${CHAUF_DOCS_RO_TOK}" ]; then
+      ADMIN_PAYLOAD="$(printf '%s\nSCL_CHAUF_DOCS_RO_TOKEN=%s' "${ADMIN_PAYLOAD}" "${CHAUF_DOCS_RO_TOK}")"
+    fi
     upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-admin" "${ADMIN_PAYLOAD}"
-    unset RAILWAY_TOK CF_API_TOK CF_ACCT_ID CF_ZONE_ID MCP_BASE CLAUDE_TOK ANTHROPIC_KEY OPENROUTER_KEY ADMIN_PAYLOAD
+    unset RAILWAY_TOK CF_API_TOK CF_ACCT_ID CF_ZONE_ID MCP_BASE CLAUDE_TOK ANTHROPIC_KEY OPENROUTER_KEY CHAUF_DOCS_RO_TOK ADMIN_PAYLOAD
     ;;
 esac
 

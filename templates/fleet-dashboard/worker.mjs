@@ -3114,8 +3114,27 @@ function renderDashboardHtml(env) {
       }
     }
 
+    function openGitHubDocPopup(e, href) {
+      if (!href || href === '#' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      const w = Math.min(1120, Math.max(760, Math.round(window.screen.availWidth * 0.78)));
+      const h = Math.min(840, Math.max(600, Math.round(window.screen.availHeight * 0.82)));
+      const left = Math.max(0, Math.round((window.screen.availWidth - w) / 2));
+      const top = Math.max(0, Math.round((window.screen.availHeight - h) / 2));
+      const win = window.open(href, 'cc_gh_doc', 'popup=yes,width=' + w + ',height=' + h + ',left=' + left + ',top=' + top);
+      if (win) {
+        try { win.opener = null; win.focus(); } catch {}
+        e.preventDefault();
+      }
+    }
+
     if (docPinBtn) {
       docPinBtn.addEventListener('click', () => setDocPin(!docPreviewPinned));
+    }
+    if (docViewGh) {
+      docViewGh.addEventListener('click', (e) => openGitHubDocPopup(e, docViewGh.href));
+    }
+    if (docEditGh) {
+      docEditGh.addEventListener('click', (e) => openGitHubDocPopup(e, docEditGh.href));
     }
     if (docPreviewModal) {
       docPreviewModal.addEventListener('click', (e) => {
@@ -3154,6 +3173,7 @@ function renderDashboardHtml(env) {
       const link = e.target && e.target.closest ? e.target.closest('a.doc-md-link') : null;
       if (link) {
         if (docHoverTimer) { clearTimeout(docHoverTimer); docHoverTimer = null; }
+        openGitHubDocPopup(e, link.href);
       }
     });
     document.addEventListener('keydown', (e) => {
