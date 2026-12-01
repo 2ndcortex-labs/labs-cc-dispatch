@@ -684,8 +684,10 @@ function renderDashboardHtml(env) {
       padding: 16px 18px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 11px;
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+      overflow: hidden;
+      min-width: 0;
     }
     .card.state-attention { border-top-color: #e3b341; box-shadow: 0 0 0 1px #d2992255, 0 8px 24px rgba(210, 153, 34, 0.14); }
     .card.state-working { border-top-color: #3fb950; box-shadow: 0 0 0 1px #2ea04344, 0 8px 24px rgba(46, 160, 67, 0.12); }
@@ -693,8 +695,10 @@ function renderDashboardHtml(env) {
     .card.state-idle { border-top-color: #58a6ff; }
     .card.state-offline { opacity: 0.68; border-top-color: #484f58; }
 
-    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .worker-name { font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+    .worker-name { font-size: 17px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex-shrink: 0; }
+    .card-head-right { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+    .gh-badge { max-width: 175px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; }
 
     /* Dual Split Panel (Left = Orchestrator, Right = Claude Code) */
     .split {
@@ -1450,31 +1454,57 @@ function renderDashboardHtml(env) {
       const term = w.terminal || {};
       const paneStatus = term.paneStatus || '';
       const bil = w.billing || { mode: 'interactive', credentialsPresent: false };
-      if (!w.online) return { cls: 'muted', text: '○ Mode: Offline', tip: 'Worker tunnel is offline.' };
+      if (!w.online) return { cls: 'muted', text: '○ State: Offline', tip: 'Worker tunnel is offline.' };
       if (paneStatus === 'shell_idle') {
         if (bil.mode === 'interactive' && bil.credentialsPresent === false) {
-          return { cls: 'warn', text: '⚠ Mode: Login Needed', tip: 'Tmux shell is idle and interactive claude sub is not signed in yet. Open Terminal to log in.' };
+          return { cls: 'warn', text: '⚠ State: Login Needed', tip: 'Tmux shell is idle and interactive claude sub is not signed in yet. Open Terminal to log in.' };
         }
-        return { cls: 'muted', text: '○ Mode: Shell Idle', tip: 'Tmux is at an idle bash shell (Claude not running yet). Opening Terminal auto-launches cc-launch.' };
+        return { cls: 'muted', text: '○ State: Shell Idle', tip: 'Tmux is at an idle bash shell (Claude not running yet). Opening Terminal auto-launches cc-launch.' };
       }
       if (paneStatus === 'busy') {
-        return { cls: 'warn', text: '⚙ Mode: Running ' + (term.foregroundCommand || 'cmd'), tip: 'A non-Claude foreground command is running in tmux.' };
+        return { cls: 'warn', text: '⚙ State: Running ' + (term.foregroundCommand || 'cmd'), tip: 'A non-Claude foreground command is running in tmux.' };
       }
       if (paneStatus === 'claude_running') {
         if (w.claudeActivity === 'working') {
-          return { cls: 'ok', text: '● Mode: Working', tip: 'Claude Code is actively running a turn.' };
+          return { cls: 'ok', text: '● State: Working', tip: 'Claude Code is actively running a turn.' };
         }
         if (term.nexusInitialized === false) {
-          return { cls: 'warn', text: '🛣️ Mode: Get On Road', tip: 'Claude is idle and worker init is not complete yet (corhub/nexus is empty). Open Terminal and click Get On Road.' };
+          return { cls: 'warn', text: '🛣️ State: Get On Road', tip: 'Claude is idle and worker init is not complete yet (corhub/nexus is empty). Open Terminal and click Get On Road.' };
         }
         if (term.needsResumeChecks) {
-          return { cls: 'warn', text: '🔄 Mode: Get Back On Road', tip: 'Session resumed after restart — corhub expects launch checks L1–L8 before continuing.' };
+          return { cls: 'warn', text: '🔄 State: Get Back On Road', tip: 'Session resumed after restart — corhub expects launch checks L1–L8 before continuing.' };
         }
-        return { cls: 'blue', text: '● Mode: Ready (Idle)', tip: 'Claude Code is running, initialized, and ready for the next instruction.' };
+        return { cls: 'blue', text: '● State: Ready (Idle)', tip: 'Claude Code is running, initialized, and ready for the next instruction.' };
       }
-      if (w.claudeActivity === 'working') return { cls: 'ok', text: '● Mode: Working', tip: 'Claude Code is actively running a turn.' };
-      if (w.claudeActivity === 'idle') return { cls: 'blue', text: '● Mode: Ready (Idle)', tip: 'Claude Code is idle and ready.' };
-      return { cls: 'muted', text: '○ Mode: ' + (w.claudeActivity || 'Standing By'), tip: 'Live worker session state.' };
+      if (w.claudeActivity === 'working') return { cls: 'ok', text: '● State: Working', tip: 'Claude Code is actively running a turn.' };
+      if (w.claudeActivity === 'idle') return { cls: 'blue', text: '● State: Ready (Idle)', tip: 'Claude Code is idle and ready.' };
+      return { cls: 'muted', text: '○ State: ' + (w.claudeActivity || 'Standing By'), tip: 'Live worker session state.' };
+    }
+
+    function getClaudePermissionModeBadge(w) {
+      const cc = (w.telemetry && w.telemetry.claude) || {};
+      const cs = w.claudeSettings || {};
+      const raw = String(cc.permissionMode || cs.permissionMode || '').trim();
+      const key = raw.toLowerCase();
+      if (key === 'auto') {
+        return { cls: 'ok', text: '⚡ CC Mode: Auto', tip: 'Claude Code permission mode: auto (classifier vets routine actions automatically).' };
+      }
+      if (key === 'acceptedits') {
+        return { cls: 'blue', text: '✏️ CC Mode: Accept Edits', tip: 'Claude Code permission mode: acceptEdits (auto-approves file edits; prompts for other commands).' };
+      }
+      if (key === 'plan') {
+        return { cls: 'purple', text: '📋 CC Mode: Plan', tip: 'Claude Code permission mode: plan (read-only analysis until you approve a plan).' };
+      }
+      if (key === 'dontask') {
+        return { cls: 'muted', text: "🚫 CC Mode: Don't Ask", tip: 'Claude Code permission mode: dontAsk (auto-denies tools that would require prompting).' };
+      }
+      if (key === 'bypasspermissions') {
+        return { cls: 'warn', text: '⚠️ CC Mode: Bypass', tip: 'Claude Code permission mode: bypassPermissions (runs tools without prompting inside isolated container).' };
+      }
+      if (key === 'default' || key === 'manual') {
+        return { cls: 'muted', text: '🔐 CC Mode: Manual', tip: 'Claude Code permission mode: default / manual (asks before running edits or commands).' };
+      }
+      return { cls: 'muted', text: '🔐 CC Mode: Manual (default)', tip: 'Claude Code permission mode (updates live on every hook turn; switch with Shift+Tab inside Terminal).' };
     }
 
     function renderWorkers(data) {
@@ -1573,17 +1603,18 @@ function renderDashboardHtml(env) {
           : '';
 
         const ghBadgeHtml = w.githubConnected === true
-          ? '<a class="badge ok" href="' + esc(w.urls.githubAuth) + '" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo access active (' + esc(w.githubAccount || 'connected') + '). Click to manage at /github-auth.">GH ✓' + (w.githubAccount ? ' ' + esc(w.githubAccount) : '') + '</a>'
+          ? '<a class="badge ok gh-badge" href="' + esc(w.urls.githubAuth) + '" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo access active (' + esc(w.githubAccount || 'connected') + '). Click to manage at /github-auth.">GH ✓' + (w.githubAccount ? ' ' + esc(w.githubAccount) : '') + '</a>'
           : (w.githubConnected === false
-              ? '<a class="badge warn" href="' + esc(w.urls.githubAuth) + '" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo token not connected yet. Click to connect at /github-auth.">GH ⚠</a>'
+              ? '<a class="badge warn gh-badge" href="' + esc(w.urls.githubAuth) + '" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo token not connected yet. Click to connect at /github-auth.">GH ⚠</a>'
               : '');
 
         const statusBadgeHtml = st.clickableResume
           ? '<button type="button" class="badge ' + st.badgeCls + ' badge-btn" data-toggle="resume" data-slug="' + esc(w.slug) + '" data-tip="Chauffeur is paused — click here to resume Chauffeur driving (same as /cc-chauf-resume).">' + esc(st.badgeText) + '</button>'
           : '<span class="badge ' + st.badgeCls + '" data-tip="Current barge & Chauffeur status for ' + esc(w.slug) + '.">' + esc(st.badgeText) + '</span>';
 
-        // Prominent Mode + Billing strip right below card header
+        // Row 2: Barge status + Road/Session State + Claude Permission Mode + Billing (wraps cleanly inside card!)
         const modeInfo = getWorkerModeBadge(w);
+        const ccPermInfo = getClaudePermissionModeBadge(w);
         const costStr = (bil.sessionCostUsd !== null && bil.sessionCostUsd !== undefined && Number.isFinite(Number(bil.sessionCostUsd)))
           ? ' · $' + Number(bil.sessionCostUsd).toFixed(2)
           : '';
@@ -1599,7 +1630,9 @@ function renderDashboardHtml(env) {
         }
         const modeStripHtml =
           '<div class="mode-strip">' +
+            statusBadgeHtml +
             '<span class="badge ' + esc(modeInfo.cls) + '" data-tip="' + esc(modeInfo.tip) + '">' + esc(modeInfo.text) + '</span>' +
+            (w.fullStatusAvailable ? '<span class="badge ' + esc(ccPermInfo.cls) + '" data-tip="' + esc(ccPermInfo.tip) + '">' + esc(ccPermInfo.text) + '</span>' : '') +
             billingBadgeHtml +
           '</div>';
 
@@ -1677,13 +1710,8 @@ function renderDashboardHtml(env) {
           ? '<div class="ticker">' + (tickerRows || '<div class="tick-empty">No recent back-and-forth turns yet</div>') + '</div>'
           : '';
 
-        // Secondary pills (Chauffeur identity + Session + Tunnel + quick docs jump)
+        // Secondary pills (Session + Tunnel + quick docs jump)
         const metaPills = [];
-        const chaufIdentity = orch.name || ob.latestProgress?.author || ob.activeOrder?.claimed_by || '';
-        if (chaufIdentity) {
-          const isCodexId = /codex/i.test(chaufIdentity);
-          metaPills.push('<span class="pill" data-tip="Active or most recent Chauffeur shift identity.">' + (isCodexId ? '⚡ ' : '🚘 ') + esc(chaufIdentity) + '</span>');
-        }
         if (w.lastSessionId) metaPills.push('<span class="pill" data-tip="Persisted Claude Code session ID (auto-resumed via cc-launch).">Session: ' + esc(w.lastSessionId.slice(0, 12)) + '</span>');
         if (!w.fullStatusAvailable) metaPills.push('<span class="pill">Tunnel: ' + esc(w.tunnelStatus) + '</span>');
         if (w.urls?.handoff) {
@@ -1732,8 +1760,8 @@ function renderDashboardHtml(env) {
         return (
           '<section class="card ' + st.cardCls + '">' +
             '<div class="card-head">' +
-              '<div class="worker-name"><span class="dot ' + st.dotCls + '"></span>' + esc(w.slug) + ghBadgeHtml + prioSelectHtml + '</div>' +
-              statusBadgeHtml +
+              '<div class="worker-name"><span class="dot ' + st.dotCls + '"></span>' + esc(w.slug) + '</div>' +
+              '<div class="card-head-right">' + ghBadgeHtml + prioSelectHtml + '</div>' +
             '</div>' +
             modeStripHtml +
             (w.fullStatusAvailable

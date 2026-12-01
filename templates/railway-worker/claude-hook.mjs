@@ -209,16 +209,22 @@ export function processHookPayload(payload, options = {}) {
   const prev = readRawClaudeState(stateFile);
   const event = payload?.hook_event_name || '';
   const nowIso = new Date().toISOString();
+  const hookPermissionMode = typeof payload?.permission_mode === 'string' ? payload.permission_mode.trim() : '';
 
   // Lightweight PreToolUse: record active tool for dashboard liveness WITHOUT bumping seq
   if (event === 'PreToolUse') {
     const tName = String(payload?.tool_name || '').trim();
-    if (tName) {
-      const target = summarizeToolTarget(tName, payload?.tool_input);
+    if (tName || hookPermissionMode) {
+      const target = tName ? summarizeToolTarget(tName, payload?.tool_input) : '';
       updateTelemetry((t) => {
-        t.claude.currentTool = tName;
-        t.claude.currentToolTarget = target;
-        t.claude.currentToolAt = nowIso;
+        if (tName) {
+          t.claude.currentTool = tName;
+          t.claude.currentToolTarget = target;
+          t.claude.currentToolAt = nowIso;
+        }
+        if (hookPermissionMode) {
+          t.claude.permissionMode = hookPermissionMode;
+        }
         return t;
       }, telemetryFile);
     }
@@ -310,6 +316,9 @@ export function processHookPayload(payload, options = {}) {
         t.claude.currentTool = '';
         t.claude.currentToolTarget = '';
         t.claude.currentToolAt = '';
+        if (hookPermissionMode) {
+          t.claude.permissionMode = hookPermissionMode;
+        }
         const snippet = redactSnippet(promptText, 96);
         if (snippet) {
           t.recentMessages.push({ sender: promptSender, text: snippet, ts: nowIso });
@@ -334,11 +343,17 @@ export function processHookPayload(payload, options = {}) {
         t.claude.currentToolTarget = '';
         t.claude.currentToolAt = '';
         t.claude.effort = effort;
+        if (hookPermissionMode) {
+          t.claude.permissionMode = hookPermissionMode;
+        }
         if (transcriptInfo.model) {
           t.claude.model = transcriptInfo.model;
         }
-        const ctxLimit = estimateContextLimit(t.claude.model);
-        t.claude.contextLimit = ctxLimit;
+        const estLimit = estimateContextLimit(t.claude.model);
+        if (!Number.isFinite(Number(t.claude.contextLimit)) || Number(t.claude.contextLimit) < estLimit) {
+          t.claude.contextLimit = estLimit;
+        }
+        const ctxLimit = Number(t.claude.contextLimit) || estLimit;
         let turnTotal = 0;
         if (transcriptInfo.usage) {
           t.claude.lastTurnTokens = transcriptInfo.usage;

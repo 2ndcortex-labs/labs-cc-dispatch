@@ -40,6 +40,8 @@ export function processStatusLinePayload(payload, telemetryFile = getTelemetryFi
 
   const modelName = String(payload?.model?.display_name || payload?.model?.id || '').trim();
   const ctxPct = toFinitePct(payload?.context_window?.used_percentage);
+  const rawCtxSize = Number(payload?.context_window?.context_window_size || 0);
+  const ctxWindowSize = Number.isFinite(rawCtxSize) && rawCtxSize >= 32000 ? Math.round(rawCtxSize) : null;
   const fivePct = toFinitePct(payload?.rate_limits?.five_hour?.used_percentage);
   const fiveReset = normalizeResetIso(payload?.rate_limits?.five_hour?.resets_at);
   const sevenPct = toFinitePct(payload?.rate_limits?.seven_day?.used_percentage);
@@ -57,6 +59,9 @@ export function processStatusLinePayload(payload, telemetryFile = getTelemetryFi
     }
     if (ctxPct !== null) {
       t.claude.contextPct = Math.round(ctxPct);
+    }
+    if (ctxWindowSize !== null) {
+      t.claude.contextLimit = ctxWindowSize;
     }
     if (sessionCostUsd !== null) {
       t.claude.sessionCostUsd = sessionCostUsd;

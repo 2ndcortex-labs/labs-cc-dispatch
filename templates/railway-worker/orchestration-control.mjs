@@ -216,6 +216,7 @@ function emptyTelemetry() {
     claude: {
       model: '',
       effort: '',
+      permissionMode: '',
       lastReplyAt: '',
       lastTurnStartedAt: '',
       currentTool: '',

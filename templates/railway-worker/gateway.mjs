@@ -1269,10 +1269,14 @@ export function readClaudeSettings() {
     : false;
   const autoCompactPct = Number(envObj.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE || process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE || 0) || null;
   const autoCompactWindow = Number(parsed.autoCompactWindow || 0) || null;
+  const permissionMode = typeof parsed?.permissions?.defaultMode === 'string'
+    ? parsed.permissions.defaultMode.trim()
+    : '';
 
   return {
     model,
     effort,
+    permissionMode,
     promptSuggestionEnabled,
     autoCompactPct,
     autoCompactWindow,
