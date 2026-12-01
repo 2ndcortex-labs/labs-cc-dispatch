@@ -1929,13 +1929,13 @@ function renderTerminalWrapperPage(initialLaunch = null) {
   <header id="bar">
     <div class="group">
       <span class="slug"><span id="state-dot" class="dot"></span><span id="slug-label">${escapeHtml(slug)}</span></span>
+      <a id="gh-pill" class="pill hidden" href="/github-auth" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo access status. Click to open /github-auth."></a>
       <button id="state-pill" class="pill" type="button" style="cursor:default;font-family:inherit;" data-tip="Live tmux pane & Claude Code activity (auto-refreshes every 5s).">Connecting…</button>
       <span id="billing-pill" class="pill hidden" data-tip="Active Claude billing mode for this worker."></span>
       <button id="model-effort-btn" class="pill pill-btn" type="button" data-tip="Active Claude model & thinking effort. Click to switch model or effort level live (and save to settings.json).">⚙ Model · default ▾</button>
       <button id="ctx-pill" class="pill pill-btn hidden" type="button" data-tip="Context window fill (amber ≥70%, red ≥85%). Click to run /compact or to compact and set ongoing context efficiency run /autocompact XXXk on the command line (suggest /autocompact 400k).">Ctx 0% ▾</button>
       <span id="quota-pill" class="pill hidden" data-tip="Rolling 5-hour and 7-day claude.ai subscription quota usage (shown only in claude sub mode)."></span>
       <span id="tool-pill" class="pill hidden" data-tip="Tool Claude Code is currently executing."></span>
-      <a id="gh-pill" class="pill hidden" href="/github-auth" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo access status. Click to open /github-auth."></a>
       <span id="notice-pill" class="pill blue${initialNotice ? '' : ' hidden'}">${escapeHtml(initialNotice)}</span>
     </div>
     <div class="group">
@@ -1944,8 +1944,8 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <button id="prompt-primary-btn" class="btn primary hidden" type="button" data-tip="Context-aware 1-click prompt for idle Claude Code."></button>
       <button id="prompts-menu-btn" class="btn hidden" type="button" data-tip="Context-aware 1-click quick prompts to send when Claude Code is idle.">⚡ ▾</button>
       <button id="sugg-btn" class="btn subtle" type="button" data-tip="Claude's greyed-out next-prompt suggestions are OFF by default to save tokens. Click to turn ON (costs extra background tokens on every turn).">💡 Sugg: Off</button>
-      <button id="pickup-btn" class="btn hidden" type="button" data-tip="Copies &quot;Take the wheel on ${escapeHtml(slug)}.&quot; for an existing cc-chauf chat (Antigravity/Codex). Need the full prompt for a new machine or blank chat? Click ? on the far right.">🛞 Hand the Wheel</button>
-      <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0" data-tip="Pause Chauffeur automation so you can steer manually (same as /cc-chauf-barge).">⏸ Pause</button>
+      <button id="pickup-btn" class="btn hidden" type="button" data-tip="Copies &quot;Take the wheel on ${escapeHtml(slug)}.&quot; for an existing cc-chauf chat (make sure you've run 'Get On Road' if worker init isn't complete yet). Need the full prompt for a new machine or blank chat? Click ? on the far right.">🛞 Hand the Wheel</button>
+      <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0" data-tip="Pause Chauffeur automation so you can steer manually (same as /cc-chauf-barge). Click '⏸ Chauffeur Paused' on the left to resume; use 'Get On Road' if worker init is not complete.">⏸ Pause</button>
       <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer" data-tip="Open this worker's /control page.">Control</a>
       <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer" data-tip="Open the fleet-wide CC Dispatch dashboard.">Dispatch</a>
       <a class="btn subtle" href="/terminal/?raw=1" data-tip="Escape hatch (/terminal/?raw=1): opens plain ttyd with no status bar and no auto-launch.">Raw</a>
@@ -2037,13 +2037,13 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <div class="help-sec">
         <h3>Left — Live Status Indicators</h3>
         <ul class="help-list">
+          <li><span class="help-key">GH ✓ / GH ⚠</span><span>Whether this worker has a verified GitHub token connected. Click to manage tokens at <code>/github-auth</code>.</span></li>
           <li><span class="help-key">State Pill</span><span>Shows live tmux &amp; Claude state: <strong>Working</strong>, <strong>Claude Idle</strong>, <strong>Chauffeur Paused</strong> (click directly to resume!), <strong>Needs Input</strong>, <strong>Shell Idle</strong>, or a running foreground command.</span></li>
           <li><span class="help-key">🔑 Billing (claude sub)</span><span><strong>Billing mode:</strong> interactive claude.ai Pro/Max <strong>subscription</strong> (OAuth persisted on <code>/workspace</code>; enables Claude Remote Control).</span></li>
           <li><span class="help-key">💳 API / 🔀 OpenRouter</span><span><strong>Billing mode:</strong> pay-as-you-go API key or OpenRouter gateway billing with live session spend (<code>$x.xx</code>). Consumer OAuth is automatically parked so it can never fall back silently.</span></li>
           <li><span class="help-key">⚙ Model · effort ▾</span><span>Shows active Claude model &amp; thinking effort. <strong>Click to switch</strong> model or effort live (applies via <code>/model</code> &amp; <code>/effort</code> when idle and persists to <code>settings.json</code>).</span></li>
           <li><span class="help-key">Ctx % ▾</span><span>Context window fill (amber ≥70%, red ≥85%). <strong>Click</strong> to run <code>/compact</code> or <code>/autocompact 400k</code>, or run <code>/autocompact XXXk</code> on the command line to set ongoing context efficiency and save tokens.</span></li>
           <li><span class="help-key">5h % · 7d %</span><span>Rolling 5-hour and 7-day subscription quota usage (shown only in <code>claude sub</code> mode).</span></li>
-          <li><span class="help-key">GH ✓ / GH ⚠</span><span>Whether this worker has a verified GitHub token connected. Click to manage tokens at <code>/github-auth</code>.</span></li>
         </ul>
       </div>
       <div class="help-sec">
@@ -2054,8 +2054,8 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           <li><span class="help-key">🛣️ Get On Road / 🔄 Get Back On Road</span><span>Road-readiness button (shown only when Claude is idle): <strong>Get On Road</strong> when worker init is not complete yet (fresh <code>corhub/nexus</code>), <strong>Get Back On Road</strong> right after a restart/resume to re-run <code>corhub</code> L1–L8 launch checks, and hidden once rolling.</span></li>
           <li><span class="help-key">⚡ ▾</span><span>Quick-prompts menu (status update, checkpoint/handoff summary, or launch checks) when Claude is idle.</span></li>
           <li><span class="help-key">💡 Sugg: Off / On</span><span>Toggles Claude Code's greyed-out next-prompt suggestions in <code>settings.json</code>. <strong>Off by default</strong> — turning it on costs extra background tokens on every turn.</span></li>
-          <li><span class="help-key">🛞 Hand the Wheel</span><span>Copies <code>Take the wheel on ${escapeHtml(slug)}.</code> for an existing <code>cc-chauf</code> chat (Antigravity or Codex). For a fresh machine or blank chat, copy the <strong>Full Prompt</strong> box at the top of this guide.</span></li>
-          <li><span class="help-key">⏸ Pause / ▶ Resume</span><span>Suspends or resumes Chauffeur automation (same as typing <code>/cc-chauf-barge</code> or <code>/cc-chauf-resume</code> in Claude). Sending any manual message also auto-pauses Chauffeur until resumed.</span></li>
+          <li><span class="help-key">🛞 Hand the Wheel</span><span>Copies <code>Take the wheel on ${escapeHtml(slug)}.</code> for an existing <code>cc-chauf</code> chat (run <strong>Get On Road</strong> first if worker init isn't complete). For a fresh machine or blank chat, copy the <strong>Full Prompt</strong> box at the top of this guide.</span></li>
+          <li><span class="help-key">⏸ Pause</span><span>Suspends Chauffeur automation so you can steer manually (same as <code>/cc-chauf-barge</code>). Once paused, click the purple <strong>⏸ Chauffeur Paused</strong> pill on the left (or send <code>/cc-chauf-resume</code>) to resume.</span></li>
           <li><span class="help-key">Control / Dispatch</span><span>Quick links to this worker's <code>/control</code> page and the fleet-wide Dispatch dashboard.</span></li>
           <li><span class="help-key">Raw</span><span>Escape hatch (<code>/terminal/?raw=1</code>): opens plain <code>ttyd</code> with no status bar and no auto-launch.</span></li>
           <li><span class="help-key">▴ / ?</span><span>Collapse the bar into a corner pill, or open this live guide.</span></li>
@@ -2375,7 +2375,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       statePillEl.style.cursor = paused ? 'pointer' : 'default';
       statePillEl.dataset.paused = paused ? '1' : '0';
       statePillEl.dataset.tip = paused
-        ? 'Chauffeur is paused — click here to resume Chauffeur driving (same as ▶ Resume or /cc-chauf-resume).'
+        ? "Chauffeur is paused — click here to resume Chauffeur driving (same as /cc-chauf-resume). Use 'Get On Road' if worker init is not complete yet."
         : 'Live tmux pane & Claude Code activity (auto-refreshes every 5s).';
       statePillEl.textContent = label;
 
@@ -2521,13 +2521,11 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         pickupBtn.classList.add('hidden');
       }
 
-      // 10. Chauffeur Pause / Resume toggle
+      // 10. Chauffeur Pause button (hidden when paused — click '⏸ Chauffeur Paused' pill on the left to resume)
       toggleChaufBtn.dataset.paused = paused ? '1' : '0';
-      toggleChaufBtn.className = paused ? 'btn resume' : 'btn pause';
-      toggleChaufBtn.textContent = paused ? '▶ Resume' : '⏸ Pause';
-      toggleChaufBtn.dataset.tip = paused
-        ? 'Resume Chauffeur driving (same as /cc-chauf-resume).'
-        : 'Pause Chauffeur automation so you can steer manually (same as /cc-chauf-barge).';
+      toggleChaufBtn.className = paused ? 'btn pause hidden' : 'btn pause';
+      toggleChaufBtn.textContent = '⏸ Pause';
+      toggleChaufBtn.dataset.tip = "Pause Chauffeur automation so you can steer manually (same as /cc-chauf-barge). Click '⏸ Chauffeur Paused' on the left to resume; use 'Get On Road' if worker init is not complete.";
 
       // 11. Operator feedback strip (only if Chauffeur is waiting on human input)
       if (feedback.waiting) {
