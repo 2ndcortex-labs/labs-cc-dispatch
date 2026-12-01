@@ -181,6 +181,11 @@ if (isApiBilled || process.env.CLAUDE_CODE_OAUTH_TOKEN) {
   cfg.remoteControlAtStartup = true;
 }
 
+// Default promptSuggestionEnabled to false (saves background tokens; toggleable from the /terminal bar)
+if (typeof cfg.promptSuggestionEnabled !== 'boolean') {
+  cfg.promptSuggestionEnabled = false;
+}
+
 fs.writeFileSync(settingsFile, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
 NODE_EOF
 

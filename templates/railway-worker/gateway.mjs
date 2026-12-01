@@ -18,6 +18,7 @@ import {
   submitOperatorFeedback,
   summarizeTelemetry,
   updateTelemetry,
+  writeAtomicJson,
   writeRationPolicy,
 } from './orchestration-control.mjs';
 
@@ -1219,6 +1220,248 @@ function handleTerminalLaunch(req, res) {
   });
 }
 
+const VALID_CLAUDE_EFFORTS = new Set(['default', 'low', 'medium', 'high', 'max']);
+
+function getClaudeSettingsPath() {
+  const configDir = process.env.CLAUDE_CONFIG_DIR
+    || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'claude');
+  return path.join(configDir, 'settings.json');
+}
+
+export function readClaudeSettings() {
+  const settingsPath = getClaudeSettingsPath();
+  let parsed = {};
+  try {
+    if (fs.existsSync(settingsPath)) {
+      const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      if (raw && typeof raw === 'object') parsed = raw;
+    }
+  } catch {
+    parsed = {};
+  }
+  const envObj = parsed.env && typeof parsed.env === 'object' ? parsed.env : {};
+  const effort = (
+    (typeof process.env.CLAUDE_CODE_EFFORT_LEVEL === 'string' && process.env.CLAUDE_CODE_EFFORT_LEVEL.trim())
+    || (typeof parsed.effortLevel === 'string' && parsed.effortLevel.trim())
+    || (typeof parsed.thinkingEffort === 'string' && parsed.thinkingEffort.trim())
+    || 'default'
+  );
+  const model = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+  const promptSuggestionEnabled = typeof parsed.promptSuggestionEnabled === 'boolean'
+    ? parsed.promptSuggestionEnabled
+    : false;
+  const autoCompactPct = Number(envObj.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE || process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE || 0) || null;
+  const autoCompactWindow = Number(parsed.autoCompactWindow || 0) || null;
+
+  return {
+    model,
+    effort,
+    promptSuggestionEnabled,
+    autoCompactPct,
+    autoCompactWindow,
+  };
+}
+
+function sendTmuxLiteralLine(targetPane, line) {
+  const tmuxBin = process.env.TMUX_BIN || 'tmux';
+  const sendText = spawnSync(tmuxBin, ['send-keys', '-t', targetPane, '-l', line], { encoding: 'utf8', timeout: 2000 });
+  if (sendText.error || sendText.status !== 0) return false;
+  const sendEnter = spawnSync(tmuxBin, ['send-keys', '-t', targetPane, 'Enter'], { encoding: 'utf8', timeout: 2000 });
+  return !sendEnter.error && sendEnter.status === 0;
+}
+
+function handleTerminalPrompt(req, res) {
+  if (!isValidToken(req) && (req.headers['x-requested-with'] || '').toLowerCase() !== 'fetch') {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Missing X-Requested-With: fetch header' }));
+  }
+
+  readJsonBody(req, res, 16384, (parsed) => {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const rawPrompt = typeof parsed.prompt === 'string' ? parsed.prompt : '';
+    const prompt = rawPrompt.replace(/[\r\n]+/g, ' ').trim();
+    if (!prompt || prompt.length > 4000) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: 'prompt is required (max 4000 chars)' }));
+    }
+
+    const pane = inspectTerminalPane();
+    const st = readClaudeState();
+    const activity = st.claudeActivity || st.state || 'unknown';
+    if (!pane.ok || pane.paneStatus !== 'claude_running') {
+      res.writeHead(409, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({
+        ok: false,
+        error: `Claude Code is not currently running on '${slug}' (pane: ${pane.paneStatus}).`,
+        terminal: pane,
+      }));
+    }
+    if (activity === 'working') {
+      res.writeHead(409, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({
+        ok: false,
+        error: `Claude Code is currently working on '${slug}'. Wait for the turn to finish before sending a quick prompt.`,
+        terminal: pane,
+      }));
+    }
+
+    const preserveChauffeur = parsed.preserveChauffeur !== false;
+    if (preserveChauffeur) {
+      registerAgPromptTicket(prompt);
+    }
+
+    const targetPane = pane.paneId || pane.session;
+    if (!sendTmuxLiteralLine(targetPane, prompt)) {
+      res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: `Failed to send prompt to tmux pane on '${slug}'.` }));
+    }
+
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      ok: true,
+      worker: slug,
+      prompt,
+      preserveChauffeur,
+      message: `Sent prompt to Claude on '${slug}'.`,
+    }));
+  });
+}
+
+function handleTerminalClaudeSettings(req, res) {
+  if (!isValidToken(req) && (req.headers['x-requested-with'] || '').toLowerCase() !== 'fetch') {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Missing X-Requested-With: fetch header' }));
+  }
+
+  readJsonBody(req, res, 8192, (parsed) => {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const settingsPath = getClaudeSettingsPath();
+    let cfg = {};
+    try {
+      if (fs.existsSync(settingsPath)) {
+        const existing = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+        if (existing && typeof existing === 'object') cfg = existing;
+      }
+    } catch {
+      cfg = {};
+    }
+
+    const prevSettings = readClaudeSettings();
+    let modelChanged = false;
+    let nextModelValue = prevSettings.model;
+    if (Object.prototype.hasOwnProperty.call(parsed, 'model')) {
+      const rawModel = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+      if (rawModel && rawModel !== 'default' && !/^[A-Za-z0-9._:/[\]-]{1,120}$/.test(rawModel)) {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: 'Invalid model identifier' }));
+      }
+      nextModelValue = rawModel === 'default' ? '' : rawModel;
+      modelChanged = nextModelValue !== prevSettings.model;
+      if (nextModelValue) {
+        cfg.model = nextModelValue;
+      } else {
+        delete cfg.model;
+      }
+    }
+
+    let effortChanged = false;
+    let nextEffortValue = prevSettings.effort;
+    if (Object.prototype.hasOwnProperty.call(parsed, 'effort')) {
+      const rawEffort = typeof parsed.effort === 'string' ? parsed.effort.trim().toLowerCase() : 'default';
+      const normalized = rawEffort || 'default';
+      if (!VALID_CLAUDE_EFFORTS.has(normalized)) {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: 'Effort must be default, low, medium, high, or max' }));
+      }
+      nextEffortValue = normalized;
+      effortChanged = nextEffortValue !== prevSettings.effort;
+      if (nextEffortValue === 'default') {
+        delete cfg.effortLevel;
+      } else {
+        cfg.effortLevel = nextEffortValue;
+      }
+    }
+
+    let suggChanged = false;
+    if (Object.prototype.hasOwnProperty.call(parsed, 'promptSuggestionEnabled')) {
+      const nextSugg = Boolean(parsed.promptSuggestionEnabled);
+      suggChanged = nextSugg !== prevSettings.promptSuggestionEnabled;
+      cfg.promptSuggestionEnabled = nextSugg;
+    }
+
+    writeAtomicJson(settingsPath, cfg);
+
+    updateTelemetry((t) => {
+      if (Object.prototype.hasOwnProperty.call(parsed, 'effort')) {
+        t.claude.effort = nextEffortValue;
+      }
+      if (Object.prototype.hasOwnProperty.call(parsed, 'model') && nextModelValue) {
+        t.claude.model = nextModelValue;
+      }
+      return t;
+    });
+
+    const pane = inspectTerminalPane();
+    const st = readClaudeState();
+    const activity = st.claudeActivity || st.state || 'unknown';
+    const canApplyLive = parsed.applyLive !== false && pane.ok && pane.paneStatus === 'claude_running' && activity !== 'working';
+    const liveCommands = [];
+
+    if (canApplyLive) {
+      if (modelChanged) {
+        liveCommands.push(`/model ${nextModelValue || 'default'}`);
+      }
+      if (effortChanged && nextEffortValue !== 'default') {
+        liveCommands.push(`/effort ${nextEffortValue}`);
+      }
+    }
+
+    const sendLiveCommands = () => {
+      const targetPane = pane.paneId || pane.session;
+      liveCommands.forEach((cmd, idx) => {
+        const dispatch = () => {
+          registerAgPromptTicket(cmd);
+          sendTmuxLiteralLine(targetPane, cmd);
+        };
+        if (idx === 0) {
+          dispatch();
+        } else {
+          setTimeout(dispatch, idx * 300);
+        }
+      });
+    };
+
+    if (liveCommands.length > 0) {
+      sendLiveCommands();
+    }
+
+    const updated = readClaudeSettings();
+    const msgParts = [];
+    if (liveCommands.length > 0) {
+      msgParts.push(`Applied live (${liveCommands.join(' & ')}) & saved`);
+    } else if (modelChanged || effortChanged) {
+      msgParts.push(pane.paneStatus === 'claude_running' && activity === 'working'
+        ? 'Saved to settings.json (Claude is mid-turn; applies on restart or once idle)'
+        : 'Saved model/effort to settings.json');
+    }
+    if (suggChanged) {
+      msgParts.push(updated.promptSuggestionEnabled
+        ? 'Prompt suggestions ON (costs extra tokens; applies on next launch or via /config)'
+        : 'Prompt suggestions OFF (applies on next launch or via /config)');
+    }
+
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      ok: true,
+      worker: slug,
+      claudeSettings: updated,
+      appliedLive: liveCommands.length > 0,
+      liveCommands,
+      message: msgParts.join(' · ') || 'Settings saved.',
+    }));
+  });
+}
+
 function renderTerminalWrapperPage(initialLaunch = null) {
   const slug = process.env.PROJECT_SLUG || 'claude-worker';
   const initialNotice = initialLaunch?.launched
@@ -1492,32 +1735,198 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       font-size: 11.5px;
       color: #e6edf3;
     }
+    #tip-box {
+      position: fixed;
+      z-index: 60;
+      display: none;
+      max-width: 320px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: #0d1117f5;
+      border: 1px solid #30363d;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+      color: #e6edf3;
+      font-size: 11.5px;
+      line-height: 1.45;
+      pointer-events: none;
+      white-space: normal;
+    }
+    #tip-box.visible { display: block; }
+    .popover {
+      position: fixed;
+      z-index: 45;
+      display: none;
+      width: 280px;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 12px 14px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+      font-size: 12px;
+      color: #e6edf3;
+    }
+    .popover.open { display: block; }
+    .pop-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #f0f6fc;
+      margin: 0 0 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .pop-label {
+      display: block;
+      font-size: 11px;
+      color: #8b949e;
+      margin: 8px 0 4px;
+      font-weight: 600;
+    }
+    .pop-select, .pop-input {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #30363d;
+      background: #0d1117;
+      color: #e6edf3;
+      font-size: 12px;
+    }
+    .pop-input { margin-top: 6px; }
+    .effort-row {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .effort-opt {
+      flex: 1;
+      min-width: 46px;
+      padding: 4px 6px;
+      border-radius: 6px;
+      border: 1px solid #30363d;
+      background: #21262d;
+      color: #c9d1d9;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+    }
+    .effort-opt:hover { background: #30363d; }
+    .effort-opt.active {
+      background: #1f6feb33;
+      border-color: #58a6ff;
+      color: #79c0ff;
+    }
+    .pop-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+      margin-top: 12px;
+    }
+    .pop-note {
+      font-size: 11px;
+      color: #8b949e;
+      margin-top: 8px;
+      line-height: 1.4;
+    }
+    .prompt-item {
+      width: 100%;
+      text-align: left;
+      padding: 7px 9px;
+      border-radius: 6px;
+      border: 1px solid #30363d;
+      background: #21262d;
+      color: #e6edf3;
+      font-size: 11.5px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin-bottom: 6px;
+    }
+    .prompt-item:last-child { margin-bottom: 0; }
+    .prompt-item:hover { background: #30363d; }
+    .prompt-item.highlight { border-color: #2ea043; background: #23863626; }
+    .prompt-item small { color: #8b949e; font-size: 10.5px; }
+    button.pill-btn {
+      cursor: pointer;
+      font-family: inherit;
+    }
+    button.pill-btn:hover { filter: brightness(1.15); }
+    button.btn.sugg-on { background: #d299222e; border-color: #d29922; color: #f2cc60; }
+    button.btn.sugg-on:hover { background: #d2992248; }
   </style>
 </head>
 <body>
   <header id="bar">
     <div class="group">
       <span class="slug"><span id="state-dot" class="dot"></span><span id="slug-label">${escapeHtml(slug)}</span></span>
-      <span id="state-pill" class="pill" title="Live tmux pane & Claude Code activity">Connecting…</span>
-      <span id="billing-pill" class="pill hidden" title="Active Claude billing mode for this worker"></span>
-      <span id="model-pill" class="pill hidden" title="Active Claude model and context window usage"></span>
-      <span id="quota-pill" class="pill hidden" title="Rolling 5-hour and 7-day claude.ai subscription usage"></span>
-      <span id="tool-pill" class="pill hidden" title="Tool Claude Code is currently executing"></span>
-      <a id="gh-pill" class="pill hidden" href="/github-auth" target="_blank" rel="noopener noreferrer"></a>
+      <span id="state-pill" class="pill" data-tip="Live tmux pane & Claude Code activity (auto-refreshes every 5s).">Connecting…</span>
+      <span id="billing-pill" class="pill hidden" data-tip="Active Claude billing mode for this worker."></span>
+      <button id="model-effort-btn" class="pill pill-btn" type="button" data-tip="Active Claude model & thinking effort. Click to switch model or effort level live (and save to settings.json).">⚙ Model · default ▾</button>
+      <span id="ctx-pill" class="pill hidden" data-tip="Context window fill (amber ≥70%, red ≥85%). Tip: set auto-compact earlier — e.g. 400k on a 1M window via CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 or &quot;autoCompactWindow&quot;: 400000 in settings.json — to save tokens and keep replies sharp.">Ctx 0%</span>
+      <span id="quota-pill" class="pill hidden" data-tip="Rolling 5-hour and 7-day claude.ai subscription quota usage (shown only in claude sub mode)."></span>
+      <span id="tool-pill" class="pill hidden" data-tip="Tool Claude Code is currently executing."></span>
+      <a id="gh-pill" class="pill hidden" href="/github-auth" target="_blank" rel="noopener noreferrer" data-tip="GitHub repo access status. Click to open /github-auth."></a>
       <span id="notice-pill" class="pill blue${initialNotice ? '' : ' hidden'}">${escapeHtml(initialNotice)}</span>
     </div>
     <div class="group">
-      <button id="launch-primary-btn" class="btn primary hidden" type="button">▶ Launch Claude</button>
-      <button id="launch-fresh-btn" class="btn hidden" type="button" title="Start a brand-new Claude session (ignores last session)">✨ Fresh</button>
-      <button id="pickup-btn" class="btn hidden" type="button" title="Copy Pick up command for cc-chauf">📋 Pickup</button>
-      <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0">⏸ Pause</button>
-      <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer" title="Open Chauffeur Control page for this worker">Control</a>
-      <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer" title="Open fleet-wide CC Dispatch dashboard">Dispatch</a>
-      <a class="btn subtle" href="/terminal/?raw=1" title="Open raw ttyd without status bar or auto-launch">Raw</a>
-      <button id="collapse-btn" class="btn subtle" type="button" title="Collapse status bar">▴</button>
-      <button id="help-btn" class="btn subtle" type="button" title="Terminal bar help & legend" aria-label="Terminal bar help">?</button>
+      <button id="launch-primary-btn" class="btn primary hidden" type="button" data-tip="Launch or resume Claude Code in the idle tmux shell via cc-launch.">▶ Launch Claude</button>
+      <button id="launch-fresh-btn" class="btn hidden" type="button" data-tip="Start a brand-new Claude Code session via cc-launch --fresh (ignores previous session ID).">✨ Fresh</button>
+      <button id="prompt-primary-btn" class="btn primary hidden" type="button" data-tip="Context-aware 1-click prompt for idle Claude Code."></button>
+      <button id="prompts-menu-btn" class="btn hidden" type="button" data-tip="Context-aware 1-click quick prompts to send when Claude Code is idle.">⚡ ▾</button>
+      <button id="sugg-btn" class="btn subtle" type="button" data-tip="Claude's greyed-out next-prompt suggestions are OFF by default to save tokens. Click to turn ON (costs extra background tokens on every turn).">💡 Sugg: Off</button>
+      <button id="pickup-btn" class="btn hidden" type="button" data-tip="Hand the wheel to a Chauffeur: copies &quot;Pick up ${escapeHtml(slug)}&quot; to paste into Antigravity or Codex (cc-chauf).">📋 Pickup</button>
+      <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0" data-tip="Pause Chauffeur automation so you can steer manually (same as /cc-chauf-barge).">⏸ Pause</button>
+      <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer" data-tip="Open this worker's /control page.">Control</a>
+      <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer" data-tip="Open the fleet-wide CC Dispatch dashboard.">Dispatch</a>
+      <a class="btn subtle" href="/terminal/?raw=1" data-tip="Escape hatch (/terminal/?raw=1): opens plain ttyd with no status bar and no auto-launch.">Raw</a>
+      <button id="collapse-btn" class="btn subtle" type="button" data-tip="Collapse status bar into a corner pill for full-screen terminal space.">▴</button>
+      <button id="help-btn" class="btn subtle" type="button" data-tip="Open the Terminal Bar Guide & legend." aria-label="Terminal bar help">?</button>
     </div>
   </header>
+
+  <div id="tip-box" role="tooltip"></div>
+
+  <div id="me-popover" class="popover" role="dialog" aria-label="Model and Effort Switcher">
+    <div class="pop-title">
+      <span>Model &amp; Effort</span>
+      <button id="me-close-btn" class="btn subtle" type="button" aria-label="Close">✕</button>
+    </div>
+    <label class="pop-label" for="me-model-select">Model</label>
+    <select id="me-model-select" class="pop-select">
+      <option value="default">Default (plan / env default)</option>
+      <option value="sonnet">sonnet</option>
+      <option value="opus">opus</option>
+      <option value="haiku">haiku</option>
+      <option value="opus[1m]">opus[1m] (1M context)</option>
+      <option value="sonnet[1m]">sonnet[1m] (1M context)</option>
+      <option value="__custom__">Custom model ID…</option>
+    </select>
+    <input id="me-model-custom" class="pop-input hidden" type="text" placeholder="e.g. anthropic/claude-sonnet-4.6" autocomplete="off" />
+    <label class="pop-label">Thinking Effort</label>
+    <div id="me-effort-row" class="effort-row">
+      <button type="button" class="effort-opt" data-effort="default">default</button>
+      <button type="button" class="effort-opt" data-effort="low">low</button>
+      <button type="button" class="effort-opt" data-effort="medium">medium</button>
+      <button type="button" class="effort-opt" data-effort="high">high</button>
+      <button type="button" class="effort-opt" data-effort="max">max</button>
+    </div>
+    <div id="me-note" class="pop-note">Saves to settings.json and applies live via <code>/model</code> &amp; <code>/effort</code> when Claude is idle.</div>
+    <div class="pop-actions">
+      <button id="me-cancel-btn" class="btn subtle" type="button">Cancel</button>
+      <button id="me-apply-btn" class="btn primary" type="button">Apply</button>
+    </div>
+  </div>
+
+  <div id="prompts-popover" class="popover" role="dialog" aria-label="Context-Aware Quick Prompts">
+    <div class="pop-title">
+      <span>Quick Prompts</span>
+      <button id="prompts-close-btn" class="btn subtle" type="button" aria-label="Close">✕</button>
+    </div>
+    <div id="prompts-list"></div>
+    <div class="pop-note">Sends only while Claude is idle (preserves Chauffeur active state).</div>
+  </div>
+
   <div id="help-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
     <div id="help-card">
       <div class="help-head">
@@ -1530,7 +1939,8 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           <li><span class="help-key">State Pill</span><span>Shows live tmux &amp; Claude state: <strong>Working</strong>, <strong>Claude Idle</strong>, <strong>Chauffeur Paused</strong>, <strong>Needs Input</strong>, <strong>Shell Idle</strong>, or a running foreground command.</span></li>
           <li><span class="help-key">🔑 Billing (claude sub)</span><span><strong>Billing mode:</strong> interactive claude.ai Pro/Max <strong>subscription</strong> (OAuth persisted on <code>/workspace</code>; enables Claude Remote Control).</span></li>
           <li><span class="help-key">💳 API / 🔀 OpenRouter</span><span><strong>Billing mode:</strong> pay-as-you-go API key or OpenRouter gateway billing with live session spend (<code>$x.xx</code>). Consumer OAuth is automatically parked so it can never fall back silently.</span></li>
-          <li><span class="help-key">Model · Ctx %</span><span>Active Claude model and context-window fill (turns amber at ≥70%, red at ≥85%).</span></li>
+          <li><span class="help-key">⚙ Model · effort ▾</span><span>Shows active Claude model &amp; thinking effort. <strong>Click to switch</strong> model or effort live (applies via <code>/model</code> &amp; <code>/effort</code> when idle and persists to <code>settings.json</code>).</span></li>
+          <li><span class="help-key">Ctx %</span><span>Context window fill (amber ≥70%, red ≥85%). <strong>Token tip:</strong> set auto-compact earlier — e.g. 400k on a 1M window via <code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40</code> or <code>"autoCompactWindow": 400000</code> in <code>settings.json</code> — to save tokens and keep replies sharp.</span></li>
           <li><span class="help-key">5h % · 7d %</span><span>Rolling 5-hour and 7-day subscription quota usage (shown only in <code>claude sub</code> mode).</span></li>
           <li><span class="help-key">GH ✓ / GH ⚠</span><span>Whether this worker has a verified GitHub token connected. Click to manage tokens at <code>/github-auth</code>.</span></li>
         </ul>
@@ -1540,12 +1950,13 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         <ul class="help-list">
           <li><span class="help-key">▶ Launch / Resume</span><span>Appears only when tmux is at an idle bash shell. Runs <code>cc-launch</code> (automatically passes <code>--resume</code> if a prior session exists). Opening <code>/terminal</code> also auto-launches when idle while never interrupting a running session.</span></li>
           <li><span class="help-key">✨ Fresh</span><span>Starts a brand-new Claude session via <code>cc-launch --fresh</code> (ignoring the previous session ID).</span></li>
-          <li><span class="help-key">🔑 Login &amp; Launch</span><span>Shown in <code>claude sub</code> mode when not yet signed in; runs <code>claude auth login &amp;&amp; cc-launch</code>.</span></li>
-          <li><span class="help-key">📋 Pickup</span><span>Shown when Claude is running. Copies <code>Pick up ${escapeHtml(slug)}</code> to paste into Antigravity or Codex (<code>cc-chauf</code>).</span></li>
+          <li><span class="help-key">▶ Launch Checks / 🧹 Compact / ⚡</span><span>Context-aware 1-click prompts (shown only when Claude is idle): offers <strong>Launch Checks</strong> on a brand-new <code>corhub/nexus</code>, <strong>Compact</strong> at ≥75% context, plus quick status/handoff prompts in <strong>⚡</strong>.</span></li>
+          <li><span class="help-key">💡 Sugg: Off / On</span><span>Toggles Claude Code's greyed-out next-prompt suggestions in <code>settings.json</code>. <strong>Off by default</strong> — turning it on costs extra background tokens on every turn.</span></li>
+          <li><span class="help-key">📋 Pickup</span><span><strong>Hand the wheel to a Chauffeur:</strong> copies <code>Pick up ${escapeHtml(slug)}</code>. Paste it into an Antigravity or Codex chat opened on <code>cc-chauf</code> to hydrate docs, claim the top Dispatch order, and drive Claude autonomously.</span></li>
           <li><span class="help-key">⏸ Pause / ▶ Resume</span><span>Suspends or resumes Chauffeur automation (same as typing <code>/cc-chauf-barge</code> or <code>/cc-chauf-resume</code> in Claude). Sending any manual message also auto-pauses Chauffeur until resumed.</span></li>
           <li><span class="help-key">Control / Dispatch</span><span>Quick links to this worker's <code>/control</code> page and the fleet-wide Dispatch dashboard.</span></li>
           <li><span class="help-key">Raw</span><span>Escape hatch (<code>/terminal/?raw=1</code>): opens plain <code>ttyd</code> with no status bar and no auto-launch.</span></li>
-          <li><span class="help-key">▴</span><span>Collapses this bar into a small corner pill for full-screen terminal space.</span></li>
+          <li><span class="help-key">▴ / ?</span><span>Collapse the bar into a corner pill, or open this guide.</span></li>
         </ul>
       </div>
     </div>
@@ -1558,7 +1969,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <button id="feedback-approve-btn" class="btn" type="button">✓ Approve</button>
     </form>
   </div>
-  <button id="expand-pill" type="button" title="Show terminal status bar">▾ ${escapeHtml(slug)}</button>
+  <button id="expand-pill" type="button" data-tip="Show terminal status bar">▾ ${escapeHtml(slug)}</button>
   <iframe id="term-frame" src="/terminal/?embed=1" title="${escapeHtml(slug)} terminal"></iframe>
   <script>
     const SLUG = ${JSON.stringify(slug)};
@@ -1568,17 +1979,22 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     const helpBtn = document.getElementById('help-btn');
     const helpBackdrop = document.getElementById('help-backdrop');
     const helpCloseBtn = document.getElementById('help-close-btn');
+    const tipBoxEl = document.getElementById('tip-box');
     const frameEl = document.getElementById('term-frame');
     const stateDotEl = document.getElementById('state-dot');
     const statePillEl = document.getElementById('state-pill');
     const billingPillEl = document.getElementById('billing-pill');
-    const modelPillEl = document.getElementById('model-pill');
+    const modelEffortBtn = document.getElementById('model-effort-btn');
+    const ctxPillEl = document.getElementById('ctx-pill');
     const quotaPillEl = document.getElementById('quota-pill');
     const toolPillEl = document.getElementById('tool-pill');
     const ghPillEl = document.getElementById('gh-pill');
     const noticePillEl = document.getElementById('notice-pill');
     const launchPrimaryBtn = document.getElementById('launch-primary-btn');
     const launchFreshBtn = document.getElementById('launch-fresh-btn');
+    const promptPrimaryBtn = document.getElementById('prompt-primary-btn');
+    const promptsMenuBtn = document.getElementById('prompts-menu-btn');
+    const suggBtn = document.getElementById('sugg-btn');
     const pickupBtn = document.getElementById('pickup-btn');
     const toggleChaufBtn = document.getElementById('toggle-chauf-btn');
     const dispatchLinkEl = document.getElementById('dispatch-link');
@@ -1588,8 +2004,22 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     const feedbackInputEl = document.getElementById('feedback-input');
     const feedbackApproveBtn = document.getElementById('feedback-approve-btn');
 
+    const mePopover = document.getElementById('me-popover');
+    const meCloseBtn = document.getElementById('me-close-btn');
+    const meCancelBtn = document.getElementById('me-cancel-btn');
+    const meApplyBtn = document.getElementById('me-apply-btn');
+    const meModelSelect = document.getElementById('me-model-select');
+    const meModelCustom = document.getElementById('me-model-custom');
+    const meEffortRow = document.getElementById('me-effort-row');
+
+    const promptsPopover = document.getElementById('prompts-popover');
+    const promptsCloseBtn = document.getElementById('prompts-close-btn');
+    const promptsListEl = document.getElementById('prompts-list');
+
     let latestStatus = null;
     let noticeTimer = null;
+    let tipTimer = null;
+    let selectedEffort = 'default';
 
     function focusTerminal() {
       try {
@@ -1600,6 +2030,58 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     frameEl.addEventListener('load', () => {
       setTimeout(focusTerminal, 120);
     });
+
+    // Instant hover tooltips (works reliably even while #term-frame has keyboard focus)
+    function hideTip() {
+      if (tipTimer) clearTimeout(tipTimer);
+      tipTimer = null;
+      tipBoxEl.classList.remove('visible');
+    }
+    function showTipFor(target) {
+      const text = target && target.dataset ? target.dataset.tip : '';
+      if (!text) { hideTip(); return; }
+      tipBoxEl.textContent = text;
+      tipBoxEl.classList.add('visible');
+      const rect = target.getBoundingClientRect();
+      const tipRect = tipBoxEl.getBoundingClientRect();
+      let left = rect.left + (rect.width / 2) - (tipRect.width / 2);
+      left = Math.max(8, Math.min(left, window.innerWidth - tipRect.width - 8));
+      const top = Math.min(rect.bottom + 6, window.innerHeight - tipRect.height - 8);
+      tipBoxEl.style.left = Math.round(left) + 'px';
+      tipBoxEl.style.top = Math.round(top) + 'px';
+    }
+    document.addEventListener('pointerover', (e) => {
+      const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (!target) { hideTip(); return; }
+      if (tipTimer) clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => showTipFor(target), 120);
+    });
+    document.addEventListener('pointerout', (e) => {
+      const from = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      const to = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('[data-tip]') : null;
+      if (from && from !== to) hideTip();
+    });
+    barEl.addEventListener('pointerleave', hideTip);
+    document.addEventListener('pointerdown', hideTip);
+
+    function closeAllPopovers(refocus = false) {
+      mePopover.classList.remove('open');
+      promptsPopover.classList.remove('open');
+      helpBackdrop.classList.remove('open');
+      hideTip();
+      if (refocus) focusTerminal();
+    }
+
+    function positionPopover(popEl, anchorEl, alignRight = false) {
+      const rect = anchorEl.getBoundingClientRect();
+      popEl.classList.add('open');
+      const popRect = popEl.getBoundingClientRect();
+      let left = alignRight ? (rect.right - popRect.width) : rect.left;
+      left = Math.max(8, Math.min(left, window.innerWidth - popRect.width - 8));
+      const top = Math.min(rect.bottom + 6, window.innerHeight - popRect.height - 8);
+      popEl.style.left = Math.round(left) + 'px';
+      popEl.style.top = Math.round(top) + 'px';
+    }
 
     (function initDispatchLink() {
       const host = window.location.hostname || '';
@@ -1646,6 +2128,77 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       return s.replace(new RegExp('^anthropic/', 'i'), '').replace(new RegExp('^claude-', 'i'), '');
     }
 
+    function setEffortButtons(val) {
+      selectedEffort = val || 'default';
+      meEffortRow.querySelectorAll('.effort-opt').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.effort === selectedEffort);
+      });
+    }
+
+    function syncModelEffortPopover(st) {
+      const cs = (st && st.claudeSettings) || {};
+      const modelVal = cs.model || 'default';
+      const known = Array.from(meModelSelect.options).some((o) => o.value === modelVal);
+      if (known) {
+        meModelSelect.value = modelVal;
+        meModelCustom.classList.add('hidden');
+        meModelCustom.value = '';
+      } else {
+        meModelSelect.value = '__custom__';
+        meModelCustom.classList.remove('hidden');
+        meModelCustom.value = modelVal;
+      }
+      setEffortButtons(cs.effort || 'default');
+    }
+
+    function renderQuickPromptsList(st) {
+      const term = (st && st.terminal) || {};
+      const nexusInit = Boolean(term.nexusInitialized);
+      const items = [];
+      if (!nexusInit) {
+        items.push({
+          label: '▶ Run launch checks',
+          desc: 'Kick off corhub L1–L8 setup on a fresh nexus',
+          prompt: 'Run launch checks',
+          highlight: true,
+        });
+      }
+      items.push(
+        {
+          label: '🧭 Status & next step',
+          desc: 'Ask Claude where things stand and what is next',
+          prompt: 'Give me a concise status update: where are we and what is the next step?',
+        },
+        {
+          label: '📝 Checkpoint & handoff summary',
+          desc: 'Summarize progress, git state, and blockers for handoff',
+          prompt: 'Summarize current progress, git status, and any open blockers for handoff.',
+        },
+        {
+          label: '🧹 /compact',
+          desc: 'Summarize conversation history now to free context & save tokens',
+          prompt: '/compact',
+        }
+      );
+      promptsListEl.innerHTML = '';
+      items.forEach((item) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'prompt-item' + (item.highlight ? ' highlight' : '');
+        const strong = document.createElement('strong');
+        strong.textContent = item.label;
+        const sm = document.createElement('small');
+        sm.textContent = item.desc;
+        b.appendChild(strong);
+        b.appendChild(sm);
+        b.addEventListener('click', () => {
+          closeAllPopovers(false);
+          sendQuickPrompt(item.prompt);
+        });
+        promptsListEl.appendChild(b);
+      });
+    }
+
     function applyStatus(st) {
       latestStatus = st;
       const term = st.terminal || {};
@@ -1654,11 +2207,14 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       const feedback = st.operatorFeedback || {};
       const activity = st.claudeActivity || st.state || 'unknown';
       const billing = st.billing || { mode: 'interactive', isApiBilled: false, credentialsPresent: false, providerHost: 'claude.ai', sessionCostUsd: null };
+      const cs = st.claudeSettings || { model: '', effort: 'default', promptSuggestionEnabled: false };
       const tel = st.telemetry || {};
       const claudeTel = tel.claude || {};
       const planUsage = claudeTel.planUsage || {};
       const gh = st.github || {};
       const lastSid = String(st.lastSessionId || '').trim();
+      const ctxPct = Number(claudeTel.contextPct || 0);
+      const claudeIdle = paneStatus === 'claude_running' && activity !== 'working';
 
       // 1. Live state dot + pill
       let dotCls = 'dot';
@@ -1709,31 +2265,36 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       if (billing.mode === 'openrouter') {
         billingPillEl.className = 'pill purple';
         billingPillEl.textContent = '🔀 OpenRouter' + costSuffix;
-        billingPillEl.title = 'Billing: Pay-as-you-go via OpenRouter (' + (billing.providerHost || 'openrouter.ai') + ')';
+        billingPillEl.dataset.tip = 'Billing: Pay-as-you-go via OpenRouter (' + (billing.providerHost || 'openrouter.ai') + '). Consumer OAuth is parked.';
       } else if (billing.mode === 'anthropic-api' || billing.mode === 'custom-api') {
         billingPillEl.className = 'pill warn';
         billingPillEl.textContent = '💳 ' + (billing.mode === 'anthropic-api' ? 'Anthropic API' : (billing.providerHost || 'API')) + costSuffix;
-        billingPillEl.title = 'Billing: Pay-as-you-go API (' + (billing.providerHost || 'api.anthropic.com') + ')';
+        billingPillEl.dataset.tip = 'Billing: Pay-as-you-go API (' + (billing.providerHost || 'api.anthropic.com') + '). Consumer OAuth is parked.';
       } else {
         billingPillEl.className = 'pill blue';
         billingPillEl.textContent = '🔑 Billing (claude sub)';
-        billingPillEl.title = 'Billing: Interactive claude.ai Pro/Max subscription (OAuth)';
+        billingPillEl.dataset.tip = 'Billing: Interactive claude.ai Pro/Max subscription (OAuth persisted on /workspace; Remote Control enabled).';
       }
 
-      // 3. Model + Context %
-      const modelLabel = shortModel(claudeTel.model || billing.defaultModel);
-      const ctxPct = Number(claudeTel.contextPct || 0);
-      if (modelLabel || ctxPct > 0) {
-        const parts = [];
-        if (modelLabel) parts.push(modelLabel);
-        if (ctxPct > 0) parts.push('Ctx ' + ctxPct + '%');
-        modelPillEl.textContent = parts.join(' · ');
-        modelPillEl.className = 'pill' + (ctxPct >= 85 ? ' err' : (ctxPct >= 70 ? ' warn' : ''));
+      // 3. Model & Effort Switcher pill
+      const activeModel = shortModel(claudeTel.model || cs.model || billing.defaultModel) || 'Model';
+      const activeEffort = cs.effort || claudeTel.effort || 'default';
+      modelEffortBtn.textContent = '⚙ ' + activeModel + ' · ' + activeEffort + ' ▾';
+      modelEffortBtn.dataset.tip = 'Active model (' + activeModel + ') & thinking effort (' + activeEffort + '). Click to switch live via /model & /effort or save to settings.json.';
+
+      // 4. Context % pill (always shown when Claude is running or ctxPct > 0 so user can hover for auto-compact tip)
+      if (paneStatus === 'claude_running' || ctxPct > 0) {
+        ctxPillEl.textContent = 'Ctx ' + ctxPct + '%';
+        ctxPillEl.className = 'pill' + (ctxPct >= 85 ? ' err' : (ctxPct >= 70 ? ' warn' : ''));
+        const curAuto = cs.autoCompactWindow
+          ? (' Current autoCompactWindow: ' + Math.round(cs.autoCompactWindow / 1000) + 'k.')
+          : (cs.autoCompactPct ? (' Current CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: ' + cs.autoCompactPct + '%.') : '');
+        ctxPillEl.dataset.tip = 'Context window fill (amber ≥70%, red ≥85%).' + curAuto + ' Tip: set auto-compact earlier — e.g. 400k on a 1M window via CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 or "autoCompactWindow": 400000 in settings.json — to save tokens and keep replies sharp.';
       } else {
-        modelPillEl.className = 'pill hidden';
+        ctxPillEl.className = 'pill hidden';
       }
 
-      // 4. Plan Usage (interactive mode only)
+      // 5. Plan Usage (interactive mode only)
       const has5h = planUsage.fiveHourPct !== null && planUsage.fiveHourPct !== undefined;
       const has7d = planUsage.sevenDayPct !== null && planUsage.sevenDayPct !== undefined;
       if (!billing.isApiBilled && (has5h || has7d)) {
@@ -1747,7 +2308,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         quotaPillEl.className = 'pill hidden';
       }
 
-      // 5. Current tool snippet when Claude is actively working
+      // 6. Current tool snippet when Claude is actively working
       if (paneStatus === 'claude_running' && activity === 'working' && claudeTel.currentTool) {
         const target = claudeTel.currentToolTarget ? ': ' + claudeTel.currentToolTarget : '';
         toolPillEl.textContent = '⚙ ' + claudeTel.currentTool + target;
@@ -1756,47 +2317,88 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         toolPillEl.className = 'pill hidden';
       }
 
-      // 6. GitHub auth badge
+      // 7. GitHub auth badge
       if (gh && typeof gh.connected === 'boolean') {
         ghPillEl.textContent = gh.connected ? ('GH ✓' + (gh.account ? ' ' + gh.account : '')) : 'GH ⚠';
         ghPillEl.className = 'pill ' + (gh.connected ? 'ok' : 'warn');
-        ghPillEl.title = gh.connected ? 'GitHub repo access active' : 'Click to connect GitHub repo access';
+        ghPillEl.dataset.tip = gh.connected
+          ? ('GitHub repo access active' + (gh.account ? ' (' + gh.account + ')' : '') + '. Click to manage at /github-auth.')
+          : 'GitHub repo token not connected yet. Click to connect at /github-auth.';
       }
 
-      // 7. Context-aware launch vs pickup buttons
+      // 8. Prompt Suggestions toggle (default Off)
+      const suggOn = Boolean(cs.promptSuggestionEnabled);
+      suggBtn.dataset.enabled = suggOn ? '1' : '0';
+      suggBtn.textContent = suggOn ? '💡 Sugg: On' : '💡 Sugg: Off';
+      suggBtn.className = suggOn ? 'btn sugg-on' : 'btn subtle';
+      suggBtn.dataset.tip = suggOn
+        ? "Claude's greyed-out next-prompt suggestions are ON (warning: costs extra background tokens on every turn). Click to turn OFF."
+        : "Claude's greyed-out next-prompt suggestions are OFF by default to save tokens. Click to turn ON (warning: costs extra background tokens on every turn).";
+
+      // 9. Context-aware launch, 1-click prompt, & pickup buttons
       if (paneStatus === 'shell_idle') {
         launchPrimaryBtn.classList.remove('hidden');
         if (billing.mode === 'interactive' && !billing.credentialsPresent) {
           launchPrimaryBtn.textContent = '🔑 Login & Launch';
           launchPrimaryBtn.dataset.launchMode = 'login';
+          launchPrimaryBtn.dataset.tip = 'Interactive claude sub not signed in yet. Runs claude auth login && cc-launch.';
           launchFreshBtn.classList.add('hidden');
         } else {
           launchPrimaryBtn.textContent = lastSid ? '▶ Resume Claude' : '▶ Launch Claude';
           launchPrimaryBtn.dataset.launchMode = 'auto';
+          launchPrimaryBtn.dataset.tip = lastSid
+            ? 'Runs cc-launch (auto-resumes last Claude session via --resume).'
+            : 'Runs cc-launch to start Claude Code in /workspace/corhub/nexus.';
           if (lastSid) {
             launchFreshBtn.classList.remove('hidden');
           } else {
             launchFreshBtn.classList.add('hidden');
           }
         }
+        promptPrimaryBtn.classList.add('hidden');
+        promptsMenuBtn.classList.add('hidden');
         pickupBtn.classList.add('hidden');
       } else if (paneStatus === 'claude_running') {
         launchPrimaryBtn.classList.add('hidden');
         launchFreshBtn.classList.add('hidden');
         pickupBtn.classList.remove('hidden');
+
+        if (claudeIdle) {
+          promptsMenuBtn.classList.remove('hidden');
+          if (!term.nexusInitialized) {
+            promptPrimaryBtn.classList.remove('hidden');
+            promptPrimaryBtn.textContent = '▶ Launch Checks';
+            promptPrimaryBtn.dataset.prompt = 'Run launch checks';
+            promptPrimaryBtn.dataset.tip = 'Fresh corhub/nexus detected — click to send "Run launch checks" to initialize corhub L1–L8 (keeps Chauffeur active).';
+          } else if (ctxPct >= 75) {
+            promptPrimaryBtn.classList.remove('hidden');
+            promptPrimaryBtn.textContent = '🧹 Compact';
+            promptPrimaryBtn.dataset.prompt = '/compact';
+            promptPrimaryBtn.dataset.tip = 'Context is high (≥75%) — click to send /compact now to free context and save tokens.';
+          } else {
+            promptPrimaryBtn.classList.add('hidden');
+          }
+        } else {
+          promptPrimaryBtn.classList.add('hidden');
+          promptsMenuBtn.classList.add('hidden');
+        }
       } else {
         launchPrimaryBtn.classList.add('hidden');
         launchFreshBtn.classList.add('hidden');
+        promptPrimaryBtn.classList.add('hidden');
+        promptsMenuBtn.classList.add('hidden');
         pickupBtn.classList.add('hidden');
       }
 
-      // 8. Chauffeur Pause / Resume toggle
+      // 10. Chauffeur Pause / Resume toggle
       toggleChaufBtn.dataset.paused = paused ? '1' : '0';
       toggleChaufBtn.className = paused ? 'btn resume' : 'btn pause';
       toggleChaufBtn.textContent = paused ? '▶ Resume' : '⏸ Pause';
-      toggleChaufBtn.title = paused ? 'Resume Chauffeur driving' : 'Pause Chauffeur driving (barge in)';
+      toggleChaufBtn.dataset.tip = paused
+        ? 'Resume Chauffeur driving (same as /cc-chauf-resume).'
+        : 'Pause Chauffeur automation so you can steer manually (same as /cc-chauf-barge).';
 
-      // 9. Operator feedback strip (only if Chauffeur is waiting on human input)
+      // 11. Operator feedback strip (only if Chauffeur is waiting on human input)
       if (feedback.waiting) {
         feedbackQuestionEl.textContent = '⚠ Chauffeur asks: ' + (feedback.question || 'Input needed');
         feedbackStripEl.classList.add('open');
@@ -1839,11 +2441,117 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       }
     }
 
+    async function sendQuickPrompt(prompt) {
+      if (!prompt) return;
+      promptPrimaryBtn.disabled = true;
+      promptsMenuBtn.disabled = true;
+      try {
+        const res = await fetch('/terminal/prompt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+          body: JSON.stringify({ prompt, preserveChauffeur: true }),
+        });
+        const data = await res.json().catch(() => ({ ok: false, error: 'Prompt failed' }));
+        if (res.ok && data.ok) {
+          showNotice('Sent: ' + prompt.slice(0, 42), 'ok', 4000);
+        } else {
+          showNotice(data.error || 'Could not send prompt.', 'warn', 5000);
+        }
+      } catch (err) {
+        showNotice('Prompt error: ' + (err && err.message ? err.message : err), 'err', 5000);
+      } finally {
+        promptPrimaryBtn.disabled = false;
+        promptsMenuBtn.disabled = false;
+        setTimeout(pollStatus, 700);
+        focusTerminal();
+      }
+    }
+
+    async function saveClaudeSettings(payload) {
+      const res = await fetch('/terminal/claude-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({ ok: false, error: 'Failed to update settings' }));
+      if (res.ok && data.ok) {
+        showNotice(data.message || 'Settings updated.', 'ok', 5000);
+      } else {
+        showNotice(data.error || 'Could not update settings.', 'warn', 5000);
+      }
+      pollStatus();
+      return res.ok && data.ok;
+    }
+
     launchPrimaryBtn.addEventListener('click', () => {
       triggerLaunch(launchPrimaryBtn.dataset.launchMode || 'auto');
     });
     launchFreshBtn.addEventListener('click', () => {
       triggerLaunch('fresh');
+    });
+    promptPrimaryBtn.addEventListener('click', () => {
+      sendQuickPrompt(promptPrimaryBtn.dataset.prompt || '');
+    });
+
+    promptsMenuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (promptsPopover.classList.contains('open')) {
+        closeAllPopovers(true);
+        return;
+      }
+      closeAllPopovers(false);
+      renderQuickPromptsList(latestStatus);
+      positionPopover(promptsPopover, promptsMenuBtn, true);
+    });
+    promptsCloseBtn.addEventListener('click', () => closeAllPopovers(true));
+
+    modelEffortBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (mePopover.classList.contains('open')) {
+        closeAllPopovers(true);
+        return;
+      }
+      closeAllPopovers(false);
+      syncModelEffortPopover(latestStatus);
+      positionPopover(mePopover, modelEffortBtn, false);
+    });
+    meCloseBtn.addEventListener('click', () => closeAllPopovers(true));
+    meCancelBtn.addEventListener('click', () => closeAllPopovers(true));
+    meModelSelect.addEventListener('change', () => {
+      if (meModelSelect.value === '__custom__') {
+        meModelCustom.classList.remove('hidden');
+        meModelCustom.focus();
+      } else {
+        meModelCustom.classList.add('hidden');
+      }
+    });
+    meEffortRow.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('.effort-opt') : null;
+      if (!btn) return;
+      setEffortButtons(btn.dataset.effort || 'default');
+    });
+    meApplyBtn.addEventListener('click', async () => {
+      meApplyBtn.disabled = true;
+      try {
+        const model = meModelSelect.value === '__custom__'
+          ? meModelCustom.value.trim()
+          : meModelSelect.value;
+        await saveClaudeSettings({ model, effort: selectedEffort, applyLive: true });
+        closeAllPopovers(true);
+      } finally {
+        meApplyBtn.disabled = false;
+      }
+    });
+
+    suggBtn.addEventListener('click', async () => {
+      suggBtn.disabled = true;
+      try {
+        const nextEnabled = suggBtn.dataset.enabled !== '1';
+        await saveClaudeSettings({ promptSuggestionEnabled: nextEnabled, applyLive: false });
+      } finally {
+        suggBtn.disabled = false;
+        focusTerminal();
+      }
     });
 
     pickupBtn.addEventListener('click', async () => {
@@ -1851,7 +2559,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(prompt);
-          showNotice('Copied "' + prompt + '"', 'ok', 2500);
+          showNotice('Copied "' + prompt + '" — paste into cc-chauf', 'ok', 3500);
         } else {
           showNotice(prompt, 'blue', 4000);
         }
@@ -1906,7 +2614,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     });
 
     collapseBtn.addEventListener('click', () => {
-      helpBackdrop.classList.remove('open');
+      closeAllPopovers(false);
       barEl.classList.add('collapsed');
       expandPill.classList.add('visible');
       focusTerminal();
@@ -1917,24 +2625,30 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       focusTerminal();
     });
 
-    function closeHelp() {
-      helpBackdrop.classList.remove('open');
-      focusTerminal();
-    }
-    helpBtn.addEventListener('click', () => {
+    helpBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
       if (helpBackdrop.classList.contains('open')) {
-        closeHelp();
+        closeAllPopovers(true);
       } else {
+        closeAllPopovers(false);
         helpBackdrop.classList.add('open');
       }
     });
-    helpCloseBtn.addEventListener('click', closeHelp);
+    helpCloseBtn.addEventListener('click', () => closeAllPopovers(true));
     helpBackdrop.addEventListener('click', (e) => {
-      if (e.target === helpBackdrop) closeHelp();
+      if (e.target === helpBackdrop) closeAllPopovers(true);
+    });
+    document.addEventListener('click', (e) => {
+      if (mePopover.classList.contains('open') && !mePopover.contains(e.target) && !modelEffortBtn.contains(e.target)) {
+        mePopover.classList.remove('open');
+      }
+      if (promptsPopover.classList.contains('open') && !promptsPopover.contains(e.target) && !promptsMenuBtn.contains(e.target)) {
+        promptsPopover.classList.remove('open');
+      }
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && helpBackdrop.classList.contains('open')) {
-        closeHelp();
+      if (e.key === 'Escape' && (helpBackdrop.classList.contains('open') || mePopover.classList.contains('open') || promptsPopover.classList.contains('open'))) {
+        closeAllPopovers(true);
       }
     });
 
@@ -2148,11 +2862,18 @@ export const server = http.createServer((req, res) => {
       worker: slug,
       terminal: inspectTerminalPane(),
       github: getGitHubStatusSummary(),
+      claudeSettings: readClaudeSettings(),
       ...readClaudeState(),
     }));
   }
   if (req.method === 'POST' && urlObj.pathname === '/terminal/launch') {
     return handleTerminalLaunch(req, res);
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/terminal/prompt') {
+    return handleTerminalPrompt(req, res);
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/terminal/claude-settings') {
+    return handleTerminalClaudeSettings(req, res);
   }
   if (req.method === 'GET' && (urlObj.pathname === '/terminal' || urlObj.pathname === '/terminal/')) {
     const isRaw = urlObj.searchParams.get('raw') === '1';

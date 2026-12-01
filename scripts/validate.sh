@@ -2059,6 +2059,12 @@ try {
   assert.equal(termRes.status, 200);
   const termHtml = await termRes.text();
   assert.ok(termHtml.includes('id="bar"'), 'wrapper should render status bar');
+  assert.ok(termHtml.includes('id="tip-box"'), 'wrapper should include instant hover tooltip box');
+  assert.ok(termHtml.includes('id="model-effort-btn"'), 'wrapper should include model/effort switcher button');
+  assert.ok(termHtml.includes('id="me-popover"'), 'wrapper should include model/effort popover');
+  assert.ok(termHtml.includes('id="ctx-pill"') && termHtml.includes('400000') && termHtml.includes('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'), 'wrapper should include context auto-compact 400k tip');
+  assert.ok(termHtml.includes('id="sugg-btn"'), 'wrapper should include prompt suggestions toggle');
+  assert.ok(termHtml.includes('id="prompt-primary-btn"') && termHtml.includes('id="prompts-menu-btn"'), 'wrapper should include context-aware quick prompt controls');
   assert.ok(termHtml.includes('id="help-btn"'), 'wrapper should include ? help button');
   assert.ok(termHtml.includes('id="help-backdrop"'), 'wrapper should include help guide dialog');
   assert.ok(termHtml.includes('src="/terminal/?embed=1"'), 'wrapper should embed raw ttyd');
@@ -2174,12 +2180,94 @@ try {
   const freshLog = readTmuxLog();
   assert.equal(freshLog.length, 2);
   assert.equal(freshLog[0][freshLog[0].length - 1], 'cc-launch --fresh');
+
+  // Case 9: POST /terminal/prompt & POST /terminal/claude-settings (model/effort + promptSuggestionEnabled)
+  // Refuses /terminal/prompt when Claude is NOT running (shell_idle)
+  const promptWhileShell = await fetch(`${baseUrl}/terminal/prompt`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ prompt: 'Run launch checks' }),
+  });
+  assert.equal(promptWhileShell.status, 409, 'quick prompt must return 409 when Claude is not running');
+
+  // Switch scenario to Claude running & idle
+  const stateFile = path.join(tmpDir, 'claude-state.json');
+  process.env.CLAUDE_STATE_FILE = stateFile;
+  fs.writeFileSync(stateFile, JSON.stringify({ state: 'idle', claudeActivity: 'idle', seq: 1 }));
+  fs.writeFileSync(scenarioFile, JSON.stringify({
+    paneLine: '%0|1|claude|/workspace/corhub/nexus|100',
+    capture: '>',
+    psOut: '100 1 claude claude',
+  }));
+  clearTmuxLog();
+
+  // CSRF check on /terminal/prompt & /terminal/claude-settings
+  const promptNoCsrf = await fetch(`${baseUrl}/terminal/prompt`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'Run launch checks' }),
+  });
+  assert.equal(promptNoCsrf.status, 403);
+  const settingsNoCsrf = await fetch(`${baseUrl}/terminal/claude-settings`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ effort: 'high' }),
+  });
+  assert.equal(settingsNoCsrf.status, 403);
+
+  // Quick prompt succeeds when Claude is running & idle
+  const promptOk = await fetch(`${baseUrl}/terminal/prompt`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ prompt: 'Run launch checks', preserveChauffeur: true }),
+  });
+  assert.equal(promptOk.status, 200);
+  const pLog = readTmuxLog();
+  assert.equal(pLog.length, 2);
+  assert.equal(pLog[0][pLog[0].length - 1], 'Run launch checks');
+
+  // Model & effort switcher persists to settings.json AND sends live /model + /effort
+  clearTmuxLog();
+  const meRes = await fetch(`${baseUrl}/terminal/claude-settings`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ model: 'sonnet', effort: 'high', promptSuggestionEnabled: true, applyLive: true }),
+  });
+  assert.equal(meRes.status, 200);
+  const meData = await meRes.json();
+  assert.equal(meData.claudeSettings.model, 'sonnet');
+  assert.equal(meData.claudeSettings.effort, 'high');
+  assert.equal(meData.claudeSettings.promptSuggestionEnabled, true);
+  assert.equal(meData.appliedLive, true);
+  assert.deepEqual(meData.liveCommands, ['/model sonnet', '/effort high']);
+  await new Promise((r) => setTimeout(r, 420));
+  const meLog = readTmuxLog();
+  assert.equal(meLog.length, 4, 'expected /model sonnet + Enter and /effort high + Enter');
+  assert.equal(meLog[0][meLog[0].length - 1], '/model sonnet');
+  assert.equal(meLog[2][meLog[2].length - 1], '/effort high');
+
+  // Verify settings.json persisted on disk and entrypoint defaults promptSuggestionEnabled to false
+  const diskSettings = JSON.parse(fs.readFileSync(path.join(claudeDir, 'settings.json'), 'utf8'));
+  assert.equal(diskSettings.model, 'sonnet');
+  assert.equal(diskSettings.effortLevel, 'high');
+  assert.equal(diskSettings.promptSuggestionEnabled, true);
+  assert.ok(fs.readFileSync('./templates/railway-worker/entrypoint.sh', 'utf8').includes('cfg.promptSuggestionEnabled = false'), 'entrypoint.sh should default promptSuggestionEnabled to false');
+
+  // Refuses /terminal/prompt when Claude is actively working
+  fs.writeFileSync(stateFile, JSON.stringify({ state: 'working', claudeActivity: 'working', seq: 2 }));
+  const promptWhileWorking = await fetch(`${baseUrl}/terminal/prompt`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ prompt: '/compact' }),
+  });
+  assert.equal(promptWhileWorking.status, 409, 'quick prompt must return 409 while Claude is working');
 } finally {
+  delete process.env.CLAUDE_STATE_FILE;
   await new Promise((resolve) => gwServer.close(resolve));
   await new Promise((resolve) => mockTtyd.close(resolve));
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
-console.log('Context-aware /terminal status bar, auto-launch, safety guards, and ?raw=1 tests passed!');
+console.log('Context-aware /terminal status bar, auto-launch, model/effort switcher, quick prompts, and ?raw=1 tests passed!');
 NODE_EOF
 
 echo "VALIDATION PASSED SUCCESSFULLY."

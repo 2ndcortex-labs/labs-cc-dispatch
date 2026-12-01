@@ -134,6 +134,9 @@ export function extractLastAssistantMessage(transcriptPath) {
 }
 
 function readConfiguredClaudeEffort() {
+  if (typeof process.env.CLAUDE_CODE_EFFORT_LEVEL === 'string' && process.env.CLAUDE_CODE_EFFORT_LEVEL.trim()) {
+    return process.env.CLAUDE_CODE_EFFORT_LEVEL.trim();
+  }
   try {
     const configDir = process.env.CLAUDE_CONFIG_DIR
       || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'claude');
