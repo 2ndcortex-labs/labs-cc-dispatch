@@ -7,7 +7,7 @@
  * Responsibilities:
  *  1. Atomically updates /tmp/claude-state.json so gateway.mjs serves deterministic
  *     GET /claude-state and GET /claude-state/wait.
- *  2. Handles /cc-chauf-barge, /cc-chauf-resume, and automatic
+ *  2. Handles /cc-super-pause, /cc-super-resume, and automatic
  *     human barge-in detection on UserPromptSubmit (via single-use AG prompt tickets).
  *  3. Records lightweight live telemetry in ${CLAUDE_CONFIG_DIR}/telemetry.json:
  *     live PreToolUse activity, model/effort, per-turn token usage, context fill %,

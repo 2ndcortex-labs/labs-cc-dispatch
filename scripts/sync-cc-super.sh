@@ -6,7 +6,7 @@
 #   ./scripts/sync-cc-super.sh [--target <owner/repo|url>] [--dry-run]
 set -euo pipefail
 
-TARGET_REPO="${CC_SUPER_TARGET_REPO:-${CC_CHAUF_TARGET_REPO:-2ndcortex-labs/cc-super}}"
+TARGET_REPO="${CC_SUPER_TARGET_REPO:-2ndcortex-labs/cc-super}"
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
@@ -33,7 +33,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SOURCE_SHA="$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo 'local')"
-SYNC_TOKEN="${CC_SUPER_SYNC_TOKEN:-${CC_CHAUF_SYNC_TOKEN:-${CC_ORCA_SYNC_TOKEN:-}}}"
+SYNC_TOKEN="${CC_SUPER_SYNC_TOKEN:-}"
 
 case "${TARGET_REPO}" in
   http://*|https://*|ssh://*|git@*|/*)

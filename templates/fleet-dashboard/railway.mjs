@@ -603,8 +603,8 @@ export async function provisionRailwayWorker(env, {
     CF_TUNNEL_TOKEN: tunnelToken,
   };
   const rosterName = String(env.ROSTER_NAME || env.ORG_NAME || '').trim();
-  const superRuntimeRepo = String(env.SUPER_RUNTIME_REPO || env.CHAUF_RUNTIME_REPO || '').trim();
-  const superDocsRepo = String(env.SUPER_DOCS_REPO || env.CHAUF_DOCS_REPO || '').trim();
+  const superRuntimeRepo = String(env.SUPER_RUNTIME_REPO || '').trim();
+  const superDocsRepo = String(env.SUPER_DOCS_REPO || '').trim();
   if (rosterName) {
     variables.ROSTER_NAME = rosterName;
     variables.ORG_NAME = rosterName;

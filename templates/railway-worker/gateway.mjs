@@ -751,8 +751,8 @@ function handleOrchestrationToggle(req, res, paused) {
       claudeActivity: merged.claudeActivity,
       seq: merged.seq,
       message: paused
-        ? `Chauffeur suspended on worker '${slug}'. Automated /tmux writes are now blocked until resumed.`
-        : `Chauffeur resumed on worker '${slug}'. Chauffeur can now drive this session again.`,
+        ? `Super paused on crew '${slug}'. Automated /tmux writes are now blocked until resumed.`
+        : `Super resumed on crew '${slug}'. Super can now lead this session again.`,
     }));
   });
 }
@@ -777,7 +777,7 @@ function handleExpectPrompt(req, res) {
       pausedAt: lock.pausedAt,
       pausedReason: lock.pausedReason,
       seq: merged.seq,
-      message: `Chauffeur is suspended on worker '${slug}' (human barge-in active${lock.pausedReason ? `: ${lock.pausedReason}` : ''}). Wait for /cc-chauf-resume or resume via /control.`,
+      message: `Super is paused on crew '${slug}' (operator control active${lock.pausedReason ? `: ${lock.pausedReason}` : ''}). Wait for /cc-super-resume or resume via /control.`,
     }));
   }
 
@@ -1316,8 +1316,6 @@ export function readOrgMeta() {
   const rawRuntimeRepo = String(
     process.env.SUPER_RUNTIME_REPO
       || process.env.SCL_SUPER_RUNTIME_REPO
-      || process.env.CHAUF_RUNTIME_REPO
-      || process.env.SCL_CHAUF_RUNTIME_REPO
       || (orgName ? `${orgName}/cc-super` : '')
   ).trim();
   const cleanRepo = rawRuntimeRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
@@ -1330,8 +1328,6 @@ export function readOrgMeta() {
     gcpProject,
     superRuntimeRepo: cleanRepo,
     superRuntimeRepoUrl,
-    chaufRuntimeRepo: cleanRepo,
-    chaufRuntimeRepoUrl: superRuntimeRepoUrl,
   };
 }
 
@@ -1378,8 +1374,8 @@ function handleTerminalPrompt(req, res) {
       }));
     }
 
-    const preserveChauffeur = parsed.preserveChauffeur !== false;
-    if (preserveChauffeur) {
+    const preserveSuper = parsed.preserveSuper !== false;
+    if (preserveSuper) {
       registerAgPromptTicket(prompt);
     }
 
@@ -1394,7 +1390,7 @@ function handleTerminalPrompt(req, res) {
       ok: true,
       worker: slug,
       prompt,
-      preserveChauffeur,
+      preserveSuper,
       message: `Sent prompt to Claude on '${slug}'.`,
     }));
   });
@@ -2057,7 +2053,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       <button id="prompts-menu-btn" class="btn hidden" type="button" data-tip="Context-aware 1-click quick prompts to send when Claude Code is idle.">⚡ ▾</button>
       <button id="sugg-btn" class="btn subtle" type="button" data-tip="Claude's greyed-out next-prompt suggestions are OFF by default to save tokens. Click to turn ON (costs extra background tokens on every turn).">💡 Sugg: Off</button>
       <button id="pickup-btn" class="btn hidden" type="button" data-tip="Copies &quot;Super, take the lead on ${escapeHtml(slug)}.&quot; for an existing cc-super chat (make sure you've run 'Get On Road' if crew init isn't complete yet). Need the full prompt for a new machine or blank chat? Click ? on the far right.">👷 Assign Super</button>
-      <button id="toggle-chauf-btn" class="btn pause" type="button" data-paused="0" data-tip="Pause Super automation so you can steer manually (same as /cc-super-pause). Click '⏸ Super Paused' on the left to resume; use 'Get On Road' if crew init is not complete.">⏸ Pause</button>
+      <button id="toggle-super-btn" class="btn pause" type="button" data-paused="0" data-tip="Pause Super automation so you can steer manually (same as /cc-super-pause). Click '⏸ Super Paused' on the left to resume; use 'Get On Road' if crew init is not complete.">⏸ Pause</button>
       <button id="preview-btn" class="btn subtle" type="button" data-tip="Private operator previews (/workspace/preview/ files &amp; auto-detected live dev servers). Click to open or copy links.">🌐 Preview ▾</button>
       <a class="btn subtle" href="/control" target="_blank" rel="noopener noreferrer" data-tip="Open this crew's /control page.">Control</a>
       <a id="dispatch-link" class="btn subtle" href="#" target="_blank" rel="noopener noreferrer" data-tip="Open the roster-wide CC Dispatch dashboard.">Dispatch</a>
@@ -2230,7 +2226,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
     const promptsMenuBtn = document.getElementById('prompts-menu-btn');
     const suggBtn = document.getElementById('sugg-btn');
     const pickupBtn = document.getElementById('pickup-btn');
-    const toggleChaufBtn = document.getElementById('toggle-chauf-btn');
+    const toggleSuperBtn = document.getElementById('toggle-super-btn');
     const dispatchLinkEl = document.getElementById('dispatch-link');
     const feedbackStripEl = document.getElementById('feedback-strip');
     const feedbackQuestionEl = document.getElementById('feedback-question');
@@ -2568,7 +2564,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         ctxCompactBtn.disabled = !claudeIdle;
         ctxAutoCompact400kBtn.disabled = !claudeIdle;
         ctxCompactNoteEl.textContent = claudeIdle
-          ? 'Runs directly in Claude Code when idle (keeps Chauffeur active).'
+          ? 'Runs directly in Claude Code when idle (keeps Super active).'
           : 'Available once Claude Code is running and idle.';
       } else {
         ctxPillEl.className = 'pill pill-btn hidden';
@@ -2650,12 +2646,12 @@ function renderTerminalWrapperPage(initialLaunch = null) {
             promptPrimaryBtn.classList.remove('hidden');
             promptPrimaryBtn.textContent = '🛣️ Get On Road';
             promptPrimaryBtn.dataset.prompt = 'Run launch checks';
-            promptPrimaryBtn.dataset.tip = 'Worker initialization is not complete yet (corhub/nexus is empty). Click to send the opening message and run corhub launch checks L1–L8 (keeps Chauffeur active).';
+            promptPrimaryBtn.dataset.tip = 'Crew initialization is not complete yet (corhub/nexus is empty). Click to send the opening message and run corhub launch checks L1–L8 (keeps Super active).';
           } else if (!isBare && term.needsResumeChecks) {
             promptPrimaryBtn.classList.remove('hidden');
             promptPrimaryBtn.textContent = '🔄 Get Back On Road';
             promptPrimaryBtn.dataset.prompt = 'Resumed after restart — please run launch checks L1–L8 and report status.';
-            promptPrimaryBtn.dataset.tip = 'Session resumed after a restart — corhub expects launch checks L1–L8 to re-run before continuing (keeps Chauffeur active).';
+            promptPrimaryBtn.dataset.tip = 'Session resumed after a restart — corhub expects launch checks L1–L8 to re-run before continuing (keeps Super active).';
           } else {
             promptPrimaryBtn.classList.add('hidden');
           }
@@ -2672,10 +2668,10 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       }
 
       // 10. Super Pause button (hidden when paused — click '⏸ Super Paused' pill on the left to resume)
-      toggleChaufBtn.dataset.paused = paused ? '1' : '0';
-      toggleChaufBtn.className = paused ? 'btn pause hidden' : 'btn pause';
-      toggleChaufBtn.textContent = '⏸ Pause';
-      toggleChaufBtn.dataset.tip = "Pause Super automation so you can steer manually (same as /cc-super-pause). Click '⏸ Super Paused' on the left to resume; use 'Get On Road' if crew init is not complete.";
+      toggleSuperBtn.dataset.paused = paused ? '1' : '0';
+      toggleSuperBtn.className = paused ? 'btn pause hidden' : 'btn pause';
+      toggleSuperBtn.textContent = '⏸ Pause';
+      toggleSuperBtn.dataset.tip = "Pause Super automation so you can steer manually (same as /cc-super-pause). Click '⏸ Super Paused' on the left to resume; use 'Get On Road' if crew init is not complete.";
 
       // 11. Operator feedback strip (only if Super is waiting on human input)
       if (feedback.waiting) {
@@ -2803,7 +2799,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       const meta = (st && st.orgMeta) || {};
       const rosterName = String(meta.rosterName || meta.orgName || '').trim();
       const gcpProject = String(meta.gcpProject || '').trim();
-      const runtimeRepoUrl = String(meta.superRuntimeRepoUrl || meta.chaufRuntimeRepoUrl || '').trim();
+      const runtimeRepoUrl = String(meta.superRuntimeRepoUrl || '').trim();
       const crewOrigin = window.location.origin || '';
       const dispatchHref = dispatchLinkEl && dispatchLinkEl.href && !dispatchLinkEl.classList.contains('hidden')
         ? dispatchLinkEl.href
@@ -2921,7 +2917,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         const res = await fetch('/terminal/prompt', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-          body: JSON.stringify({ prompt, preserveChauffeur: true }),
+          body: JSON.stringify({ prompt, preserveSuper: true }),
         });
         const data = await res.json().catch(() => ({ ok: false, error: 'Prompt failed' }));
         if (res.ok && data.ok) {
@@ -3089,8 +3085,8 @@ function renderTerminalWrapperPage(initialLaunch = null) {
       }
     });
 
-    async function setChauffeurPaused(nextPaused) {
-      toggleChaufBtn.disabled = true;
+    async function setSuperPaused(nextPaused) {
+      toggleSuperBtn.disabled = true;
       statePillEl.disabled = true;
       try {
         const res = await fetch(nextPaused ? '/orchestration/pause' : '/orchestration/resume', {
@@ -3103,20 +3099,20 @@ function renderTerminalWrapperPage(initialLaunch = null) {
           showNotice(data.paused ? '⏸ Super paused' : '▶ Super resumed', data.paused ? 'purple' : 'ok', 3500);
         }
       } finally {
-        toggleChaufBtn.disabled = false;
+        toggleSuperBtn.disabled = false;
         statePillEl.disabled = false;
         pollStatus();
         focusTerminal();
       }
     }
 
-    toggleChaufBtn.addEventListener('click', () => {
-      const currentlyPaused = toggleChaufBtn.dataset.paused === '1';
-      setChauffeurPaused(!currentlyPaused);
+    toggleSuperBtn.addEventListener('click', () => {
+      const currentlyPaused = toggleSuperBtn.dataset.paused === '1';
+      setSuperPaused(!currentlyPaused);
     });
     statePillEl.addEventListener('click', () => {
       if (statePillEl.dataset.paused === '1') {
-        setChauffeurPaused(false);
+        setSuperPaused(false);
       }
     });
 
@@ -3568,7 +3564,7 @@ export const server = http.createServer((req, res) => {
             id: info.id,
             error: {
               code: -32001,
-              message: `ORCHESTRATION_PAUSED: Human barge-in is active on worker '${slug}'${lock.pausedReason ? ` (${lock.pausedReason})` : ''}${lock.pausedAt ? ` since ${lock.pausedAt}` : ''}. Read-only inspection is allowed; wait for /cc-chauf-resume or resume via /control.`,
+              message: `ORCHESTRATION_PAUSED: Operator control is active on crew '${slug}'${lock.pausedReason ? ` (${lock.pausedReason})` : ''}${lock.pausedAt ? ` since ${lock.pausedAt}` : ''}. Read-only inspection is allowed; wait for /cc-super-resume or resume via /control.`,
             },
           }));
         }

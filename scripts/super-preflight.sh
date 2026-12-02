@@ -144,7 +144,7 @@ if [ "${ISSUES}" -eq 0 ]; then
     cd "${REPO_ROOT}"
     # shellcheck disable=SC1091
     source ./scripts/load-env.sh >/dev/null 2>&1 || true
-    printf '%s' "${SCL_SUPER_DOCS_REPO:-${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}}"
+    printf '%s' "${SCL_SUPER_DOCS_REPO:-}"
   )"
   if [ -n "${DOCS_REPO}" ]; then
     case "${DOCS_REPO}" in

@@ -1,6 +1,6 @@
 # Copy this workflow into .github/workflows/sync-cc-super.yml (via GitHub web UI or a token
-# with `workflow` scope). Uses repo secret `CC_SUPER_SYNC_TOKEN` (or existing `CC_CHAUF_SYNC_TOKEN`)
-# with Contents: Read and write on 2ndcortex-labs/cc-super.
+# with `workflow` scope). Uses repo secret `CC_SUPER_SYNC_TOKEN` with
+# Contents: Read and write on 2ndcortex-labs/cc-super.
 name: Sync cc-super runtime mirror
 
 on:
@@ -40,10 +40,10 @@ jobs:
 
       - name: Mirror runtime subset to 2ndcortex-labs/cc-super
         env:
-          CC_SUPER_SYNC_TOKEN: ${{ secrets.CC_SUPER_SYNC_TOKEN || secrets.CC_CHAUF_SYNC_TOKEN || secrets.CC_ORCA_SYNC_TOKEN }}
+          CC_SUPER_SYNC_TOKEN: ${{ secrets.CC_SUPER_SYNC_TOKEN }}
         run: |
           if [ -z "${CC_SUPER_SYNC_TOKEN}" ]; then
-            echo "::notice::CC_SUPER_SYNC_TOKEN (or CC_CHAUF_SYNC_TOKEN) secret not set; skipping mirror push."
+            echo "::notice::CC_SUPER_SYNC_TOKEN secret not set; skipping mirror push."
             exit 0
           fi
           ./scripts/sync-cc-super.sh --target 2ndcortex-labs/cc-super

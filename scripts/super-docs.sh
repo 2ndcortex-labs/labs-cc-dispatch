@@ -39,7 +39,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/load-env.sh"
 
-RAW_REPO="${SCL_SUPER_DOCS_REPO:-${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}}"
+RAW_REPO="${SCL_SUPER_DOCS_REPO:-}"
 if [ -z "${RAW_REPO}" ]; then
   echo "ERROR: SCL_SUPER_DOCS_REPO is not configured (set in GSM 'cce-orchestrator-shared' or env, e.g. 2ndcortex-labs/super-docs)." >&2
   exit 1
@@ -64,13 +64,13 @@ normalize_repo_url() {
 
 REMOTE_URL="$(normalize_repo_url "${RAW_REPO}")"
 ORG_KEY="${SCL_ORG:-default}"
-CACHE_BASE="${SCL_SUPER_DOCS_CACHE_DIR:-${SCL_CHAUF_DOCS_CACHE_DIR:-${SCL_ORCA_DOCS_CACHE_DIR:-${HOME}/.local/share/cc-super/super-docs}}}"
+CACHE_BASE="${SCL_SUPER_DOCS_CACHE_DIR:-${HOME}/.local/share/cc-super/super-docs}"
 WORK_DIR="${CACHE_BASE}/${ORG_KEY}/${SLUG}"
 CREW_REL="crews/${SLUG}"
 LEGACY_REL="workers/${SLUG}"
 
 # Optional zero-disk-config token auth via ephemeral GIT_ASKPASS
-SUPER_TOKEN="${SCL_SUPER_DOCS_GITHUB_TOKEN:-${SCL_CHAUF_DOCS_GITHUB_TOKEN:-${SCL_ORCA_DOCS_GITHUB_TOKEN:-}}}"
+SUPER_TOKEN="${SCL_SUPER_DOCS_GITHUB_TOKEN:-}"
 ASKPASS_SCRIPT=""
 cleanup_askpass() {
   if [ -n "${ASKPASS_SCRIPT}" ] && [ -f "${ASKPASS_SCRIPT}" ]; then

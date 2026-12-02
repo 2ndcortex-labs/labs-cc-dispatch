@@ -72,7 +72,7 @@ fetch(url, { headers, signal: AbortSignal.timeout(12000) })
       return;
     }
     const workers = Array.isArray(data.workers) ? data.workers : [];
-    const docsRepo = data.superDocsRepo || data.chaufDocsRepo || data.orcaDocsRepo || '';
+    const docsRepo = data.superDocsRepo || '';
     console.log(`Dispatch (${data.roster || data.org || 'default'} · ${data.domain || ''}) — ${data.onlineCount || 0}/${data.totalCount || workers.length} online` +
       (docsRepo ? ` · Docs: https://github.com/${docsRepo}` : ''));
     if (!workers.length) {

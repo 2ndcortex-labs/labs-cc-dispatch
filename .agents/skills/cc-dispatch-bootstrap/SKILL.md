@@ -128,7 +128,7 @@ Complete both credentials steps **before** launching `claude` so `corhub` Initia
 3. **Scaffold Crew Super Docs (when `SCL_SUPER_DOCS_REPO` is configured):**
    If the roster has a `super-docs` repo configured in GSM (`SCL_SUPER_DOCS_REPO`), scaffold starter stubs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, `DECISIONS.md`, `notes/`) so ephemeral Super shifts can pick up this crew immediately:
 
-       if [ -n "${SCL_SUPER_DOCS_REPO:-${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}}" ]; then
+       if [ -n "${SCL_SUPER_DOCS_REPO:-}" ]; then
          ./scripts/super-docs.sh scaffold "${PROJECT_SLUG}"
        fi
 

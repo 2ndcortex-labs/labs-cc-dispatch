@@ -1,5 +1,5 @@
 /**
- * Read-only GitHub `super-docs` (with `chauf-docs` fallback) Markdown Indexer & Content Fetcher for CC Dispatch.
+ * Read-only GitHub `super-docs` Markdown Indexer & Content Fetcher for CC Dispatch.
  *
  * Capabilities:
  *  1. listFleetWorkerDocs(env)           — Lists all `.md` files under `crews/<slug>/` (or legacy `workers/<slug>/`)
@@ -7,7 +7,7 @@
  *  2. getWorkerDocContent(env, slug, relPath) — Fetches raw markdown content for a single
  *     `.md` file strictly scoped to `crews/<slug>/**` or `workers/<slug>/**` (cached 60s) for read-only hover preview.
  *
- * Uses a minimal read-only Fine-Grained GitHub PAT (`SUPER_DOCS_RO_TOKEN` / `CHAUF_DOCS_RO_TOKEN`,
+ * Uses a minimal read-only Fine-Grained GitHub PAT (`SUPER_DOCS_RO_TOKEN`,
  * scoped ONLY to `super-docs` with `Contents: Read-only`). Never writes to GitHub.
  */
 
@@ -43,17 +43,13 @@ function cleanToken(raw) {
 }
 
 function resolveDocsRepoCandidates(env = {}) {
-  const primary = cleanDocsRepo(env.SUPER_DOCS_REPO || env.CHAUF_DOCS_REPO || env.ORCA_DOCS_REPO);
+  const primary = cleanDocsRepo(env.SUPER_DOCS_REPO);
   if (!primary || !primary.includes('/')) return [];
-  const candidates = [primary];
-  if (/\/super-docs$/i.test(primary)) {
-    candidates.push(primary.replace(/\/super-docs$/i, '/chauf-docs'));
-  }
-  return candidates;
+  return [primary];
 }
 
 function resolveDocsToken(env = {}) {
-  return cleanToken(env.SUPER_DOCS_RO_TOKEN || env.CHAUF_DOCS_RO_TOKEN);
+  return cleanToken(env.SUPER_DOCS_RO_TOKEN);
 }
 
 function encodePathSegments(relPath) {

@@ -521,7 +521,7 @@ async function main() {
   //     429 priority/quota rationing, and forwards orchestrator telemetry for the dashboard.
   const orchTool = process.env.SCL_ORCHESTRATOR_NAME
     || (process.env.CODEX_CI || process.env.CODEX_THREAD_ID || process.env.CODEX_HOME ? 'Codex' : 'AG');
-  const shortHost = String(process.env.SCL_SUPER_HOST || process.env.SCL_CHAUF_HOST || process.env.SCL_ORCA_HOST || os.hostname() || '').replace(/\.local$/i, '').slice(0, 28);
+  const shortHost = String(process.env.SCL_SUPER_HOST || os.hostname() || '').replace(/\.local$/i, '').slice(0, 28);
   const orchName = (shortHost && !orchTool.includes('·') && !orchTool.includes('@'))
     ? `${orchTool} · ${shortHost}`
     : orchTool;

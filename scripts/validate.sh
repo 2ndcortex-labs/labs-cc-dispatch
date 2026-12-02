@@ -763,7 +763,7 @@ SCL_CLAUDE_CODE_OAUTH_TOKEN="" \
 rm -rf "${TMP_BOOTSTRAP_HOME}"
 echo "Persistent Claude auth default tests passed!"
 
-echo "15. Testing Auto-Barge, /cc-chauf-barge & /cc-chauf-resume, /control web toggle, and 423 tmux write lock..."
+echo "15. Testing Auto-Pause, /cc-super-pause & /cc-super-resume, /control web toggle, and 423 tmux write lock..."
 node --input-type=module << 'NODE_EOF'
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -1726,21 +1726,21 @@ console.log('D1 Orderbook, Progress Feed, isolation, & 60-day retention tests pa
 NODE_EOF
 
 echo "21. Testing super-docs.sh (sparse clones, scaffold, hydrate, secret guard, rebase-retry), roster-discover.sh, & Dispatch bonuses..."
-CHAUF_TEST_DIR="$(mktemp -d)"
-trap 'rm -rf "${CHAUF_TEST_DIR}"' EXIT
-git init --bare -b main "${CHAUF_TEST_DIR}/remote.git" >/dev/null 2>&1
-git clone "${CHAUF_TEST_DIR}/remote.git" "${CHAUF_TEST_DIR}/seed" >/dev/null 2>&1
-cp -R templates/super-docs-skeleton/. "${CHAUF_TEST_DIR}/seed/"
-mkdir -p "${CHAUF_TEST_DIR}/seed/crews"
-touch "${CHAUF_TEST_DIR}/seed/crews/.gitkeep"
-git -C "${CHAUF_TEST_DIR}/seed" config user.name "Test"
-git -C "${CHAUF_TEST_DIR}/seed" config user.email "test@example.com"
-git -C "${CHAUF_TEST_DIR}/seed" add -A
-git -C "${CHAUF_TEST_DIR}/seed" commit -m "Initial starter" >/dev/null
-git -C "${CHAUF_TEST_DIR}/seed" push -u origin main >/dev/null 2>&1
+SUPER_TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "${SUPER_TEST_DIR}"' EXIT
+git init --bare -b main "${SUPER_TEST_DIR}/remote.git" >/dev/null 2>&1
+git clone "${SUPER_TEST_DIR}/remote.git" "${SUPER_TEST_DIR}/seed" >/dev/null 2>&1
+cp -R templates/super-docs-skeleton/. "${SUPER_TEST_DIR}/seed/"
+mkdir -p "${SUPER_TEST_DIR}/seed/crews"
+touch "${SUPER_TEST_DIR}/seed/crews/.gitkeep"
+git -C "${SUPER_TEST_DIR}/seed" config user.name "Test"
+git -C "${SUPER_TEST_DIR}/seed" config user.email "test@example.com"
+git -C "${SUPER_TEST_DIR}/seed" add -A
+git -C "${SUPER_TEST_DIR}/seed" commit -m "Initial starter" >/dev/null
+git -C "${SUPER_TEST_DIR}/seed" push -u origin main >/dev/null 2>&1
 
-export SCL_SUPER_DOCS_REPO="${CHAUF_TEST_DIR}/remote.git"
-export SCL_SUPER_DOCS_CACHE_DIR="${CHAUF_TEST_DIR}/cache"
+export SCL_SUPER_DOCS_REPO="${SUPER_TEST_DIR}/remote.git"
+export SCL_SUPER_DOCS_CACHE_DIR="${SUPER_TEST_DIR}/cache"
 
 # Scaffold alpha & beta into isolated per-slug sparse clones
 SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
@@ -2308,7 +2308,7 @@ try {
   const promptOk = await fetch(`${baseUrl}/terminal/prompt`, {
     method: 'POST',
     headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-    body: JSON.stringify({ prompt: 'Run launch checks', preserveChauffeur: true }),
+    body: JSON.stringify({ prompt: 'Run launch checks', preserveSuper: true }),
   });
   assert.equal(promptOk.status, 200);
   const pLog = readTmuxLog();

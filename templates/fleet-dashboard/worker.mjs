@@ -59,7 +59,7 @@ function escapeHtml(str = '') {
     .replace(/'/g, '&#39;');
 }
 
-function cleanChaufDocsRepo(raw) {
+function cleanSuperDocsRepo(raw) {
   const s = String(raw || '')
     .trim()
     .replace(/^https?:\/\/github\.com\//i, '')
@@ -350,7 +350,7 @@ export async function probeWorker(tunnel, env) {
     weeklyPace: null,
   };
 
-  const superDocsRepo = cleanChaufDocsRepo(env.SUPER_DOCS_REPO || env.CHAUF_DOCS_REPO || env.ORCA_DOCS_REPO);
+  const superDocsRepo = cleanSuperDocsRepo(env.SUPER_DOCS_REPO);
   const docsBase = superDocsRepo ? `https://github.com/${superDocsRepo}/tree/main/crews/${encodeURIComponent(tunnel.slug)}` : '';
   const docsBlobBase = superDocsRepo ? `https://github.com/${superDocsRepo}/blob/main/crews/${encodeURIComponent(tunnel.slug)}` : '';
 
@@ -469,7 +469,7 @@ export async function handleFleetApi(env, { forceFresh = false } = {}) {
         : Promise.resolve({ enabled: false, error: '', bySlug: {} }),
       listFleetWorkerDocs(env, { forceFresh }).catch((err) => ({ enabled: false, needsToken: false, repo: '', bySlug: {}, error: err instanceof Error ? err.message : String(err) })),
     ]);
-    const superDocsRepo = cleanChaufDocsRepo(env.SUPER_DOCS_REPO || env.CHAUF_DOCS_REPO || env.ORCA_DOCS_REPO);
+    const superDocsRepo = cleanSuperDocsRepo(env.SUPER_DOCS_REPO);
     const activeDocsRepo = docsSummary?.repo || superDocsRepo;
     const workers = await Promise.all(tunnels.map(async (t) => {
       const w = await probeWorker(t, env);
@@ -556,7 +556,6 @@ export async function handleFleetApi(env, { forceFresh = false } = {}) {
       roster: org,
       domain,
       superDocsRepo: activeDocsRepo,
-      chaufDocsRepo: activeDocsRepo,
       mode: env.MCP_BASE_SECRET ? 'full' : 'lite',
       checkedAt: new Date().toISOString(),
       onlineCount: workers.filter((w) => w.online).length,
@@ -795,7 +794,7 @@ function renderDashboardHtml(env) {
   const domain = cleanDomain(env.CF_DOMAIN) || 'mytunnels.fyi';
   const org = String(env.ROSTER_NAME || env.ORG_NAME || '').trim();
   const gcpProjectId = String(env.GCP_PROJECT_ID || '').trim();
-  const rawRuntimeRepo = String(env.SUPER_RUNTIME_REPO || env.CHAUF_RUNTIME_REPO || (org ? `${org}/cc-super` : '')).trim();
+  const rawRuntimeRepo = String(env.SUPER_RUNTIME_REPO || (org ? `${org}/cc-super` : '')).trim();
   const cleanRuntimeRepo = rawRuntimeRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
   const superRuntimeRepoUrl = cleanRuntimeRepo
     ? (/^https?:\/\//i.test(rawRuntimeRepo) ? rawRuntimeRepo.replace(/\.git$/i, '') : `https://github.com/${cleanRuntimeRepo}`)
@@ -2881,7 +2880,7 @@ function renderDashboardHtml(env) {
       const slug = w.slug;
       const rosterName = String(DISPATCH_META.rosterName || DISPATCH_META.orgName || '').trim();
       const gcpProject = String(DISPATCH_META.gcpProjectId || '').trim();
-      const runtimeRepoUrl = String(DISPATCH_META.superRuntimeRepoUrl || DISPATCH_META.chaufRuntimeRepoUrl || '').trim();
+      const runtimeRepoUrl = String(DISPATCH_META.superRuntimeRepoUrl || '').trim();
       const crewOrigin = (w.urls && w.urls.terminal) ? w.urls.terminal.replace(new RegExp('/terminal.*$'), '') : '';
       const dispatchOrigin = window.location.origin || '';
       const lines = [];
@@ -2949,7 +2948,7 @@ function renderDashboardHtml(env) {
         ? latestData.workers.find((item) => item.slug === slug)
         : null;
       const cleanSlug = (w && w.slug) || slug || '<slug>';
-      const repo = (w && w.docs && w.docs.repo) || (latestData && (latestData.superDocsRepo || latestData.chaufDocsRepo)) || '<roster>/super-docs';
+      const repo = (w && w.docs && w.docs.repo) || (latestData && latestData.superDocsRepo) || '<roster>/super-docs';
       const rootDir = (w && w.docs && w.docs.rootDir) || 'crews';
       const docsUrl = (w && w.urls && w.urls.docs) || ('https://github.com/' + repo + '/tree/main/' + rootDir + '/' + encodeURIComponent(cleanSlug));
       if (docsHelpTitleEl) docsHelpTitleEl.textContent = '📄 Super Docs Guide — ' + cleanSlug;
