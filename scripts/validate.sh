@@ -2738,4 +2738,20 @@ try {
 }
 NODE_EOF
 
+echo "26. Verifying Super doc-creation skills (cc-super-docs router, 3 grilling skills, voice protocol) & sync-cc-super.sh..."
+for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-brief cc-super-playbook; do
+  [ -f ".agents/skills/${sk}/SKILL.md" ] || { echo "ERROR: missing .agents/skills/${sk}/SKILL.md" >&2; exit 1; }
+  grep -Fq "name: ${sk}" ".agents/skills/${sk}/SKILL.md" || { echo "ERROR: frontmatter name mismatch in ${sk}" >&2; exit 1; }
+done
+[ -f ".agents/skills/cc-super-docs/references/voice-grill-protocol.md" ] || { echo "ERROR: missing voice-grill-protocol.md" >&2; exit 1; }
+SYNC_TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "${SYNC_TEST_DIR}"' EXIT
+git init --bare -b main "${SYNC_TEST_DIR}/cc-super.git" >/dev/null 2>&1
+SYNC_DRY_OUT="$(./scripts/sync-cc-super.sh --target "${SYNC_TEST_DIR}/cc-super.git" --dry-run)"
+for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-brief cc-super-playbook; do
+  printf '%s' "${SYNC_DRY_OUT}" | grep -Fq ".agents/skills/${sk}/SKILL.md" || { echo "ERROR: sync-cc-super.sh did not stage ${sk}" >&2; exit 1; }
+done
+printf '%s' "${SYNC_DRY_OUT}" | grep -Fq "voice-grill-protocol.md" || { echo "ERROR: sync-cc-super.sh did not stage voice-grill-protocol.md" >&2; exit 1; }
+echo "Super doc-creation skills & sync-cc-super.sh dry-run passed!"
+
 echo "VALIDATION PASSED SUCCESSFULLY."

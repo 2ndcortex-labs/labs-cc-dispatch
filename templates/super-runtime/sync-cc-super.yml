@@ -8,8 +8,7 @@ on:
     branches: [main]
     paths:
       - 'templates/super-runtime/**'
-      - '.agents/skills/cc-super-drive/**'
-      - '.agents/skills/cc-super-docs/**'
+      - '.agents/skills/cc-super-*/**'
       - 'scripts/sync-cc-super.sh'
       - 'scripts/load-env.sh'
       - 'scripts/gsm-fetch.mjs'

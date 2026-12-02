@@ -67,10 +67,10 @@ mkdir -p "${WORK_DIR}/target/.agents/skills" "${WORK_DIR}/target/scripts"
 
 cp "${REPO_ROOT}/templates/super-runtime/AGENTS.md" "${WORK_DIR}/target/AGENTS.md"
 cp "${REPO_ROOT}/templates/super-runtime/README.md" "${WORK_DIR}/target/README.md"
-cp -R "${REPO_ROOT}/.agents/skills/cc-super-drive" \
-  "${WORK_DIR}/target/.agents/skills/"
-cp -R "${REPO_ROOT}/.agents/skills/cc-super-docs" \
-  "${WORK_DIR}/target/.agents/skills/"
+for skill in cc-super-drive cc-super-docs cc-super-manifesto cc-super-brief cc-super-playbook; do
+  cp -R "${REPO_ROOT}/.agents/skills/${skill}" \
+    "${WORK_DIR}/target/.agents/skills/"
+done
 
 for f in \
   load-env.sh \
