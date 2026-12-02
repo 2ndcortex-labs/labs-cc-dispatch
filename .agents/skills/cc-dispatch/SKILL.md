@@ -16,7 +16,7 @@ When this skill is invoked (or when a session starts without an explicit `<proje
 
 > **How would you like to proceed in this session?**
 > 1. **Lead an Existing Crew (`lead <crew-slug>`)** — Assign this Super shift to an existing isolated Railway Claude Code crew (`cc-<crew-slug>` / `rw-<crew-slug>`) and interactively lead Claude Code, shell, or file tasks over its Cloudflare Tunnel. *(Use 1 separate chat thread per crew.)*
-> 2. **Bootstrap a New Isolated Crew (`bootstrap <crew-slug>`)** — Provision a new Cloudflare Tunnel (`cc-<crew-slug>`), DNS CNAMEs, and standalone Railway crew (`Roadwork` or `Solo`) with its own persistent `/workspace` volume, then assign this shift to it. *(Roadwork crews require a `nexus-<crew-slug>` GitHub repository for first-run initialization.)*
+> 2. **Bootstrap a New Isolated Crew (`bootstrap <crew-slug>`)** — Provision a new Cloudflare Tunnel (`cc-<crew-slug>`), DNS CNAMEs, and standalone Railway crew (`Roadwork` or `Utility`) with its own persistent `/workspace` volume, then assign this shift to it. *(Roadwork crews require a `nexus-<crew-slug>` GitHub repository for first-run initialization.)*
 > 3. **Roster Discovery (`list`)** — *(Dispatch view)* Query CC Dispatch (`./scripts/roster-discover.sh`) to list all active `cc-<crew-slug>` / `rw-<crew-slug>` crews in this roster and check their live status and queued orders.
 >
 > *(Need to set up or rotate a roster's Dispatch environment & Secret Manager? Run **`cc-dispatch-org-setup`**.)*

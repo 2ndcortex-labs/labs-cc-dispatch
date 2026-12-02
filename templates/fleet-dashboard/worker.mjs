@@ -703,11 +703,11 @@ export async function handleProvisionWorker(request, env) {
   }
 
   const rawFlavor = String(body.crewType || body.busType || body.workerFlavor || 'roadwork').trim().toLowerCase();
-  if (!['roadwork', 'corhub', 'coach', 'solo', 'bare', 'express'].includes(rawFlavor)) {
-    return jsonResponse({ ok: false, error: 'crewType / workerFlavor must be roadwork (corhub) or solo (bare).' }, 400);
+  if (!['roadwork', 'corhub', 'coach', 'utility', 'solo', 'bare', 'express'].includes(rawFlavor)) {
+    return jsonResponse({ ok: false, error: 'crewType / workerFlavor must be roadwork (corhub) or utility (bare).' }, 400);
   }
-  const workerFlavor = (rawFlavor === 'bare' || rawFlavor === 'solo' || rawFlavor === 'express') ? 'bare' : 'corhub';
-  const crewType = workerFlavor === 'bare' ? 'solo' : 'roadwork';
+  const workerFlavor = (rawFlavor === 'bare' || rawFlavor === 'utility' || rawFlavor === 'solo' || rawFlavor === 'express') ? 'bare' : 'corhub';
+  const crewType = workerFlavor === 'bare' ? 'utility' : 'roadwork';
 
   const billingMode = String(body.billingMode || 'interactive').trim().toLowerCase();
   if (!['interactive', 'anthropic-api', 'openrouter'].includes(billingMode)) {
@@ -1575,7 +1575,7 @@ function renderDashboardHtml(env) {
       <div id="nw-help-panel" class="nw-help-panel">
         <ul class="help-list">
           <li><span class="help-key">Crew Slug</span><span>Lowercase letters, digits, and hyphens (e.g. <code>client-alpha</code>). Creates Railway project <code>cc-&lt;slug&gt;</code>, a persistent <code>/workspace</code> volume, private preview URL <code>https://&lt;slug&gt;-preview.${escapeHtml(domain)}</code>, and Cloudflare Tunnel <code>https://&lt;slug&gt;.${escapeHtml(domain)}</code>.</span></li>
-          <li><span class="help-key">Crew Type</span><span><strong>🚧 Roadwork (Corhub)</strong> installs the full Roadwork framework in <code>/workspace/corhub/nexus</code> (Boss + 6 subagent Workers). <strong>⚡ Solo (Bare)</strong> starts with an empty <code>/workspace</code> (plain Claude Code + persistent <code>/workspace/.config</code> for OAuth &amp; GitHub).</span></li>
+          <li><span class="help-key">Crew Type</span><span><strong>🚧 Roadwork (Corhub)</strong> installs the full Roadwork framework in <code>/workspace/corhub/nexus</code> (Boss + 6 subagent Workers). <strong>🔧 Utility (Bare)</strong> starts with an empty <code>/workspace</code> (plain Claude Code + persistent <code>/workspace/.config</code> for OAuth &amp; GitHub).</span></li>
           <li><span class="help-key">Billing Mode</span><span><strong>Claude Sub</strong> is best for interactive, human-guided projects (persists OAuth on <code>/workspace</code>; enables Remote Control). <strong>Prefer Anthropic API or OpenRouter for recurring / factory / automated crews</strong>: API billing is built for unattended pipelines, avoids draining or hitting shared 5h/7d subscription caps &amp; rationing, and gives exact per-crew USD cost tracking (OpenRouter also unlocks multi-model / lower-cost routing). Keys go straight to Railway encrypted env vars (never stored in D1) and automatically park consumer OAuth so automated runs never fall back to your subscription.</span></li>
           <li><span class="help-key">Initial Work</span><span>Optional first task queued straight into the Dispatch Orderbook so it appears in the crew card's <strong>WORK</strong> section immediately.</span></li>
           <li><span class="help-key">Image (Adv.)</span><span>Pre-built GHCR crew image (defaults to <code>${escapeHtml(defaultWorkerImage(env))}</code>). Make sure the GHCR package is published &amp; Public (or <code>GHCR_TOKEN</code> is synced).</span></li>
@@ -1592,7 +1592,7 @@ function renderDashboardHtml(env) {
             <label for="nw-flavor">Crew Type</label>
             <select id="nw-flavor" name="workerFlavor">
               <option value="roadwork" selected>🚧 Roadwork (Corhub / Full Crew)</option>
-              <option value="solo">⚡ Solo (Bare / empty /workspace)</option>
+              <option value="utility">🔧 Utility (Bare / empty /workspace)</option>
             </select>
           </div>
         </div>
@@ -1752,7 +1752,7 @@ function renderDashboardHtml(env) {
         <pre id="docs-help-prompt" class="help-prompt-pre"></pre>
       </div>
       <ul class="help-list">
-        <li><span class="help-key">Where They Live</span><span id="docs-help-arch">Stored in your roster&rsquo;s private <code>super-docs</code> GitHub repo under <code>crews/&lt;slug&gt;/</code> — strictly separate from the crew&rsquo;s code repo (<code>nexus-&lt;slug&gt;</code> or Solo <code>/workspace</code>). Roster-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>crews/&lt;slug&gt;/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.</span></li>
+        <li><span class="help-key">Where They Live</span><span id="docs-help-arch">Stored in your roster&rsquo;s private <code>super-docs</code> GitHub repo under <code>crews/&lt;slug&gt;/</code> — strictly separate from the crew&rsquo;s code repo (<code>nexus-&lt;slug&gt;</code> or Utility <code>/workspace</code>). Roster-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>crews/&lt;slug&gt;/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.</span></li>
         <li><span class="help-key">How Super Uses Them</span><span>Every Super shift is <strong>ephemeral</strong> (can switch between Antigravity, Codex, or hosts anytime). On Turn 1 it runs <code>super-docs.sh hydrate &lt;slug&gt;</code> to load <code>shared/PLAYBOOK.md</code> + all crew docs, directs Claude Code in the Operator&rsquo;s voice (never revealing <code>super-docs</code> to Claude Code), and saves updated handoff/decisions via <code>super-docs.sh save</code> at shift end.</span></li>
         <li><span class="help-key">Complete Before Leading</span><span><strong><code>northstar.md</code></strong> (destination &amp; definition of done) · <strong><code>manifesto.md</code></strong> (principles, quality bar &amp; non-negotiables) · <strong><code>BRIEF.md</code></strong> (scope, stack, repos &amp; constraints) · <strong><code>PLAYBOOK_local.md</code></strong> (crew-specific rules, test/deploy gates &amp; when to escalate to you).</span></li>
         <li><span class="help-key">Auto-Updated by Super</span><span><strong><code>HANDOFF.md</code></strong> (shift-to-shift baton) and <strong><code>DECISIONS.md</code></strong> (running decision log) are maintained automatically by the Super during &amp; at the end of shifts — optional before Shift 1 unless you already have prior state or locked-in decisions to note.</span></li>
@@ -1777,7 +1777,7 @@ function renderDashboardHtml(env) {
         <pre id="card-help-prompt" class="help-prompt-pre"></pre>
       </div>
       <ul class="help-list">
-        <li><span class="help-key">Status</span><span><strong>Super status</strong> (click Paused to resume Super), <strong>Crew Type</strong> (Roadwork / Solo), live <strong>State</strong> (Shell Idle / Get On Road / Working / Idle), Claude <strong>CC Mode</strong> (Manual / Auto / Accept Edits / Plan / Bypass), and <strong>Billing</strong> mode.</span></li>
+        <li><span class="help-key">Status</span><span><strong>Super status</strong> (click Paused to resume Super), <strong>Crew Type</strong> (Roadwork / Utility), live <strong>State</strong> (Shell Idle / Get On Road / Working / Idle), Claude <strong>CC Mode</strong> (Manual / Auto / Accept Edits / Plan / Bypass), and <strong>Billing</strong> mode.</span></li>
         <li><span class="help-key">Conversation</span><span>Side-by-side <strong>Super</strong> vs <strong>Claude Code</strong> liveness, context window fill &amp; turns (use <code>/autocompact 400k</code> in Terminal for ongoing token efficiency), and recent back-and-forth ticker.</span></li>
         <li><span class="help-key">Work</span><span>Click <strong>+ Work</strong> to queue a Dispatch work item for this crew; the box beside it displays up to 5 active/queued work items (click to open the full Orderbook).</span></li>
         <li><span class="help-key">Controls / Docs</span><span><strong>Assign Super</strong> (1-line copy for an active <code>cc-super</code> chat), <strong>Terminal</strong> (auto-launches Claude when idle), <strong>Control</strong>, <strong>Priority (P0–P3)</strong>, <strong>Pause Super</strong> (when active), <strong>Super Docs</strong> &amp; quick links (hover to preview, click to edit), plus <strong>🌐 Preview</strong> links whenever files exist in <code>/workspace/preview/</code> or a live dev server is running.</span></li>
@@ -2151,7 +2151,7 @@ function renderDashboardHtml(env) {
         if (!isBare && term.needsResumeChecks) {
           return { cls: 'warn', text: '🔄 State: Get Back On Road', tip: 'Session resumed after restart — corhub expects launch checks L1–L8 before continuing.' };
         }
-        return { cls: 'blue', text: '● State: Ready (Idle)', tip: isBare ? 'Solo Claude Code crew is running in /workspace and ready.' : 'Claude Code is running, initialized, and ready for the next instruction.' };
+        return { cls: 'blue', text: '● State: Ready (Idle)', tip: isBare ? 'Utility Claude Code crew is running in /workspace and ready.' : 'Claude Code is running, initialized, and ready for the next instruction.' };
       }
       if (w.claudeActivity === 'working') return { cls: 'ok', text: '● State: Working', tip: 'Claude Code is actively running a turn.' };
       if (w.claudeActivity === 'idle') return { cls: 'blue', text: '● State: Ready (Idle)', tip: 'Claude Code is idle and ready.' };
@@ -2327,10 +2327,10 @@ function renderDashboardHtml(env) {
           const rwTip = 'Railway spend for ' + w.slug + ' — Current: $' + Number(w.railway.currentUsd).toFixed(2) + ' (RAM $' + Number(rb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(rb.cpuUsd || 0).toFixed(2) + ', Disk $' + Number(rb.diskUsd || 0).toFixed(2) + ', Egress $' + Number(rb.networkUsd || 0).toFixed(2) + ') · Est/mo: ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + ' (RAM $' + Number(reb.memoryUsd || 0).toFixed(2) + ', CPU $' + Number(reb.cpuUsd || 0).toFixed(2) + '). Click to open in Railway.';
           railwayBadgeHtml = '<a class="pill railway-pill" href="' + esc(w.railway.dashboardUrl || 'https://railway.com') + '" target="_blank" rel="noopener noreferrer" data-tip="' + esc(rwTip) + '">🚂 $' + Number(w.railway.currentUsd).toFixed(2) + ' · ~$' + Number(w.railway.estimatedUsd || 0).toFixed(2) + '/mo</a>';
         }
-        const isSoloCrew = w.workerFlavor === 'bare' || (w.terminal && w.terminal.workerFlavor === 'bare');
+        const isUtilityCrew = w.workerFlavor === 'bare' || (w.terminal && w.terminal.workerFlavor === 'bare');
         const flavorBadgeHtml = w.fullStatusAvailable
-          ? (isSoloCrew
-              ? '<span class="pill" data-tip="Crew Type: Solo (bare empty /workspace; plain Claude Code).">⚡ Solo</span>'
+          ? (isUtilityCrew
+              ? '<span class="pill" data-tip="Crew Type: Utility (bare empty /workspace; plain Claude Code).">🔧 Utility</span>'
               : '<span class="pill" data-tip="Crew Type: Roadwork (Corhub framework in /workspace/corhub/nexus).">🚧 Roadwork</span>')
           : '';
         const modeStripHtml =
@@ -2961,7 +2961,7 @@ function renderDashboardHtml(env) {
       }
       if (docsHelpArchEl) {
         docsHelpArchEl.innerHTML =
-          'Stored in your roster&rsquo;s private <code>' + esc(repo) + '</code> GitHub repo under <code>' + esc(rootDir) + '/' + esc(cleanSlug) + '/</code> — strictly separate from the crew&rsquo;s code repo (<code>nexus-' + esc(cleanSlug) + '</code> or Solo <code>/workspace</code>). Roster-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>' + esc(rootDir) + '/' + esc(cleanSlug) + '/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.';
+          'Stored in your roster&rsquo;s private <code>' + esc(repo) + '</code> GitHub repo under <code>' + esc(rootDir) + '/' + esc(cleanSlug) + '/</code> — strictly separate from the crew&rsquo;s code repo (<code>nexus-' + esc(cleanSlug) + '</code> or Utility <code>/workspace</code>). Roster-wide policy lives in <code>shared/PLAYBOOK.md</code>; every <code>.md</code> file under <code>' + esc(rootDir) + '/' + esc(cleanSlug) + '/</code> (including <code>notes/*.md</code>) appears automatically as a chip on this card.';
       }
       if (docsHelpModal) docsHelpModal.classList.add('open');
     }
@@ -3090,7 +3090,7 @@ function renderDashboardHtml(env) {
       if (!nwPreviewEl || !nwSlugEl) return;
       const raw = (nwSlugEl.value || '').trim().toLowerCase();
       const s = raw || '<slug>';
-      const fl = (nwFlavorEl && (nwFlavorEl.value === 'solo' || nwFlavorEl.value === 'bare' || nwFlavorEl.value === 'express')) ? 'Solo · bare' : 'Roadwork · corhub';
+      const fl = (nwFlavorEl && (nwFlavorEl.value === 'utility' || nwFlavorEl.value === 'bare' || nwFlavorEl.value === 'solo' || nwFlavorEl.value === 'express')) ? 'Utility · bare' : 'Roadwork · corhub';
       nwPreviewEl.textContent = 'Railway: cc-' + s + ' (' + fl + ') · URL: https://' + s + '.' + DISPATCH_META.domain + '/terminal';
     }
     function syncNewWorkerBilling() {
@@ -3128,7 +3128,7 @@ function renderDashboardHtml(env) {
         e.preventDefault();
         const slug = (nwSlugEl?.value || '').trim().toLowerCase();
         const crewType = nwFlavorEl?.value || 'roadwork';
-        const workerFlavor = (crewType === 'solo' || crewType === 'bare' || crewType === 'express') ? 'bare' : 'corhub';
+        const workerFlavor = (crewType === 'utility' || crewType === 'bare' || crewType === 'solo' || crewType === 'express') ? 'bare' : 'corhub';
         const billingMode = nwBillingEl?.value || 'interactive';
         const apiKey = (nwApiKeyEl?.value || '').trim();
         const model = (document.getElementById('nw-model')?.value || '').trim();
@@ -3158,7 +3158,7 @@ function renderDashboardHtml(env) {
           }
           if (nwApiKeyEl) nwApiKeyEl.value = '';
           if (nwStatusEl) {
-            const typeLabel = (data.crewType || crewType) === 'solo' ? '⚡ Solo' : '🚧 Roadwork';
+            const typeLabel = (data.crewType || crewType) === 'utility' ? '🔧 Utility' : '🚧 Roadwork';
             nwStatusEl.className = 'nw-status ok';
             nwStatusEl.innerHTML =
               '<strong>Crew ' + esc(data.slug) + ' (' + esc(typeLabel) + ') provisioned &amp; deploying!</strong>' +

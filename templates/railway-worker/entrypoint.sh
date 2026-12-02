@@ -10,7 +10,7 @@ fi
 export TMUX_SESSION="${TMUX_SESSION:-claude-work}"
 export WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-roadwork}" | tr '[:upper:]' '[:lower:]')"
 case "${WORKER_FLAVOR}" in
-  bare|solo|express) export WORKER_FLAVOR="bare" ;;
+  bare|utility|solo|express) export WORKER_FLAVOR="bare" ;;
   *) export WORKER_FLAVOR="corhub" ;;
 esac
 export CORHUB_REPO_URL="${CORHUB_REPO_URL:-https://github.com/2ndcortex-labs/corhub}"

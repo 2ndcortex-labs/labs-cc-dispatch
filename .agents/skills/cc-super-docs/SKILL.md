@@ -6,7 +6,7 @@ description: Scaffold, interview, author, and safely save a crew's super-docs (n
 # Skill: Create & Author Super Docs (`crews/<project-slug>/`)
 
 Use this skill inside a **Super session** (Antigravity or Codex running in `cc-super`) whenever:
-- A brand-new **Crew** was provisioned (e.g. via **`+ New Crew`** on CC Dispatch — either **Roadwork** [`corhub`] or **Solo** [`bare`]) and does not yet have completed `super-docs`.
+- A brand-new **Crew** was provisioned (e.g. via **`+ New Crew`** on CC Dispatch — either **Roadwork** [`corhub`] or **Utility** [`bare`]) and does not yet have completed `super-docs`.
 - The Operator asks to *"set up super-docs for `<slug>`"*, *"write/update the docs for `<slug>`"*, or *"prepare `<slug>` for a Super"*.
 - `super-docs.sh hydrate <slug>` reveals empty/placeholder stubs in `crews/<slug>/` — **never start leading a crew until its 4 core direction docs are completed.**
 
@@ -15,7 +15,7 @@ Use this skill inside a **Super session** (Antigravity or Codex running in `cc-s
 ## 0. Mental Model & Architecture (Explain Briefly If Asked)
 
 - **Purpose:** `super-docs` is the **Super's external brain**. Because Super sessions (in Antigravity or Codex) are ephemeral and may hand off across hosts or tools, these markdown files tell the Super *what destination to lead this crew toward, what principles and guardrails to enforce, when to escalate to the Operator, and where the last shift stopped*.
-- **Where they live:** In the roster's private `<roster>/super-docs` GitHub repository — **strictly separate** from the crew's code repository (`nexus-<slug>` or Solo `/workspace`).
+- **Where they live:** In the roster's private `<roster>/super-docs` GitHub repository — **strictly separate** from the crew's code repository (`nexus-<slug>` or Utility `/workspace`).
   - `shared/PLAYBOOK.md` — Roster-wide operating policy (read-only during crew shifts; never modified by crew-scoped saves).
   - `crews/<slug>/` — This crew's own docs (all `.md` files here automatically appear as clickable chips with hover preview on the crew's CC Dispatch card).
 - **Strict Separation from Claude Code:** Claude Code inside the crew never reads `super-docs`. Never mention `super-docs`, `cc-super`, `HANDOFF.md`, or `PLAYBOOK.md` in prompts sent to the crew.
@@ -30,7 +30,7 @@ Use this skill inside a **Super session** (Antigravity or Codex running in `cc-s
        source ./scripts/load-env.sh
 
 2. Identify `<project-slug>` (lowercase letters, digits, hyphens). If not stated by the Operator, run `./scripts/roster-discover.sh` to list active crews and ask which crew to configure.
-3. Check the crew's type (`Roadwork` [`corhub`] vs `Solo` [`bare`]) and live status from `./scripts/roster-discover.sh --json` (so `PLAYBOOK_local.md` and `BRIEF.md` match the crew accurately).
+3. Check the crew's type (`Roadwork` [`corhub`] vs `Utility` [`bare`]) and live status from `./scripts/roster-discover.sh --json` (so `PLAYBOOK_local.md` and `BRIEF.md` match the crew accurately).
 
 ---
 
@@ -59,11 +59,11 @@ Do **not** ask 20 bureaucratic questions. If the Operator already pasted a brief
 
 1. **Destination (`northstar.md`):** What does "done / winning" look like for `<slug>`? What concrete outcomes or milestones define success?
 2. **Principles & Quality Bar (`manifesto.md`):** What non-negotiables, style/architecture rules, security constraints, or UX standards must never be compromised?
-3. **Scope & Context (`BRIEF.md`):** What is the project/product, target repo(s), tech stack, crew type (`Roadwork` vs `Solo`), key constraints, and current phase?
+3. **Scope & Context (`BRIEF.md`):** What is the project/product, target repo(s), tech stack, crew type (`Roadwork` vs `Utility`), key constraints, and current phase?
 4. **Local Operating Rules (`PLAYBOOK_local.md`):**
    - What decisions can the Super make autonomously vs. **must escalate** to the Operator (via `request-feedback.sh`)?
    - Any crew-specific commands, test gates, deployment rules, or pacing/budget preferences?
-   - For **Roadwork** (`corhub`) crews: note Roadwork / `nexus-<slug>` launch-check expectations. For **Solo** (`bare`) crews: note working directory (`/workspace`) and repo conventions.
+   - For **Roadwork** (`corhub`) crews: note Roadwork / `nexus-<slug>` launch-check expectations. For **Utility** (`bare`) crews: note working directory (`/workspace`) and repo conventions.
 5. **Optional Pre-Shift Context (`HANDOFF.md` & `DECISIONS.md`):** These two files are **maintained automatically by the Super across shifts** and do **not** need to be filled out before Shift 1 — only ask if there is already existing work in flight or pre-made decisions to record up front.
 6. **Optional Deep Specs (`notes/*.md`):** Ask if the Operator has any API specs, design notes, or reference checklists worth saving as `notes/<topic>.md` (every `.md` file under `crews/<slug>/` automatically appears as a hover-preview chip on CC Dispatch).
 
@@ -77,7 +77,7 @@ Edit files **only** inside `"${DOCS_DIR}"` (`crews/<slug>/`):
 - **`northstar.md`** — Crisp destination, target user/outcome, and measurable definition of done.
 - **`manifesto.md`** — Guiding principles, quality bar, and hard red lines ("never do X").
 - **`BRIEF.md`** — Concrete project overview, repo URLs, stack, constraints, and current scope.
-- **`PLAYBOOK_local.md`** — Crew-specific overrides/additions to `shared/PLAYBOOK.md`: autonomy boundaries, verification gates, escalation triggers, and Roadwork vs Solo conventions.
+- **`PLAYBOOK_local.md`** — Crew-specific overrides/additions to `shared/PLAYBOOK.md`: autonomy boundaries, verification gates, escalation triggers, and Roadwork vs Utility conventions.
 
 ### Auto-Maintained by Super Across Shifts (Optional Up Front)
 - **`HANDOFF.md`** — Shift-to-shift baton updated automatically at the end of every shift *(only populate before Shift 1 if there is existing in-flight state or prerequisites to record)*.

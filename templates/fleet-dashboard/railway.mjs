@@ -595,7 +595,7 @@ export async function provisionRailwayWorker(env, {
 
   // 4. Upsert runtime environment variables (skipDeploys: true so image + volume land together)
   const rawFlavor = String(workerFlavor || 'roadwork').trim().toLowerCase();
-  const cleanFlavor = (rawFlavor === 'bare' || rawFlavor === 'solo' || rawFlavor === 'express') ? 'bare' : 'corhub';
+  const cleanFlavor = (rawFlavor === 'bare' || rawFlavor === 'utility' || rawFlavor === 'solo' || rawFlavor === 'express') ? 'bare' : 'corhub';
   const variables = {
     PROJECT_SLUG: slug,
     WORKER_FLAVOR: cleanFlavor,

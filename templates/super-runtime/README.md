@@ -1,6 +1,6 @@
 # cc-super
 
-Lightweight, read-only runtime workspace for **Super** (Superintendent) sessions (Antigravity & Codex) that lead isolated Railway Claude Code **Crews** (`Roadwork` or `Solo`) across a **Roster**.
+Lightweight, read-only runtime workspace for **Super** (Superintendent) sessions (Antigravity & Codex) that lead isolated Railway Claude Code **Crews** (`Roadwork` or `Utility`) across a **Roster**.
 
 > **Do not edit this repository directly.** It is automatically synced from `2ndcortex-labs/labs-cc-dispatch`.
 

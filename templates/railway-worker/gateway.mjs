@@ -183,7 +183,7 @@ function getGitHubAuthPaths() {
 
 function getWorkerFlavor() {
   const raw = String(process.env.WORKER_FLAVOR || 'roadwork').trim().toLowerCase();
-  return (raw === 'bare' || raw === 'solo' || raw === 'express') ? 'bare' : 'corhub';
+  return (raw === 'bare' || raw === 'utility' || raw === 'solo' || raw === 'express') ? 'bare' : 'corhub';
 }
 
 function getGitHubStatusSummary() {
@@ -2849,7 +2849,7 @@ function renderTerminalWrapperPage(initialLaunch = null) {
         : (cs.autoCompactPct ? ('Auto-compact: ' + cs.autoCompactPct + '%') : 'Auto-compact: default');
       chips.push(acText);
       chips.push('Suggestions: ' + (cs.promptSuggestionEnabled ? 'On' : 'Off'));
-      chips.push(term.workerFlavor === 'bare' ? 'Crew Type: ⚡ Solo (Bare)' : ('Crew Type: 🚧 Roadwork · Nexus: ' + (term.nexusInitialized ? 'Initialized' : 'Fresh (.gitkeep)')));
+      chips.push(term.workerFlavor === 'bare' ? 'Crew Type: 🔧 Utility (Bare)' : ('Crew Type: 🚧 Roadwork · Nexus: ' + (term.nexusInitialized ? 'Initialized' : 'Fresh (.gitkeep)')));
       if (pv.livePort || (Array.isArray(pv.files) && pv.files.length > 0)) {
         const pvParts = [];
         if (pv.livePort) pvParts.push('Live :' + pv.livePort);

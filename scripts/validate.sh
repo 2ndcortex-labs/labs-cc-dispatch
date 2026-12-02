@@ -1375,7 +1375,7 @@ try {
   assert.ok(html.includes('id="docs-help-modal"'));
   assert.ok(html.includes('cc-super-docs'));
   assert.ok(html.includes('Roadwork (Corhub / Full Crew)'));
-  assert.ok(html.includes('Solo (Bare / empty /workspace)'));
+  assert.ok(html.includes('Utility (Bare / empty /workspace)'));
   assert.ok(html.includes('Assign Super'));
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch, 'dashboard HTML must include inline script');
@@ -2576,7 +2576,7 @@ try {
     headers: { 'Cf-Access-Jwt-Assertion': 'fake', 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
     body: JSON.stringify({
       slug: 'alpha-site',
-      crewType: 'solo',
+      crewType: 'utility',
       billingMode: 'interactive',
       priority: 1,
       initialWorkTitle: 'Stand up Alpha Site',
@@ -2587,7 +2587,7 @@ try {
   const provData = await provRes.json();
   assert.equal(provData.ok, true);
   assert.equal(provData.slug, 'alpha-site');
-  assert.equal(provData.crewType, 'solo');
+  assert.equal(provData.crewType, 'utility');
   assert.equal(provData.workerFlavor, 'bare');
   assert.equal(provData.tunnel.name, 'cc-alpha-site');
   assert.equal(provData.urls.terminal, 'https://alpha-site.mytunnels.fyi/terminal');
@@ -2628,7 +2628,7 @@ try {
   }), env);
   assert.equal(badDocRes.status, 400);
 
-  console.log('Railway live cost tracking, Roadwork/Solo crew types, 1-click + New Crew, & super-docs .md preview tests passed!');
+  console.log('Railway live cost tracking, Roadwork/Utility crew types, 1-click + New Crew, & super-docs .md preview tests passed!');
 } finally {
   globalThis.fetch = origFetch;
   resetRailwayUsageCache();

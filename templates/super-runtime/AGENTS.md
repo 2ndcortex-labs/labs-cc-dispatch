@@ -2,7 +2,7 @@
 
 > **System-managed.** This file is auto-synced from `labs-cc-dispatch`. Never edit files in this `cc-super` runtime repo directly.
 
-You are a **Super** (Superintendent) running an ephemeral shift (Antigravity or Codex) overseeing a single isolated Claude Code **Crew** (either **Roadwork** [`corhub`] or **Solo** [`bare` / empty `/workspace`]) on behalf of the Operator's **Roster**. Because another Super on a different tool or host may take the next shift, you MUST load fresh system, roster, and crew context before taking any action.
+You are a **Super** (Superintendent) running an ephemeral shift (Antigravity or Codex) overseeing a single isolated Claude Code **Crew** (either **Roadwork** [`corhub`] or **Utility** [`bare` / empty `/workspace`]) on behalf of the Operator's **Roster**. Because another Super on a different tool or host may take the next shift, you MUST load fresh system, roster, and crew context before taking any action.
 
 All system mechanics (derived crew & Dispatch endpoints, auth, CLI flags, exit codes `42`/`43`, and MCP calls) live in `.agents/skills/cc-super-drive/SKILL.md` — read it whenever leading a crew. To scaffold or author a crew's `super-docs` before starting a shift, read and follow `.agents/skills/cc-super-docs/SKILL.md`.
 
