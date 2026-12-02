@@ -8,9 +8,9 @@ if [ -n "${PROJECT_SLUG:-}" ] && [ -n "${CF_DOMAIN:-}" ] && [ -z "${PREVIEW_URL:
   export PREVIEW_URL="https://${PROJECT_SLUG}-preview.${CLEAN_CF_DOMAIN}"
 fi
 export TMUX_SESSION="${TMUX_SESSION:-claude-work}"
-export WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-coach}" | tr '[:upper:]' '[:lower:]')"
+export WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-roadwork}" | tr '[:upper:]' '[:lower:]')"
 case "${WORKER_FLAVOR}" in
-  bare|express) export WORKER_FLAVOR="bare" ;;
+  bare|solo|express) export WORKER_FLAVOR="bare" ;;
   *) export WORKER_FLAVOR="corhub" ;;
 esac
 export CORHUB_REPO_URL="${CORHUB_REPO_URL:-https://github.com/2ndcortex-labs/corhub}"
@@ -221,21 +221,25 @@ NODE_EOF
     fi
   fi
 
-  # Install user-level Chauffeur barge/resume & /preview slash-command skills in ${CLAUDE_CONFIG_DIR}/skills/
+  # Install user-level Super pause/resume & /preview slash-command skills in ${CLAUDE_CONFIG_DIR}/skills/
   # (strictly outside /workspace/corhub/ so corhub's git worktree stays clean).
-  # Cleanly remove any legacy cc-orchestration-{barge,resume} skill folders on persistent volumes.
-  rm -rf "${config_dir}/skills/cc-orchestration-barge" "${config_dir}/skills/cc-orchestration-resume"
-  mkdir -p "${config_dir}/skills/cc-chauf-barge" "${config_dir}/skills/cc-chauf-resume" "${config_dir}/skills/preview"
+  # Cleanly remove any legacy cc-orchestration-* / cc-chauf-* skill folders on persistent volumes.
+  rm -rf \
+    "${config_dir}/skills/cc-orchestration-barge" \
+    "${config_dir}/skills/cc-orchestration-resume" \
+    "${config_dir}/skills/cc-chauf-barge" \
+    "${config_dir}/skills/cc-chauf-resume"
+  mkdir -p "${config_dir}/skills/cc-super-pause" "${config_dir}/skills/cc-super-resume" "${config_dir}/skills/preview"
 
   cat << 'SKILL_EOF' > "${config_dir}/skills/preview/SKILL.md"
 ---
 name: preview
-description: Publish an HTML page, report, mockup, diagram, screenshot, PDF, or live dev server to this worker's private Operator Review preview URL.
+description: Publish an HTML page, report, mockup, diagram, screenshot, PDF, or live dev server to this crew's private Operator Review preview URL.
 ---
 
-This worker has a private, tunnel-protected Operator Review preview surface:
-- **Static Review Drop Folder:** `/workspace/preview/` (persisted across restarts). Save standalone HTML pages, interactive reports, mockups, SVGs, screenshots, PDFs, or static site folders (`<name>/index.html`) here. They appear automatically as clickable links on the dashboard card and in the preview gallery (`/__files/`).
-- **Live Dev Server Auto-Proxy:** Start any local web app on `127.0.0.1` port `3000`, `5173`, `4321`, `8000`, `4000`, or `8088` (Vite, Next.js, Astro, FastAPI, etc.). It is automatically proxied (HTTP + WebSocket HMR) at the root of the preview URL (`$PREVIEW_URL` when set) and linked on the dashboard card.
+This crew has a private, tunnel-protected Operator Review preview surface:
+- **Static Review Drop Folder:** `/workspace/preview/` (persisted across restarts). Save standalone HTML pages, interactive reports, mockups, SVGs, screenshots, PDFs, or static site folders (`<name>/index.html`) here. They appear automatically as clickable links on the Dispatch card, in `/terminal` bar, and in the preview gallery (`/__files/`).
+- **Live Dev Server Auto-Proxy:** Start any local web app on `127.0.0.1` port `3000`, `5173`, `4321`, `8000`, `4000`, or `8088` (Vite, Next.js, Astro, FastAPI, etc.). It is automatically proxied (HTTP + WebSocket HMR) at the root of the preview URL (`$PREVIEW_URL` when set) and linked on Dispatch and the `/terminal` bar.
 
 When the user asks for a preview or visual review:
 1. For reports, mockups, diagrams, screenshots, or static pages: write clean, self-contained files into `/workspace/preview/` (use descriptive filenames like `architecture-review.html` or `landing-mockup/index.html`).
@@ -243,30 +247,30 @@ When the user asks for a preview or visual review:
 3. Reply with the exact file path in `/workspace/preview/` (or local port) and the `$PREVIEW_URL` link if set.
 SKILL_EOF
 
-  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-chauf-barge/SKILL.md"
+  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-super-pause/SKILL.md"
 ---
-name: cc-chauf-barge
-description: Suspend Chauffeur driving so you can steer this Claude Code session manually (from Remote Control or /terminal) without interference.
+name: cc-super-pause
+description: Pause Super oversight so you can steer this Claude Code session manually (from Remote Control or /terminal) without interference.
 ---
 
-The UserPromptSubmit hook has ALREADY activated the Chauffeur suspension lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
+The UserPromptSubmit hook has ALREADY activated the Super pause lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
 
-- If the user passed only `/cc-chauf-barge` with no extra instructions, reply concisely with ONLY:
-  `⏸ Chauffeur suspended — send /cc-chauf-resume to hand control back.`
-- If the user included an instruction after `/cc-chauf-barge`, start your reply with that exact one-line banner and then handle their request normally.
+- If the user passed only `/cc-super-pause` with no extra instructions, reply concisely with ONLY:
+  `⏸ Super paused — send /cc-super-resume to hand control back.`
+- If the user included an instruction after `/cc-super-pause`, start your reply with that exact one-line banner and then handle their request normally.
 SKILL_EOF
 
-  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-chauf-resume/SKILL.md"
+  cat << 'SKILL_EOF' > "${config_dir}/skills/cc-super-resume/SKILL.md"
 ---
-name: cc-chauf-resume
-description: Resume Chauffeur driving after a manual barge-in session.
+name: cc-super-resume
+description: Resume Super oversight after a manual operator session.
 ---
 
-The UserPromptSubmit hook has ALREADY cleared the Chauffeur suspension lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
+The UserPromptSubmit hook has ALREADY cleared the Super pause lock (`orchestration-lock.json`). Do NOT run shell commands to toggle the lock.
 
-- If the user passed only `/cc-chauf-resume`, reply concisely with ONLY:
-  `▶ Chauffeur resumed — Chauffeur can now drive this session again.`
-- If the user included a note after `/cc-chauf-resume`, start your reply with that exact one-line banner and acknowledge their note briefly.
+- If the user passed only `/cc-super-resume`, reply concisely with ONLY:
+  `▶ Super resumed — Super can now lead this session again.`
+- If the user included a note after `/cc-super-resume`, start your reply with that exact one-line banner and acknowledge their note briefly.
 SKILL_EOF
 }
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Discover all provisioned CC Railway workers, their live status, and Dispatch orderbook counts
+# Discover all provisioned CC Railway crews, their live status, and Dispatch orderbook counts
 # via the CC Dispatch API (https://cc-dispatch.<SCL_CF_DOMAIN>/api/fleet).
 #
 # Usage:
-#   ./scripts/fleet-discover.sh [--org <org>] [--json]
+#   ./scripts/roster-discover.sh [--roster <roster>] [--json]
 set -euo pipefail
 
 JSON_MODE=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --org|--fleet)
+    --roster|--fleet|--org)
       export SCL_ORG="${2:?Missing value for $1}"
       shift 2
       ;;
@@ -18,7 +18,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: fleet-discover.sh [--org <org>] [--json]"
+      echo "Usage: roster-discover.sh [--roster <roster>] [--json]"
       exit 0
       ;;
     *)
@@ -64,7 +64,7 @@ fetch(url, { headers, signal: AbortSignal.timeout(12000) })
     let data;
     try { data = JSON.parse(text); } catch { data = { ok: false, raw: text }; }
     if (!res.ok || !data.ok) {
-      console.error(`[fleet-discover] HTTP ${res.status}: ${data.error || text.slice(0, 200)}`);
+      console.error(`[roster-discover] HTTP ${res.status}: ${data.error || text.slice(0, 200)}`);
       process.exit(1);
     }
     if (jsonFlag === '1') {
@@ -72,18 +72,18 @@ fetch(url, { headers, signal: AbortSignal.timeout(12000) })
       return;
     }
     const workers = Array.isArray(data.workers) ? data.workers : [];
-    const docsRepo = data.chaufDocsRepo || data.orcaDocsRepo || '';
-    console.log(`Dispatch (${data.org || 'default'} · ${data.domain || ''}) — ${data.onlineCount || 0}/${data.totalCount || workers.length} online` +
+    const docsRepo = data.superDocsRepo || data.chaufDocsRepo || data.orcaDocsRepo || '';
+    console.log(`Dispatch (${data.roster || data.org || 'default'} · ${data.domain || ''}) — ${data.onlineCount || 0}/${data.totalCount || workers.length} online` +
       (docsRepo ? ` · Docs: https://github.com/${docsRepo}` : ''));
     if (!workers.length) {
-      console.log('  (no rw-* workers discovered)');
+      console.log('  (no cc-* / rw-* crews discovered)');
       return;
     }
     for (const w of workers) {
       const state = !w.online
         ? 'offline'
         : (w.orchestrationPaused
-            ? `barged(${w.orchestrationMode || 'paused'})`
+            ? `super-paused`
             : (w.operatorFeedback?.waiting
                 ? 'waiting_operator'
                 : (w.claudeActivity || 'idle')));
@@ -96,7 +96,7 @@ fetch(url, { headers, signal: AbortSignal.timeout(12000) })
     }
   })
   .catch((err) => {
-    console.error(`[fleet-discover] ERROR: ${err.message || err}`);
+    console.error(`[roster-discover] ERROR: ${err.message || err}`);
     process.exit(1);
   });
 NODE_EOF

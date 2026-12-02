@@ -761,8 +761,8 @@ export function setOrchestrationPaused(
       pausedSource: nextLock.pausedSource,
       resumedAt: nextLock.resumedAt,
       promptMessage: paused
-        ? `Chauffeur suspended (${nextLock.pausedReason || 'human-barge'})`
-        : 'Chauffeur resumed',
+        ? `Super paused (${nextLock.pausedReason || 'human-barge'})`
+        : 'Super resumed',
     };
     writeAtomicJson(stateFile, nextState);
   }
@@ -824,11 +824,11 @@ export function consumeAgPromptTicket(promptText, ticketFile = getAgTicketFile()
 
 export function parseOrchestrationSlashCommand(promptText = '') {
   const trimmed = String(promptText || '').trim();
-  const bargeMatch = trimmed.match(/^\/cc-chauf-barge(?:\s+([\s\S]*))?$/i);
+  const bargeMatch = trimmed.match(/^\/(?:cc-super-pause|cc-chauf-barge)(?:\s+([\s\S]*))?$/i);
   if (bargeMatch) {
     return { command: 'barge', remainder: (bargeMatch[1] || '').trim() };
   }
-  const resumeMatch = trimmed.match(/^\/cc-chauf-resume(?:\s+([\s\S]*))?$/i);
+  const resumeMatch = trimmed.match(/^\/(?:cc-super-resume|cc-chauf-resume)(?:\s+([\s\S]*))?$/i);
   if (resumeMatch) {
     return { command: 'resume', remainder: (resumeMatch[1] || '').trim() };
   }

@@ -594,19 +594,25 @@ export async function provisionRailwayWorker(env, {
   }
 
   // 4. Upsert runtime environment variables (skipDeploys: true so image + volume land together)
-  const rawFlavor = String(workerFlavor || 'coach').trim().toLowerCase();
-  const cleanFlavor = (rawFlavor === 'bare' || rawFlavor === 'express') ? 'bare' : 'corhub';
+  const rawFlavor = String(workerFlavor || 'roadwork').trim().toLowerCase();
+  const cleanFlavor = (rawFlavor === 'bare' || rawFlavor === 'solo' || rawFlavor === 'express') ? 'bare' : 'corhub';
   const variables = {
     PROJECT_SLUG: slug,
     WORKER_FLAVOR: cleanFlavor,
     MCP_BEARER_TOKEN: workerToken,
     CF_TUNNEL_TOKEN: tunnelToken,
   };
-  if (env.ORG_NAME) variables.ORG_NAME = String(env.ORG_NAME).trim();
+  const rosterName = String(env.ROSTER_NAME || env.ORG_NAME || '').trim();
+  const superRuntimeRepo = String(env.SUPER_RUNTIME_REPO || env.CHAUF_RUNTIME_REPO || '').trim();
+  const superDocsRepo = String(env.SUPER_DOCS_REPO || env.CHAUF_DOCS_REPO || '').trim();
+  if (rosterName) {
+    variables.ROSTER_NAME = rosterName;
+    variables.ORG_NAME = rosterName;
+  }
   if (env.CF_DOMAIN) variables.CF_DOMAIN = String(env.CF_DOMAIN).trim().replace(/^\*\./, '');
   if (env.GCP_PROJECT_ID) variables.GCP_PROJECT_ID = String(env.GCP_PROJECT_ID).trim();
-  if (env.CHAUF_RUNTIME_REPO) variables.CHAUF_RUNTIME_REPO = String(env.CHAUF_RUNTIME_REPO).trim();
-  if (env.CHAUF_DOCS_REPO) variables.CHAUF_DOCS_REPO = String(env.CHAUF_DOCS_REPO).trim();
+  if (superRuntimeRepo) variables.SUPER_RUNTIME_REPO = superRuntimeRepo;
+  if (superDocsRepo) variables.SUPER_DOCS_REPO = superDocsRepo;
 
   const cleanApiKey = String(apiKey || '').trim();
   const cleanModel = String(model || '').trim();

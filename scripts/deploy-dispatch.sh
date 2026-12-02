@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Deploy the CC Dispatch Fleet Dashboard + D1 Orderbook/Progress Cloudflare Worker
+# Deploy the CC Dispatch Roster Dashboard + D1 Orderbook/Progress Cloudflare Worker
 # and sync its encrypted Worker secrets directly from Google Secret Manager (zero secrets on disk).
 #
 # Usage:
-#   ./scripts/deploy-fleet-dashboard.sh [--org <org>] [--subdomain <name>] [--d1-name <db>] [--lite]
+#   ./scripts/deploy-dispatch.sh [--roster <roster>] [--subdomain <name>] [--d1-name <db>] [--lite]
 #
 # Defaults:
 #   --subdomain cc-dispatch         -> https://cc-dispatch.<SCL_CF_DOMAIN>
@@ -18,7 +18,7 @@ LITE_MODE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --org|--fleet)
+    --roster|--fleet|--org)
       export SCL_ORG="${2:?Missing value for $1}"
       shift 2
       ;;
@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: deploy-fleet-dashboard.sh [--org <org>] [--subdomain <name>] [--d1-name <db>] [--d1-id <uuid>] [--lite]"
+      echo "Usage: deploy-dispatch.sh [--roster <roster>] [--subdomain <name>] [--d1-name <db>] [--d1-id <uuid>] [--lite]"
       exit 0
       ;;
     *)
@@ -59,9 +59,10 @@ HOSTNAME="${SUBDOMAIN}.${CLEAN_DOMAIN}"
 ACCOUNT_ID="${SCL_CF_ACCOUNT_ID:?SCL_CF_ACCOUNT_ID required}"
 CLEAN_CF_API_TOKEN="$(printf '%s' "${SCL_CF_API_TOKEN:?SCL_CF_API_TOKEN required}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+//')"
 ORG_LABEL="${SCL_ORG:-}"
-CLEAN_CHAUF_DOCS_REPO="$(printf '%s' "${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
+CLEAN_SUPER_DOCS_REPO="$(printf '%s' "${SCL_SUPER_DOCS_REPO:-${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-${ORG_LABEL:+${ORG_LABEL}/super-docs}}}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
 GCP_PROJECT_LABEL="${SCL_GCP_PROJECT:-}"
-CHAUF_RUNTIME_REPO_LABEL="$(printf '%s' "${SCL_CHAUF_RUNTIME_REPO:-${ORG_LABEL:+${ORG_LABEL}/cc-chauf}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
+SUPER_RUNTIME_REPO_LABEL="$(printf '%s' "${SCL_SUPER_RUNTIME_REPO:-${SCL_CHAUF_RUNTIME_REPO:-${ORG_LABEL:+${ORG_LABEL}/cc-super}}}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
+SUPER_DOCS_RO_TOKEN_VAL="${SCL_SUPER_DOCS_RO_TOKEN:-${SCL_CHAUF_DOCS_RO_TOKEN:-}}"
 ZONE_ID="${SCL_CF_ZONE_ID:-}"
 ORG_LOWER="$(printf '%s' "${ORG_LABEL}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9._-')"
 WORKER_IMAGE_LABEL="${SCL_RAILWAY_WORKER_IMAGE:-${ORG_LOWER:+ghcr.io/${ORG_LOWER}/cc-railway-worker:latest}}"
@@ -117,13 +118,13 @@ if (start >= 0 && end > start) {
 NODE_EOF
 }
 
-echo "[deploy-fleet-dashboard] Ensuring D1 SQLite database '${D1_NAME}' exists..."
+echo "[deploy-dispatch] Ensuring D1 SQLite database '${D1_NAME}' exists..."
 if [ -z "${D1_ID}" ]; then
   D1_ID="$(resolve_d1_id)"
 fi
 
 if [ -z "${D1_ID}" ]; then
-  echo "[deploy-fleet-dashboard] Creating D1 database '${D1_NAME}'..."
+  echo "[deploy-dispatch] Creating D1 database '${D1_NAME}'..."
   CLOUDFLARE_ACCOUNT_ID="${ACCOUNT_ID}" npx -y wrangler d1 create "${D1_NAME}" >/dev/null
   D1_ID="$(resolve_d1_id)"
 fi
@@ -132,11 +133,11 @@ if [ -z "${D1_ID}" ]; then
   echo "ERROR: Could not resolve D1 database UUID for '${D1_NAME}'" >&2
   exit 1
 fi
-echo "[deploy-fleet-dashboard] Using D1 database '${D1_NAME}' (${D1_ID})."
+echo "[deploy-dispatch] Using D1 database '${D1_NAME}' (${D1_ID})."
 
-node - "${STAGE_DIR}/wrangler.jsonc" "${SUBDOMAIN}" "${ACCOUNT_ID}" "${CLEAN_DOMAIN}" "${HOSTNAME}" "${ORG_LABEL}" "${D1_NAME}" "${D1_ID}" "${CLEAN_CHAUF_DOCS_REPO}" "${GCP_PROJECT_LABEL}" "${CHAUF_RUNTIME_REPO_LABEL}" "${ZONE_ID}" "${WORKER_IMAGE_LABEL}" "${RAILWAY_WORKSPACE_LABEL}" << 'NODE_EOF'
+node - "${STAGE_DIR}/wrangler.jsonc" "${SUBDOMAIN}" "${ACCOUNT_ID}" "${CLEAN_DOMAIN}" "${HOSTNAME}" "${ORG_LABEL}" "${D1_NAME}" "${D1_ID}" "${CLEAN_SUPER_DOCS_REPO}" "${GCP_PROJECT_LABEL}" "${SUPER_RUNTIME_REPO_LABEL}" "${ZONE_ID}" "${WORKER_IMAGE_LABEL}" "${RAILWAY_WORKSPACE_LABEL}" << 'NODE_EOF'
 const fs = require('node:fs');
-const [outPath, name, accountId, domain, hostname, orgName, d1Name, d1Id, chaufDocsRepo, gcpProjectId, chaufRuntimeRepo, zoneId, workerImage, railwayWorkspaceId] = process.argv.slice(2);
+const [outPath, name, accountId, domain, hostname, orgName, d1Name, d1Id, superDocsRepo, gcpProjectId, superRuntimeRepo, zoneId, workerImage, railwayWorkspaceId] = process.argv.slice(2);
 const cfg = {
   name,
   main: 'worker.mjs',
@@ -163,11 +164,12 @@ const cfg = {
   vars: {
     CF_ACCOUNT_ID: accountId,
     CF_DOMAIN: domain,
+    ROSTER_NAME: orgName,
     ORG_NAME: orgName,
     ...(zoneId ? { CF_ZONE_ID: zoneId } : {}),
-    ...(chaufDocsRepo ? { CHAUF_DOCS_REPO: chaufDocsRepo } : {}),
+    ...(superDocsRepo ? { SUPER_DOCS_REPO: superDocsRepo } : {}),
     ...(gcpProjectId ? { GCP_PROJECT_ID: gcpProjectId } : {}),
-    ...(chaufRuntimeRepo ? { CHAUF_RUNTIME_REPO: chaufRuntimeRepo } : {}),
+    ...(superRuntimeRepo ? { SUPER_RUNTIME_REPO: superRuntimeRepo } : {}),
     ...(workerImage ? { RAILWAY_WORKER_IMAGE: workerImage } : {}),
     ...(railwayWorkspaceId ? { RAILWAY_WORKSPACE_ID: railwayWorkspaceId } : {}),
   },
@@ -175,14 +177,14 @@ const cfg = {
 fs.writeFileSync(outPath, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
 NODE_EOF
 
-echo "[deploy-fleet-dashboard] Applying D1 schema.sql (idempotent)..."
+echo "[deploy-dispatch] Applying D1 schema.sql (idempotent)..."
 (cd "${STAGE_DIR}" && npx -y wrangler d1 execute "${D1_NAME}" --remote --yes --file "${STAGE_DIR}/schema.sql" --config "${STAGE_DIR}/wrangler.jsonc" >/dev/null)
 
-echo "[deploy-fleet-dashboard] Deploying Cloudflare Worker '${SUBDOMAIN}' to https://${HOSTNAME}..."
+echo "[deploy-dispatch] Deploying Cloudflare Worker '${SUBDOMAIN}' to https://${HOSTNAME}..."
 (cd "${STAGE_DIR}" && npx -y wrangler deploy --config "${STAGE_DIR}/wrangler.jsonc")
 
-echo "[deploy-fleet-dashboard] Syncing encrypted Worker secrets in memory (never written to disk)..."
-SECRETS_JSON="$(node - "${CLEAN_CF_API_TOKEN}" "${SCL_CF_ACCESS_CLIENT_ID:?SCL_CF_ACCESS_CLIENT_ID required}" "${SCL_CF_ACCESS_CLIENT_SECRET:?SCL_CF_ACCESS_CLIENT_SECRET required}" "${SCL_MCP_BASE_SECRET:-}" "${SCL_ORDERBOOK_INGEST_TOKEN:-}" "${SCL_RAILWAY_API_TOKEN:-}" "${SCL_GHCR_TOKEN:-}" "${SCL_GHCR_USERNAME:-}" "${SCL_CHAUF_DOCS_RO_TOKEN:-}" "${LITE_MODE}" << 'NODE_EOF'
+echo "[deploy-dispatch] Syncing encrypted Worker secrets in memory (never written to disk)..."
+SECRETS_JSON="$(node - "${CLEAN_CF_API_TOKEN}" "${SCL_CF_ACCESS_CLIENT_ID:?SCL_CF_ACCESS_CLIENT_ID required}" "${SCL_CF_ACCESS_CLIENT_SECRET:?SCL_CF_ACCESS_CLIENT_SECRET required}" "${SCL_MCP_BASE_SECRET:-}" "${SCL_ORDERBOOK_INGEST_TOKEN:-}" "${SCL_RAILWAY_API_TOKEN:-}" "${SCL_GHCR_TOKEN:-}" "${SCL_GHCR_USERNAME:-}" "${SUPER_DOCS_RO_TOKEN_VAL}" "${LITE_MODE}" << 'NODE_EOF'
 const [cfToken, cid, csec, baseSecret, ingestTok, railwayTok, ghcrTok, ghcrUser, docsRoTok, liteRaw] = process.argv.slice(2);
 const payload = {
   CF_API_TOKEN: cfToken,
@@ -205,13 +207,13 @@ if (ghcrUser) {
   payload.GHCR_USERNAME = ghcrUser;
 }
 if (docsRoTok) {
-  payload.CHAUF_DOCS_RO_TOKEN = docsRoTok;
+  payload.SUPER_DOCS_RO_TOKEN = docsRoTok;
 }
 process.stdout.write(JSON.stringify(payload));
 NODE_EOF
 )"
 
 printf '%s' "${SECRETS_JSON}" | (cd "${STAGE_DIR}" && npx -y wrangler secret bulk --config "${STAGE_DIR}/wrangler.jsonc")
-unset SECRETS_JSON CLEAN_CF_API_TOKEN
+unset SECRETS_JSON CLEAN_CF_API_TOKEN SUPER_DOCS_RO_TOKEN_VAL
 
-echo "[deploy-fleet-dashboard] Done! Fleet dashboard + D1 Orderbook live at: https://${HOSTNAME}"
+echo "[deploy-dispatch] Done! CC Dispatch + D1 Orderbook live at: https://${HOSTNAME}"

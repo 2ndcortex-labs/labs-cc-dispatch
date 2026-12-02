@@ -1,6 +1,6 @@
 ---
 name: cc-dispatch-bootstrap
-description: Provision a brand-new isolated Railway worker (rw-<project-slug>), persistent /workspace volume, Cloudflare Tunnel, and chauf-docs stubs, deploy templates/railway-worker, and attach.
+description: Provision a brand-new isolated Railway crew (cc-<project-slug>), persistent /workspace volume, Cloudflare Tunnel, and super-docs stubs, deploy templates/railway-worker, and attach.
 ---
 
 # Skill: Bootstrap Isolated Railway Project (`<project-slug>`)
@@ -51,11 +51,14 @@ Always stage `templates/railway-worker/` in a temporary directory so the orchest
     railway volume add --mount-path /workspace --json
 
     railway variable set --skip-deploys \
+      "PROJECT_SLUG=${PROJECT_SLUG}" \
+      "CF_DOMAIN=${SCL_CF_DOMAIN:-}" \
       "MCP_BEARER_TOKEN=${WORKER_TOKEN}" \
       "CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN}" \
+      "ROSTER_NAME=${SCL_ORG:-}" \
       "ORG_NAME=${SCL_ORG:-}" \
       "GCP_PROJECT_ID=${SCL_GCP_PROJECT:-}" \
-      "CHAUF_RUNTIME_REPO=${SCL_CHAUF_RUNTIME_REPO:-${SCL_ORG:+${SCL_ORG}/cc-chauf}}" >/dev/null
+      "SUPER_RUNTIME_REPO=${SCL_SUPER_RUNTIME_REPO:-${SCL_ORG:+${SCL_ORG}/cc-super}}" >/dev/null
     # Default auth is persistent interactive OAuth in CLAUDE_CONFIG_DIR=/workspace/.config/claude (enables Remote Control).
     # Only if the user explicitly requests headless-only mode (disables Remote Control), also pass:
     #   "CLAUDE_CODE_OAUTH_TOKEN=${SCL_CLAUDE_CODE_OAUTH_TOKEN}"
@@ -120,13 +123,13 @@ Complete both credentials steps **before** launching `claude` so `corhub` Initia
 
 2. **Claude Billing / Auth Mode (Default: Persistent Interactive OAuth):**
    - **Default (`interactive` — Remote Control Ready):** Check via `/files` MCP whether `/workspace/.config/claude/.credentials.json` exists. If not, guide the user to open **`https://${WORKER_HOST}/terminal`**, run `claude auth login` → choose **claude.ai** subscription → complete the OAuth login, then reply **`done`**.
-   - **Pay-as-you-go API / OpenRouter (`anthropic-api` or `openrouter`):** If the user wants metered API billing (e.g., for recurring/automated workers), skip `claude auth login` and run `./scripts/worker-billing.sh set "${PROJECT_SLUG}" openrouter` (or `anthropic-api`, optionally `--model <id>`). This pulls `SCL_OPENROUTER_API_KEY` / `SCL_ANTHROPIC_API_KEY` from GSM, sets the Railway env vars cleanly, parks any `.credentials.json` on `/workspace`, disables `--remote-control`, and verifies the live billing badge on Dispatch.
+   - **Pay-as-you-go API / OpenRouter (`anthropic-api` or `openrouter`):** If the user wants metered API billing (e.g., for recurring/automated crews), skip `claude auth login` and run `./scripts/crew-billing.sh set "${PROJECT_SLUG}" openrouter` (or `anthropic-api`, optionally `--model <id>`). This pulls `SCL_OPENROUTER_API_KEY` / `SCL_ANTHROPIC_API_KEY` from GSM, sets the Railway env vars cleanly, parks any `.credentials.json` on `/workspace`, disables `--remote-control`, and verifies the live billing badge on Dispatch.
 
-3. **Scaffold Worker Chauffeur Docs (when `SCL_CHAUF_DOCS_REPO` is configured):**
-   If the org has a `chauf-docs` repo configured in GSM (`SCL_CHAUF_DOCS_REPO`), scaffold starter stubs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, `DECISIONS.md`, `notes/`) so ephemeral Chauffeur shifts can pick up this worker immediately:
+3. **Scaffold Crew Super Docs (when `SCL_SUPER_DOCS_REPO` is configured):**
+   If the roster has a `super-docs` repo configured in GSM (`SCL_SUPER_DOCS_REPO`), scaffold starter stubs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, `DECISIONS.md`, `notes/`) so ephemeral Super shifts can pick up this crew immediately:
 
-       if [ -n "${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}" ]; then
-         ./scripts/chauf-docs.sh scaffold "${PROJECT_SLUG}"
+       if [ -n "${SCL_SUPER_DOCS_REPO:-${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}}" ]; then
+         ./scripts/super-docs.sh scaffold "${PROJECT_SLUG}"
        fi
 
-Once both GitHub repo access (`"connected": true`) and Claude Code login are verified, immediately follow `.agents/skills/cc-chauf-drive/SKILL.md` for `<project-slug>` to run the Directive 2 report check and launch `cd /workspace/corhub/nexus && claude`.
+Once both GitHub repo access (`"connected": true`) and Claude Code login are verified, immediately follow `.agents/skills/cc-super-drive/SKILL.md` for `<project-slug>` to run the Directive 2 report check and launch `cd /workspace/corhub/nexus && claude`.

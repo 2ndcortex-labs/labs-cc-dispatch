@@ -1,6 +1,6 @@
-# Organization Chauffeur Playbook
+# Roster Super Playbook
 
-This playbook defines **how this organization expects Chauffeurs to direct work, communicate, report progress to Dispatch, and handle work orders**. It is owned and edited by the organization. Any worker-specific `workers/<slug>/PLAYBOOK_local.md` may extend or override rules below for that project.
+This playbook defines **how this roster expects Supers to lead work, communicate, report progress to Dispatch, and handle work orders**. It is owned and edited by the Operator. Any crew-specific `crews/<slug>/PLAYBOOK_local.md` may extend or override rules below for that project.
 
 ---
 
@@ -15,13 +15,13 @@ This playbook defines **how this organization expects Chauffeurs to direct work,
   - **What moved forward** (concrete artifacts, commits, verified checks — not vague filler).
   - **Percent estimate** (`0`–`100`) when working an order.
   - **Blockers, risks, or pending Operator questions** (if any).
-  - **Immediate next step** so the Operator and the next Chauffeur see continuity at a glance.
+  - **Immediate next step** so the Operator and the next Super see continuity at a glance.
 
 ---
 
 ## 2. Work Order Handling
 
-- **Startup check:** At the beginning of every shift, inspect the worker's active and queued work orders in Dispatch before inventing new work.
+- **Startup check:** At the beginning of every shift, inspect the crew's active and queued work orders in Dispatch before inventing new work.
   - If an order is already `in_progress`, resume it using `HANDOFF.md` rather than claiming a second order.
   - If no order is active and queued orders exist:
     - **P0 / P1 (Critical / High):** Auto-claim and start immediately unless `BRIEF.md` or `PLAYBOOK_local.md` requires pre-approval.
@@ -43,7 +43,7 @@ Pause and ask the Operator (instead of guessing) whenever:
 - A decision conflicts with `northstar.md`, `manifesto.md`, or `BRIEF.md`.
 - An action is irreversible, public-facing, destructive, or affects billing/production domains.
 - Requirements in a work order are ambiguous in a way that changes user-facing architecture or deliverables.
-- The worker hits repeated errors (2+ failed attempts on the same root cause) or a persistent permission/auth failure.
+- The crew hits repeated errors (2+ failed attempts on the same root cause) or a persistent permission/auth failure.
 
 When escalating, present:
 1. The exact decision needed (1–2 sentences)
@@ -63,7 +63,7 @@ When escalating, present:
 
 ## 5. Shift Handoff Expectations
 
-Because another Chauffeur on a different tool or host may take the next drive:
+Because another Super on a different tool or host may take the next shift:
 - Keep `HANDOFF.md` crisp and current (under ~1 page): active order, current state, open questions, and the exact next 1–3 steps.
-- Record every settled Operator ruling or project gotcha in `DECISIONS.md` with the date so future Chauffeurs never re-ask settled questions.
+- Record every settled Operator ruling or project gotcha in `DECISIONS.md` with the date so future Supers never re-ask settled questions.
 - Keep ad-hoc drafts, research, and checklists neatly inside `notes/`.

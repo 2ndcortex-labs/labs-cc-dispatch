@@ -113,7 +113,7 @@ SET_ADMIN_KEY=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --org|--fleet)
+    --roster|--fleet|--org)
       ORG="${2:?Missing value for $1}"
       shift 2
       ;;
@@ -189,7 +189,7 @@ NODE_EOF
   )"
   upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-admin" "${MERGED_ADMIN}"
   unset NEW_VAL EXISTING_ADMIN MERGED_ADMIN
-  echo "Done! Re-run './scripts/deploy-fleet-dashboard.sh --org ${ORG}' if this secret should be synced to CC Dispatch."
+  echo "Done! Re-run './scripts/deploy-dispatch.sh --roster ${ORG}' if this secret should be synced to CC Dispatch."
   exit 0
 fi
 
@@ -249,16 +249,16 @@ case "${DO_SHARED}" in
     CF_DOMAIN="$(printf '%s' "${CF_DOMAIN}" | tr -d '\r\n ' | sed -E 's#^https?://##; s#^\*\.##; s#/*$##')"
     CF_ACCESS_ID="$(prompt_plain "SCL_CF_ACCESS_CLIENT_ID (Service Token Client ID, ends in .access)")"
     CF_ACCESS_SECRET="$(prompt_secret "SCL_CF_ACCESS_CLIENT_SECRET (Service Token Secret, prefixed cfast_)")"
-    CHAUF_DOCS_REPO="$(prompt_plain "SCL_CHAUF_DOCS_REPO (org Chauffeur docs repo, e.g. ${ORG}/chauf-docs — Enter to skip)" "${ORG}/chauf-docs")"
-    CHAUF_DOCS_REPO="$(printf '%s' "${CHAUF_DOCS_REPO}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
+    SUPER_DOCS_REPO="$(prompt_plain "SCL_SUPER_DOCS_REPO (roster Super docs repo, e.g. ${ORG}/super-docs — Enter to skip)" "${ORG}/super-docs")"
+    SUPER_DOCS_REPO="$(printf '%s' "${SUPER_DOCS_REPO}" | tr -d '\r\n ' | sed -E 's#^https?://github\.com/##; s#\.git$##; s#/*$##')"
 
     SHARED_PAYLOAD="$(printf 'SCL_CF_DOMAIN=%s\nSCL_CF_ACCESS_CLIENT_ID=%s\nSCL_CF_ACCESS_CLIENT_SECRET=%s' \
       "${CF_DOMAIN}" "${CF_ACCESS_ID}" "${CF_ACCESS_SECRET}")"
-    if [ -n "${CHAUF_DOCS_REPO}" ]; then
-      SHARED_PAYLOAD="$(printf '%s\nSCL_CHAUF_DOCS_REPO=%s' "${SHARED_PAYLOAD}" "${CHAUF_DOCS_REPO}")"
+    if [ -n "${SUPER_DOCS_REPO}" ]; then
+      SHARED_PAYLOAD="$(printf '%s\nSCL_SUPER_DOCS_REPO=%s' "${SHARED_PAYLOAD}" "${SUPER_DOCS_REPO}")"
     fi
     upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-shared" "${SHARED_PAYLOAD}"
-    unset CF_DOMAIN CF_ACCESS_ID CF_ACCESS_SECRET CHAUF_DOCS_REPO SHARED_PAYLOAD
+    unset CF_DOMAIN CF_ACCESS_ID CF_ACCESS_SECRET SUPER_DOCS_REPO SHARED_PAYLOAD
     ;;
 esac
 
@@ -282,12 +282,12 @@ case "${DO_ADMIN}" in
       MCP_BASE="$(openssl rand -hex 32)"
       echo "  [OK] Auto-generated fresh 64-char hex SCL_MCP_BASE_SECRET."
     fi
-    echo "  (Optional — press Enter to skip! Default is persistent interactive 'claude auth login' per worker, which enables Remote Control.)"
+    echo "  (Optional — press Enter to skip! Default is persistent interactive 'claude auth login' per crew, which enables Remote Control.)"
     CLAUDE_TOK="$(prompt_secret "SCL_CLAUDE_CODE_OAUTH_TOKEN (optional headless fallback from 'claude setup-token')" "1")"
-    ANTHROPIC_KEY="$(prompt_secret "SCL_ANTHROPIC_API_KEY (optional direct Anthropic API key for pay-as-you-go workers)" "1")"
-    OPENROUTER_KEY="$(prompt_secret "SCL_OPENROUTER_API_KEY (optional OpenRouter key for pay-as-you-go / multi-model workers)" "1")"
-    echo "  (Optional — Fine-Grained GitHub PAT scoped ONLY to chauf-docs with 'Contents: Read-only' so CC Dispatch lists all worker .md files & enables hover previews)"
-    CHAUF_DOCS_RO_TOK="$(prompt_secret "SCL_CHAUF_DOCS_RO_TOKEN (optional read-only GitHub PAT for chauf-docs)" "1")"
+    ANTHROPIC_KEY="$(prompt_secret "SCL_ANTHROPIC_API_KEY (optional direct Anthropic API key for pay-as-you-go crews)" "1")"
+    OPENROUTER_KEY="$(prompt_secret "SCL_OPENROUTER_API_KEY (optional OpenRouter key for pay-as-you-go / multi-model crews)" "1")"
+    echo "  (Optional — Fine-Grained GitHub PAT scoped ONLY to super-docs with 'Contents: Read-only' so CC Dispatch lists all crew .md files & enables hover previews)"
+    SUPER_DOCS_RO_TOK="$(prompt_secret "SCL_SUPER_DOCS_RO_TOKEN (optional read-only GitHub PAT for super-docs)" "1")"
 
     ADMIN_PAYLOAD="$(printf 'SCL_RAILWAY_API_TOKEN=%s\nSCL_CF_API_TOKEN=%s\nSCL_CF_ACCOUNT_ID=%s\nSCL_CF_ZONE_ID=%s\nSCL_MCP_BASE_SECRET=%s' \
       "${RAILWAY_TOK}" "${CF_API_TOK}" "${CF_ACCT_ID}" "${CF_ZONE_ID}" "${MCP_BASE}")"
@@ -300,11 +300,11 @@ case "${DO_ADMIN}" in
     if [ -n "${OPENROUTER_KEY}" ]; then
       ADMIN_PAYLOAD="$(printf '%s\nSCL_OPENROUTER_API_KEY=%s' "${ADMIN_PAYLOAD}" "${OPENROUTER_KEY}")"
     fi
-    if [ -n "${CHAUF_DOCS_RO_TOK}" ]; then
-      ADMIN_PAYLOAD="$(printf '%s\nSCL_CHAUF_DOCS_RO_TOKEN=%s' "${ADMIN_PAYLOAD}" "${CHAUF_DOCS_RO_TOK}")"
+    if [ -n "${SUPER_DOCS_RO_TOK}" ]; then
+      ADMIN_PAYLOAD="$(printf '%s\nSCL_SUPER_DOCS_RO_TOKEN=%s' "${ADMIN_PAYLOAD}" "${SUPER_DOCS_RO_TOK}")"
     fi
     upsert_secret "${GCP_PROJECT}" "${GCLOUD_CFG}" "cce-orchestrator-admin" "${ADMIN_PAYLOAD}"
-    unset RAILWAY_TOK CF_API_TOK CF_ACCT_ID CF_ZONE_ID MCP_BASE CLAUDE_TOK ANTHROPIC_KEY OPENROUTER_KEY CHAUF_DOCS_RO_TOK ADMIN_PAYLOAD
+    unset RAILWAY_TOK CF_API_TOK CF_ACCT_ID CF_ZONE_ID MCP_BASE CLAUDE_TOK ANTHROPIC_KEY OPENROUTER_KEY SUPER_DOCS_RO_TOK ADMIN_PAYLOAD
     ;;
 esac
 

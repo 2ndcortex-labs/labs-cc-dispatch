@@ -1,27 +1,27 @@
 ---
 name: cc-dispatch
-description: Interactive Dispatch entry-point router for CC Railway Claude Code fleets. Immediately prompts the user to choose between Driving an existing worker, Bootstrapping a new isolated worker, or running Fleet Discovery, then routes to the selected workflow.
+description: Interactive Dispatch entry-point router for CC Railway Claude Code rosters. Immediately prompts the user to choose between Leading an existing crew, Bootstrapping a new isolated crew, or running Roster Discovery, then routes to the selected workflow.
 ---
 
 # Skill: CC Dispatch (`cc-dispatch`)
 
 ## Immediate Action on Invocation
 
-First check if multiple organization profiles are configured (`./scripts/org-profile.sh list`).
-- If **no org profiles** exist and `SCL_*` variables are not already set in the environment (or if the user asks to onboard a new organization), read and follow **`.agents/skills/cc-dispatch-org-setup/SKILL.md`**.
-- If **multiple org profiles** exist and `SCL_ORG` is not already set (or named in the user's message), ask the user **which organization** they are working in alongside the 3 workflow options below (and `export SCL_ORG="<org>"` once chosen).
-- If **1 org profile** exists, `scripts/load-env.sh` auto-selects it automatically.
+First check if multiple roster profiles are configured (`./scripts/org-profile.sh list`).
+- If **no roster profiles** exist and `SCL_*` variables are not already set in the environment (or if the user asks to onboard a new roster), read and follow **`.agents/skills/cc-dispatch-org-setup/SKILL.md`**.
+- If **multiple roster profiles** exist and `SCL_ORG` is not already set (or named in the user's message), ask the user **which roster** they are working in alongside the 3 workflow options below (and `export SCL_ORG="<roster>"` once chosen).
+- If **1 roster profile** exists, `scripts/load-env.sh` auto-selects it automatically.
 
 When this skill is invoked (or when a session starts without an explicit `<project-slug>` command), **immediately ask the user which of the 3 operational workflows they want to run**:
 
 > **How would you like to proceed in this session?**
-> 1. **Drive an Existing Worker (`drive <worker-slug>`)** — Bind this Chauffeur shift to an existing isolated Railway Claude Code container (`rw-<worker-slug>`) and interactively guide Claude Code, shell, or file tasks over its Cloudflare Tunnel. *(Use 1 separate chat thread per worker.)*
-> 2. **Bootstrap a New Isolated Worker (`bootstrap <worker-slug>`)** — Provision a new Cloudflare Tunnel (`rw-<worker-slug>`), DNS CNAME, and standalone Railway container with its own persistent `/workspace` volume, then bind this shift to it. *(Requires a `nexus-<worker-slug>` GitHub repository for first-run initialization—either created for you if GitHub access is available, or provided via URL.)*
-> 3. **Fleet Discovery (`list`)** — *(Dispatch view)* Query CC Dispatch (`./scripts/fleet-discover.sh`) or Cloudflare/Railway to list all active `rw-<worker-slug>` workers in this organization and check their live status and queued orders.
+> 1. **Lead an Existing Crew (`lead <crew-slug>`)** — Assign this Super shift to an existing isolated Railway Claude Code crew (`cc-<crew-slug>` / `rw-<crew-slug>`) and interactively lead Claude Code, shell, or file tasks over its Cloudflare Tunnel. *(Use 1 separate chat thread per crew.)*
+> 2. **Bootstrap a New Isolated Crew (`bootstrap <crew-slug>`)** — Provision a new Cloudflare Tunnel (`cc-<crew-slug>`), DNS CNAMEs, and standalone Railway crew (`Roadwork` or `Solo`) with its own persistent `/workspace` volume, then assign this shift to it. *(Roadwork crews require a `nexus-<crew-slug>` GitHub repository for first-run initialization.)*
+> 3. **Roster Discovery (`list`)** — *(Dispatch view)* Query CC Dispatch (`./scripts/roster-discover.sh`) to list all active `cc-<crew-slug>` / `rw-<crew-slug>` crews in this roster and check their live status and queued orders.
 >
-> *(Need to set up or rotate an organization's Dispatch environment & Secret Manager? Run **`cc-dispatch-org-setup`**.)*
+> *(Need to set up or rotate a roster's Dispatch environment & Secret Manager? Run **`cc-dispatch-org-setup`**.)*
 >
-> *Reply with **1**, **2**, or **3** (plus `<worker-slug>` if choosing **1** or **2**).*
+> *Reply with **1**, **2**, or **3** (plus `<crew-slug>` if choosing **1** or **2**).*
 
 *(If the user already provided their choice or `<project-slug>` in the same message that triggered this skill, skip the prompt and proceed directly to the matching option below.)*
 
@@ -39,8 +39,8 @@ Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or s
 
 ## Option 1: Operate an Existing Project (`operate <project-slug>`)
 
-1. If the user selected **Option 1** without naming `<project-slug>`, ask: *"Which `<project-slug>` would you like to attach to?"* (or run **Option 3: Fleet Discovery** first so they can pick from active projects).
-2. Once `<project-slug>` is known, read and follow **`.agents/skills/cc-chauf-drive/SKILL.md`**:
+1. If the user selected **Option 1** without naming `<project-slug>`, ask: *"Which `<project-slug>` would you like to lead?"* (or run **Option 3: Roster Discovery** first so they can pick from active crews).
+2. Once `<project-slug>` is known, read and follow **`.agents/skills/cc-super-drive/SKILL.md`**:
    - Run `./scripts/cc-init.sh --mode operate --skip-cli --skip-validate`.
    - Derive the project token via `./scripts/derive-token.sh <project-slug>` and save session state to `/tmp/cc-session-${SCL_ORG:-default}-${PROJECT_SLUG}.env`.
    - Verify `https://<project-slug>.${SCL_CF_DOMAIN}/health`.
@@ -62,27 +62,20 @@ Ensure the Railway CLI path and secrets (`SCL_*` from Google Secret Manager or s
 3. Proceed with **`.agents/skills/cc-dispatch-bootstrap/SKILL.md`**:
    - Run `./scripts/cc-init.sh --mode bootstrap --skip-validate`.
    - Derive the bearer token (`./scripts/derive-token.sh <project-slug>`) and provision the Cloudflare Tunnel + DNS (`./scripts/provision-cf-tunnel.sh <project-slug>`).
-   - Stage `templates/railway-worker/` in `mktemp -d`, create standalone Railway project `rw-<project-slug>`, attach `/workspace` volume, set variables, and deploy with `railway up --detach`.
-   - Poll `https://<project-slug>.${SCL_CF_DOMAIN}/health` until `{"ok":true}`, complete **Step 5 Pre-Launch Credentials Stand-Up** (primary `nexus-<project-slug>` Fine-Grained Token via `/github-auth` verified with `GET /github-auth/status`, plus one-time persistent `claude auth login` in `/terminal`), and then transition into **Option 1 (`cc-chauf-drive`)** to launch Claude Code with zero credential halt during `corhub` init.
+   - Stage `templates/railway-worker/` in `mktemp -d`, create standalone Railway project `cc-<project-slug>`, attach `/workspace` volume, set variables, and deploy with `railway up --detach`.
+   - Poll `https://<project-slug>.${SCL_CF_DOMAIN}/health` until `{"ok":true}`, complete **Step 5 Pre-Launch Credentials Stand-Up** (primary `nexus-<project-slug>` Fine-Grained Token via `/github-auth` verified with `GET /github-auth/status`, plus one-time persistent `claude auth login` in `/terminal`), and then transition into **Option 1 (`cc-super-drive`)** to launch Claude Code with zero credential halt during `corhub` init.
 
 ---
 
-## Option 3: Fleet Discovery (`list`)
+## Option 3: Roster Discovery (`list`)
 
-1. Query active `rw-*` Cloudflare Tunnels and Railway projects:
+1. Run `./scripts/roster-discover.sh` (or query active `cc-*` / `rw-*` Cloudflare Tunnels and Railway projects):
 
        source ./scripts/load-env.sh
-       CLEAN_TOKEN=$(printf '%s' "${SCL_CF_API_TOKEN:-}" | tr -d '\r\n' | sed -E 's/^[[:space:]"'"'"']+//; s/[[:space:]"'"'"']+$//; s/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+//')
-       if [ -n "${CLEAN_TOKEN}" ] && [ -n "${SCL_CF_ACCOUNT_ID:-}" ]; then
-         echo "=== Active Cloudflare Worker Tunnels (rw-*) ==="
-         curl -fsSL "https://api.cloudflare.com/client/v4/accounts/${SCL_CF_ACCOUNT_ID}/cfd_tunnel?is_deleted=false" \
-           -H "Authorization: Bearer ${CLEAN_TOKEN}" \
-           | jq -r '.result[] | select(.name | startswith("rw-")) | "\(.name | sub("^rw-"; ""))\tTunnel: \(.status)\tID: \(.id)"'
-       fi
+       ./scripts/roster-discover.sh || true
        if [ -n "${SCL_RAILWAY_API_TOKEN:-}" ]; then
          echo "=== Railway Projects ==="
          RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}" railway list || true
        fi
 
-2. For each discovered `<project-slug>`, optionally ping `https://<project-slug>.${SCL_CF_DOMAIN}/health` with `CF-Access-Client-Id` and `CF-Access-Client-Secret` to show whether it is online.
-3. Present the table of discovered `<project-slug>` workers to the user and ask whether they want to **Operate (1)** one of them or **Bootstrap (2)** a new `<project-slug>`.
+2. Present the table of discovered `<project-slug>` crews to the user and ask whether they want to **Lead (1)** one of them or **Bootstrap (2)** a new `<project-slug>`.

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "${1:-}" = "--org" ] || [ "${1:-}" = "--fleet" ]; then
+if [ "${1:-}" = "--roster" ] || [ "${1:-}" = "--fleet" ] || [ "${1:-}" = "--org" ]; then
   export SCL_ORG="${2:?Missing value for $1}"
   shift 2
 fi
 
-PROJECT_SLUG="${1:?Usage: provision-cf-tunnel.sh [--fleet <fleet>] <bus-slug>}"
+PROJECT_SLUG="${1:?Usage: provision-cf-tunnel.sh [--roster <roster>] <crew-slug>}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/load-env.sh"

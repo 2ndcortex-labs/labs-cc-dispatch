@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Fresh-machine & shift preflight helper for cc-chauf operators.
-# Verifies local tools, optionally creates the non-secret org pointer profile
-# (~/.config/cce-orchestrator/orgs/<org>.env), checks gcloud/GSM or SCL_* env auth,
-# and tests chauf-docs git reachability — never prints any secret values.
+# Fresh-machine & shift preflight helper for cc-super operators.
+# Verifies local tools, optionally creates the non-secret roster pointer profile
+# (~/.config/cce-orchestrator/orgs/<roster>.env), checks gcloud/GSM or SCL_* env auth,
+# and tests super-docs git reachability — never prints any secret values.
 #
 # Usage:
-#   ./scripts/chauf-preflight.sh [--org <org>] [--gcp-project <project-id>] [--slug <worker-slug>]
+#   ./scripts/super-preflight.sh [--roster <roster>] [--gcp-project <project-id>] [--slug <crew-slug>]
 set -euo pipefail
 
 export PATH="/workspace/.onboarding/bin:${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:${PATH}"
@@ -19,8 +19,8 @@ SLUG_ARG=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --org)
-      ORG_ARG="${2:?Missing value for --org}"
+    --roster|--fleet|--org)
+      ORG_ARG="${2:?Missing value for $1}"
       shift 2
       ;;
     --gcp-project)
@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: chauf-preflight.sh [--org <org>] [--gcp-project <project-id>] [--slug <worker-slug>]"
+      echo "Usage: super-preflight.sh [--roster <roster>] [--gcp-project <project-id>] [--slug <crew-slug>]"
       exit 0
       ;;
     *)
@@ -46,7 +46,7 @@ ISSUES=0
 note_ok() { echo "  [OK] $1"; }
 note_warn() { echo "  [ACTION NEEDED] $1"; ISSUES=$((ISSUES + 1)); }
 
-echo "=== cc-chauf Preflight ==="
+echo "=== cc-super Preflight ==="
 
 # 1. Core CLI runtimes
 if command -v node >/dev/null 2>&1; then
@@ -77,7 +77,7 @@ if [ -n "${ORG_ARG}" ]; then
     mkdir -p "${CONFIG_HOME}/orgs"
     chmod 700 "${CONFIG_HOME}" "${CONFIG_HOME}/orgs" 2>/dev/null || true
     cat <<EOF_PROFILE > "${ORG_PROFILE_FILE}"
-# Non-secret org pointer created by chauf-preflight.sh
+# Non-secret roster pointer created by super-preflight.sh
 SCL_ORG=${ORG_ARG}
 SCL_GCP_PROJECT=${GCP_PROJECT_ARG}
 SCL_GCLOUD_CONFIG=cce-${ORG_ARG}
@@ -88,9 +88,9 @@ EOF_PROFILE
       printf '%s\n' "${ORG_ARG}" > "${CONFIG_HOME}/current-org"
       chmod 600 "${CONFIG_HOME}/current-org" 2>/dev/null || true
     fi
-    note_ok "Created non-secret org profile: ${ORG_PROFILE_FILE}"
+    note_ok "Created non-secret roster profile: ${ORG_PROFILE_FILE}"
   elif [ -f "${ORG_PROFILE_FILE}" ]; then
-    note_ok "Org profile present: ${ORG_PROFILE_FILE}"
+    note_ok "Roster profile present: ${ORG_PROFILE_FILE}"
   fi
 fi
 
@@ -134,17 +134,17 @@ if [ "${ISSUES}" -eq 0 ]; then
   ); then
     note_ok "Operator credentials loaded & verified (load-env.sh + cc-init.sh)"
   else
-    note_warn "Operator credentials could not be loaded from GSM/env. Verify gcloud Secret Manager access for org '${SCL_ORG:-default}' (project '${GCP_PROJECT_ARG:-check org profile}')."
+    note_warn "Operator credentials could not be loaded from GSM/env. Verify gcloud Secret Manager access for roster '${SCL_ORG:-default}' (project '${GCP_PROJECT_ARG:-check roster profile}')."
   fi
 fi
 
-# 4. Check git access to chauf-docs repo (if configured)
+# 4. Check git access to super-docs repo (if configured)
 if [ "${ISSUES}" -eq 0 ]; then
   DOCS_REPO="$(
     cd "${REPO_ROOT}"
     # shellcheck disable=SC1091
     source ./scripts/load-env.sh >/dev/null 2>&1 || true
-    printf '%s' "${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}"
+    printf '%s' "${SCL_SUPER_DOCS_REPO:-${SCL_CHAUF_DOCS_REPO:-${SCL_ORCA_DOCS_REPO:-}}}"
   )"
   if [ -n "${DOCS_REPO}" ]; then
     case "${DOCS_REPO}" in
@@ -152,9 +152,9 @@ if [ "${ISSUES}" -eq 0 ]; then
       *) DOCS_URL="https://github.com/${DOCS_REPO%.git}.git" ;;
     esac
     if GIT_TERMINAL_PROMPT=0 git ls-remote "${DOCS_URL}" HEAD >/dev/null 2>&1; then
-      note_ok "Git access verified for chauf-docs (${DOCS_REPO})"
+      note_ok "Git access verified for super-docs (${DOCS_REPO})"
     else
-      note_warn "Cannot access chauf-docs repo (${DOCS_REPO}) via git. Authenticate GitHub CLI (gh auth login) or configure git credentials."
+      note_warn "Cannot access super-docs repo (${DOCS_REPO}) via git. Authenticate GitHub CLI (gh auth login) or configure git credentials."
     fi
   fi
 fi
@@ -164,7 +164,7 @@ if [ "${ISSUES}" -gt 0 ]; then
   exit 1
 fi
 
-echo "=== Preflight PASSED — ready to drive${SLUG_ARG:+ '${SLUG_ARG}'} ==="
+echo "=== Preflight PASSED — ready to lead${SLUG_ARG:+ '${SLUG_ARG}'} ==="
 if [ -n "${SLUG_ARG}" ]; then
-  echo "Next: ./scripts/chauf-docs.sh hydrate ${SLUG_ARG}"
+  echo "Next: ./scripts/super-docs.sh hydrate ${SLUG_ARG}"
 fi

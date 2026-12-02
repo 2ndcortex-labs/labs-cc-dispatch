@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Mirror the lightweight runtime-only subset of labs-cc-dispatch
-# into the companion cc-chauf repo (used by both local CLI and GitHub Actions).
+# into the companion cc-super repo (used by both local CLI and GitHub Actions).
 #
 # Usage:
-#   ./scripts/sync-cc-chauf.sh [--target <owner/repo|url>] [--dry-run]
+#   ./scripts/sync-cc-super.sh [--target <owner/repo|url>] [--dry-run]
 set -euo pipefail
 
-TARGET_REPO="${CC_CHAUF_TARGET_REPO:-2ndcortex-labs/cc-chauf}"
+TARGET_REPO="${CC_SUPER_TARGET_REPO:-${CC_CHAUF_TARGET_REPO:-2ndcortex-labs/cc-super}}"
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
@@ -20,7 +20,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: sync-cc-chauf.sh [--target <owner/repo|url>] [--dry-run]"
+      echo "Usage: sync-cc-super.sh [--target <owner/repo|url>] [--dry-run]"
       exit 0
       ;;
     *)
@@ -33,7 +33,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SOURCE_SHA="$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo 'local')"
-SYNC_TOKEN="${CC_CHAUF_SYNC_TOKEN:-${CC_ORCA_SYNC_TOKEN:-}}"
+SYNC_TOKEN="${CC_SUPER_SYNC_TOKEN:-${CC_CHAUF_SYNC_TOKEN:-${CC_ORCA_SYNC_TOKEN:-}}}"
 
 case "${TARGET_REPO}" in
   http://*|https://*|ssh://*|git@*|/*)
@@ -65,11 +65,11 @@ find "${WORK_DIR}/target" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {}
 
 mkdir -p "${WORK_DIR}/target/.agents/skills" "${WORK_DIR}/target/scripts"
 
-cp "${REPO_ROOT}/templates/chauf-runtime/AGENTS.md" "${WORK_DIR}/target/AGENTS.md"
-cp "${REPO_ROOT}/templates/chauf-runtime/README.md" "${WORK_DIR}/target/README.md"
-cp -R "${REPO_ROOT}/.agents/skills/cc-chauf-drive" \
+cp "${REPO_ROOT}/templates/super-runtime/AGENTS.md" "${WORK_DIR}/target/AGENTS.md"
+cp "${REPO_ROOT}/templates/super-runtime/README.md" "${WORK_DIR}/target/README.md"
+cp -R "${REPO_ROOT}/.agents/skills/cc-super-drive" \
   "${WORK_DIR}/target/.agents/skills/"
-cp -R "${REPO_ROOT}/.agents/skills/cc-chauf-docs" \
+cp -R "${REPO_ROOT}/.agents/skills/cc-super-docs" \
   "${WORK_DIR}/target/.agents/skills/"
 
 for f in \
@@ -83,9 +83,9 @@ for f in \
   wait-for-claude.sh \
   request-feedback.sh \
   dispatch.sh \
-  chauf-docs.sh \
-  chauf-preflight.sh \
-  fleet-discover.sh \
+  super-docs.sh \
+  super-preflight.sh \
+  roster-discover.sh \
   cc-init.sh \
   org-profile.sh; do
   cp -p "${REPO_ROOT}/scripts/${f}" "${WORK_DIR}/target/scripts/${f}"
@@ -93,21 +93,21 @@ done
 
 git -C "${WORK_DIR}/target" add -A
 if git -C "${WORK_DIR}/target" diff --cached --quiet; then
-  echo "[sync-cc-chauf] No changes to sync to ${TARGET_REPO}."
+  echo "[sync-cc-super] No changes to sync to ${TARGET_REPO}."
   exit 0
 fi
 
 if [ "${DRY_RUN}" = "1" ]; then
-  echo "[sync-cc-chauf] DRY RUN — changes staged for ${TARGET_REPO}:"
+  echo "[sync-cc-super] DRY RUN — changes staged for ${TARGET_REPO}:"
   git -C "${WORK_DIR}/target" status --short
   exit 0
 fi
 
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  git -C "${WORK_DIR}/target" config user.name "cc-chauf-sync[bot]"
-  git -C "${WORK_DIR}/target" config user.email "cc-chauf-sync[bot]@users.noreply.github.com"
+  git -C "${WORK_DIR}/target" config user.name "cc-super-sync[bot]"
+  git -C "${WORK_DIR}/target" config user.email "cc-super-sync[bot]@users.noreply.github.com"
 fi
 
-git -C "${WORK_DIR}/target" commit -m "Sync cc-chauf runtime from labs-cc-dispatch@${SOURCE_SHA}" >/dev/null
+git -C "${WORK_DIR}/target" commit -m "Sync cc-super runtime from labs-cc-dispatch@${SOURCE_SHA}" >/dev/null
 git -C "${WORK_DIR}/target" push -u origin main
-echo "[sync-cc-chauf] Synced ${TARGET_REPO} from ${SOURCE_SHA}."
+echo "[sync-cc-super] Synced ${TARGET_REPO} from ${SOURCE_SHA}."

@@ -53,8 +53,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-coach}" | tr '[:upper:]' '[:lower:]')"
-if [ "${WORKER_FLAVOR}" = "bare" ] || [ "${WORKER_FLAVOR}" = "express" ]; then
+WORKER_FLAVOR="$(printf '%s' "${WORKER_FLAVOR:-roadwork}" | tr '[:upper:]' '[:lower:]')"
+if [ "${WORKER_FLAVOR}" = "bare" ] || [ "${WORKER_FLAVOR}" = "solo" ] || [ "${WORKER_FLAVOR}" = "express" ]; then
   LAUNCH_DIR="${WORKSPACE_DIR}"
   mkdir -p "${LAUNCH_DIR}"
 else

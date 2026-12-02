@@ -25,12 +25,12 @@ for script in \
   scripts/send-and-wait.sh \
   scripts/request-feedback.sh \
   scripts/dispatch.sh \
-  scripts/chauf-docs.sh \
-  scripts/chauf-preflight.sh \
-  scripts/fleet-discover.sh \
-  scripts/sync-cc-chauf.sh \
-  scripts/worker-billing.sh \
-  scripts/deploy-fleet-dashboard.sh \
+  scripts/super-docs.sh \
+  scripts/super-preflight.sh \
+  scripts/roster-discover.sh \
+  scripts/sync-cc-super.sh \
+  scripts/crew-billing.sh \
+  scripts/deploy-dispatch.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
   templates/railway-worker/cc-launch \
@@ -58,12 +58,12 @@ bash -n \
   scripts/send-and-wait.sh \
   scripts/request-feedback.sh \
   scripts/dispatch.sh \
-  scripts/chauf-docs.sh \
-  scripts/chauf-preflight.sh \
-  scripts/fleet-discover.sh \
-  scripts/sync-cc-chauf.sh \
-  scripts/worker-billing.sh \
-  scripts/deploy-fleet-dashboard.sh \
+  scripts/super-docs.sh \
+  scripts/super-preflight.sh \
+  scripts/roster-discover.sh \
+  scripts/sync-cc-super.sh \
+  scripts/crew-billing.sh \
+  scripts/deploy-dispatch.sh \
   scripts/validate.sh \
   templates/railway-worker/entrypoint.sh \
   templates/railway-worker/cc-launch
@@ -733,7 +733,7 @@ assert cfg.get("remoteControlAtStartup") is True, "remoteControlAtStartup must d
 assert cfg.get("statusLine", {}).get("command") == "node /app/claude-statusline.mjs", "statusLine collector must be configured"
 for ev in ("UserPromptSubmit", "PreToolUse", "Stop", "PermissionRequest", "Notification"):
     assert ev in cfg.get("hooks", {}), f"missing hook {ev}"
-for skill in ("cc-chauf-barge", "cc-chauf-resume"):
+for skill in ("cc-super-pause", "cc-super-resume"):
     p = os.path.join(cfg_dir, "skills", skill, "SKILL.md")
     assert os.path.isfile(p), f"missing user-level skill {p}"
 PY_EOF
@@ -859,8 +859,8 @@ try {
   assert.equal(bargeTurn.state.orchestrationPaused, true);
   assert.equal(bargeTurn.state.pausedReason, 'auto-barge');
   assert.ok(bargeTurn.hookOutput, 'first auto-barge transition must emit hook notice');
-  assert.ok(bargeTurn.hookOutput.systemMessage.includes('Chauffeur suspended'));
-  assert.ok(bargeTurn.hookOutput.hookSpecificOutput.additionalContext.includes('/cc-chauf-resume'));
+  assert.ok(bargeTurn.hookOutput.systemMessage.includes('Super paused'));
+  assert.ok(bargeTurn.hookOutput.hookSpecificOutput.additionalContext.includes('/cc-super-resume'));
 
   // 3. Follow-up human message while already paused -> stays paused, NO repeated banner spam
   const followUp = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: 'Also inspect invoice.ts' });
@@ -917,14 +917,14 @@ try {
   assert.equal(swParsed.state, 'paused_by_human');
   assert.equal(tmuxWriteCount, 0);
 
-  // 5. Async /claude-state/wait?mode=resume wakes up immediately on /cc-chauf-resume
+  // 5. Async /claude-state/wait?mode=resume wakes up immediately on /cc-super-resume
   const resumeWait = fetch(`${base}/claude-state/wait?mode=resume&timeout=5`, {
     headers: { Authorization: 'Bearer test-secret-token-12345' },
   }).then((r) => r.json());
   setTimeout(() => {
-    const resTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-chauf-resume' });
+    const resTurn = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-super-resume' });
     assert.equal(resTurn.state.orchestrationPaused, false);
-    assert.ok(resTurn.hookOutput.systemMessage.includes('Chauffeur resumed'));
+    assert.ok(resTurn.hookOutput.systemMessage.includes('Super resumed'));
   }, 150);
   const resumed = await resumeWait;
   assert.equal(resumed.timedOut, false);
@@ -934,9 +934,9 @@ try {
   const ctrlRes = await fetch(`${base}/control`, { headers: cfHeaders });
   assert.equal(ctrlRes.status, 200);
   const ctrlHtml = await ctrlRes.text();
-  assert.ok(ctrlHtml.includes('Chauffeur Control — demo-barge'));
-  assert.ok(ctrlHtml.includes('Pause Chauffeur on demo-barge'));
-  assert.ok(ctrlHtml.includes('/cc-chauf-barge'));
+  assert.ok(ctrlHtml.includes('Super Control — demo-barge'));
+  assert.ok(ctrlHtml.includes('Pause Super on demo-barge'));
+  assert.ok(ctrlHtml.includes('/cc-super-pause'));
 
   const csrfFail = await fetch(`${base}/orchestration/pause`, { method: 'POST', headers: cfHeaders });
   assert.equal(csrfFail.status, 403);
@@ -960,13 +960,13 @@ try {
   const webResumeJson = await webResume.json();
   assert.equal(webResumeJson.paused, false);
 
-  // 7. Explicit /cc-chauf-barge with inline instruction
-  const explicitBarge = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-chauf-barge check auth.ts' });
+  // 7. Explicit /cc-super-pause (and legacy /cc-chauf-barge) with inline instruction
+  const explicitBarge = processHookPayload({ hook_event_name: 'UserPromptSubmit', prompt: '/cc-super-pause check auth.ts' });
   assert.equal(explicitBarge.state.orchestrationPaused, true);
   assert.equal(explicitBarge.state.pausedReason, 'slash-command');
   assert.ok(explicitBarge.hookOutput.hookSpecificOutput.additionalContext.includes('addressing the user'));
 
-  console.log('Auto-Barge, /cc-chauf-barge & /cc-chauf-resume, /control, and 423 lock tests passed!');
+  console.log('Auto-Pause, /cc-super-pause & /cc-super-resume, /control, and 423 lock tests passed!');
 } finally {
   server.close();
   mockTmux.close();
@@ -1352,12 +1352,12 @@ try {
     new Request('https://cc-orchestrations.mytunnels.fyi/', { headers: { 'Cf-Access-Jwt-Assertion': 'fake-jwt' } }),
     { CF_DOMAIN: 'mytunnels.fyi', ORG_NAME: '2ndcortex-labs', MCP_BASE_SECRET: '0123456789abcdef' }
   )).text();
-  assert.ok(html.includes('🚘 Chauf'));
+  assert.ok(html.includes('👷 Super'));
   assert.ok(html.includes('👤 YOU'));
   assert.ok(html.includes('✦ CC'));
   assert.ok(html.includes('🔔 ASK'));
   assert.ok(html.includes('Operator Feedback Requested'));
-  assert.ok(html.includes('Barge status: Paused'));
+  assert.ok(html.includes('Super: Paused'));
   assert.ok(html.includes('Priority 0 — Critical'));
   assert.ok(html.includes('mode-strip'));
   assert.ok(html.includes('id="tip-box"'));
@@ -1366,16 +1366,17 @@ try {
   assert.ok(html.includes('Fable'));
   assert.ok(html.includes('Use +Work button to add work item'));
   assert.ok(html.includes('+ Work'));
-  assert.ok(html.includes('+ New Bus'));
-  assert.ok(html.includes('Fleet: 2ndcortex-labs'));
+  assert.ok(html.includes('+ New Crew'));
+  assert.ok(html.includes('Roster: 2ndcortex-labs'));
   assert.ok(html.includes('id="fleet-railway-pill"'));
   assert.ok(html.includes('id="new-worker-modal"'));
   assert.ok(html.includes('id="nw-flavor"'));
   assert.ok(html.includes('id="doc-preview-modal"'));
   assert.ok(html.includes('id="docs-help-modal"'));
-  assert.ok(html.includes('cc-chauf-docs'));
-  assert.ok(html.includes('Coach (Corhub / Roadwork)'));
-  assert.ok(html.includes('Express (Bare / empty /workspace)'));
+  assert.ok(html.includes('cc-super-docs'));
+  assert.ok(html.includes('Roadwork (Corhub / Full Crew)'));
+  assert.ok(html.includes('Solo (Bare / empty /workspace)'));
+  assert.ok(html.includes('Assign Super'));
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch, 'dashboard HTML must include inline script');
   new Function(scriptMatch[1]);
@@ -1724,31 +1725,31 @@ assert.ok(db.sqlite.prepare("SELECT id FROM work_orders WHERE id = ?").get(o2.id
 console.log('D1 Orderbook, Progress Feed, isolation, & 60-day retention tests passed!');
 NODE_EOF
 
-echo "21. Testing chauf-docs.sh (sparse clones, scaffold, hydrate, secret guard, rebase-retry), fleet-discover.sh, & Dispatch bonuses..."
+echo "21. Testing super-docs.sh (sparse clones, scaffold, hydrate, secret guard, rebase-retry), roster-discover.sh, & Dispatch bonuses..."
 CHAUF_TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "${CHAUF_TEST_DIR}"' EXIT
 git init --bare -b main "${CHAUF_TEST_DIR}/remote.git" >/dev/null 2>&1
 git clone "${CHAUF_TEST_DIR}/remote.git" "${CHAUF_TEST_DIR}/seed" >/dev/null 2>&1
-cp -R templates/chauf-docs-skeleton/. "${CHAUF_TEST_DIR}/seed/"
-mkdir -p "${CHAUF_TEST_DIR}/seed/workers"
-touch "${CHAUF_TEST_DIR}/seed/workers/.gitkeep"
+cp -R templates/super-docs-skeleton/. "${CHAUF_TEST_DIR}/seed/"
+mkdir -p "${CHAUF_TEST_DIR}/seed/crews"
+touch "${CHAUF_TEST_DIR}/seed/crews/.gitkeep"
 git -C "${CHAUF_TEST_DIR}/seed" config user.name "Test"
 git -C "${CHAUF_TEST_DIR}/seed" config user.email "test@example.com"
 git -C "${CHAUF_TEST_DIR}/seed" add -A
 git -C "${CHAUF_TEST_DIR}/seed" commit -m "Initial starter" >/dev/null
 git -C "${CHAUF_TEST_DIR}/seed" push -u origin main >/dev/null 2>&1
 
-export SCL_CHAUF_DOCS_REPO="${CHAUF_TEST_DIR}/remote.git"
-export SCL_CHAUF_DOCS_CACHE_DIR="${CHAUF_TEST_DIR}/cache"
+export SCL_SUPER_DOCS_REPO="${CHAUF_TEST_DIR}/remote.git"
+export SCL_SUPER_DOCS_CACHE_DIR="${CHAUF_TEST_DIR}/cache"
 
 # Scaffold alpha & beta into isolated per-slug sparse clones
 SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
-  ./scripts/chauf-docs.sh scaffold alpha >/dev/null
+  ./scripts/super-docs.sh scaffold alpha >/dev/null
 SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
-  ./scripts/chauf-docs.sh scaffold beta >/dev/null
+  ./scripts/super-docs.sh scaffold beta >/dev/null
 
-ALPHA_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/chauf-docs.sh path alpha)"
-BETA_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/chauf-docs.sh path beta)"
+ALPHA_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh path alpha)"
+BETA_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh path beta)"
 [ -f "${ALPHA_DIR}/northstar.md" ] && [ -f "${ALPHA_DIR}/manifesto.md" ] && [ -f "${ALPHA_DIR}/PLAYBOOK_local.md" ]
 [ ! -d "$(dirname "${ALPHA_DIR}")/beta" ] || { echo "ERROR: sparse checkout leaked beta into alpha clone" >&2; exit 1; }
 
@@ -1756,7 +1757,7 @@ BETA_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/chauf-docs.sh path beta)"
 printf '# Extra Spec\nUnique note marker 9482\n' > "${ALPHA_DIR}/notes/spec.md"
 # First verify dirty-worktree guard blocks hydrate with exit 3
 set +e
-SCL_SECRET_PROVIDER=shell ./scripts/chauf-docs.sh hydrate alpha --no-live >/dev/null 2>&1
+SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh hydrate alpha --no-live >/dev/null 2>&1
 DIRTY_RC=$?
 set -e
 [ "${DIRTY_RC}" -eq 3 ] || { echo "ERROR: expected exit 3 on dirty worktree, got ${DIRTY_RC}" >&2; exit 1; }
@@ -1765,7 +1766,7 @@ set -e
 printf 'leaked=ghp_1234567890abcdef1234567890abcdef1234\n' > "${ALPHA_DIR}/notes/bad.md"
 set +e
 SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
-  ./scripts/chauf-docs.sh save alpha "should fail" >/dev/null 2>&1
+  ./scripts/super-docs.sh save alpha "should fail" >/dev/null 2>&1
 SEC_RC=$?
 set -e
 [ "${SEC_RC}" -eq 4 ] || { echo "ERROR: expected exit 4 from secret guard, got ${SEC_RC}" >&2; exit 1; }
@@ -1774,19 +1775,19 @@ rm -f "${ALPHA_DIR}/notes/bad.md"
 # Simulate concurrent push from beta before alpha saves (must auto-rebase and push cleanly!)
 printf '\n- Beta update\n' >> "${BETA_DIR}/HANDOFF.md"
 SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
-  ./scripts/chauf-docs.sh save beta "concurrent beta handoff" >/dev/null
+  ./scripts/super-docs.sh save beta "concurrent beta handoff" >/dev/null
 SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
-  ./scripts/chauf-docs.sh save alpha "add alpha note" >/dev/null
+  ./scripts/super-docs.sh save alpha "add alpha note" >/dev/null
 
-HYDRATE_OUT="$(SCL_SECRET_PROVIDER=shell ./scripts/chauf-docs.sh hydrate alpha --no-live)"
-printf '%s' "${HYDRATE_OUT}" | grep -Fq "Organization Chauffeur Playbook"
-printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: workers/alpha/northstar.md"
-printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: workers/alpha/manifesto.md"
-printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: workers/alpha/PLAYBOOK_local.md"
+HYDRATE_OUT="$(SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh hydrate alpha --no-live)"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "Roster Super Playbook"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: crews/alpha/northstar.md"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: crews/alpha/manifesto.md"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: crews/alpha/PLAYBOOK_local.md"
 printf '%s' "${HYDRATE_OUT}" | grep -Fq "Unique note marker 9482"
-unset SCL_CHAUF_DOCS_REPO SCL_CHAUF_DOCS_CACHE_DIR
+unset SCL_SUPER_DOCS_REPO SCL_SUPER_DOCS_CACHE_DIR
 
-# Verify fleet-discover.sh + Dispatch Dashboard bonuses (CHAUF_DOCS_REPO, staleOrder, Pickup, Alerts, Payload drawer)
+# Verify roster-discover.sh + Dispatch Dashboard bonuses (SUPER_DOCS_REPO, staleOrder, Assign Super, Alerts, Payload drawer)
 node --input-type=module << 'NODE_EOF'
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -1854,7 +1855,7 @@ const env = {
   CF_ACCESS_CLIENT_SECRET: 'csec',
   MCP_BASE_SECRET: 'base-secret-test',
   ORG_NAME: '2ndcortex-labs',
-  CHAUF_DOCS_REPO: 'https://github.com/2ndcortex-labs/chauf-docs.git',
+  SUPER_DOCS_REPO: 'https://github.com/2ndcortex-labs/super-docs.git',
   DB: db,
 };
 
@@ -1864,11 +1865,11 @@ try {
   }), env);
   assert.equal(fleetRes.status, 200);
   const fleet = await fleetRes.json();
-  assert.equal(fleet.chaufDocsRepo, '2ndcortex-labs/chauf-docs');
+  assert.equal(fleet.superDocsRepo, '2ndcortex-labs/super-docs');
   assert.equal(fleet.workers.length, 1);
   const w = fleet.workers[0];
-  assert.equal(w.urls.docs, 'https://github.com/2ndcortex-labs/chauf-docs/tree/main/workers/demo-site');
-  assert.equal(w.urls.handoff, 'https://github.com/2ndcortex-labs/chauf-docs/blob/main/workers/demo-site/HANDOFF.md');
+  assert.equal(w.urls.docs, 'https://github.com/2ndcortex-labs/super-docs/tree/main/crews/demo-site');
+  assert.equal(w.urls.handoff, 'https://github.com/2ndcortex-labs/super-docs/blob/main/crews/demo-site/HANDOFF.md');
   assert.ok(w.staleOrder && w.staleOrder.orderId === 'ord_stale1' && w.staleOrder.silentMinutes >= 24);
   assert.equal(fleet.attentionCount, 1, 'stale order must increment attentionCount');
 
@@ -1890,14 +1891,15 @@ try {
   globalThis.fetch = origFetch;
 }
 
-// Test fleet-discover.sh against a real local HTTP mock
+// Test roster-discover.sh against a real local HTTP mock
 const srv = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({
     ok: true,
     org: 'demo-org',
+    roster: 'demo-org',
     domain: 'mytunnels.fyi',
-    chaufDocsRepo: 'demo-org/chauf-docs',
+    superDocsRepo: 'demo-org/super-docs',
     onlineCount: 1,
     totalCount: 1,
     workers: [{ slug: 'demo-site', online: true, claudeActivity: 'idle', rationing: { priority: 'P1' }, orderbook: { queuedCount: 2, activeOrder: null }, urls: { terminal: 'https://demo-site.mytunnels.fyi/terminal' } }],
@@ -1906,7 +1908,7 @@ const srv = http.createServer((req, res) => {
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 const port = srv.address().port;
 try {
-  const { stdout: out } = await execFileAsync('./scripts/fleet-discover.sh', [], {
+  const { stdout: out } = await execFileAsync('./scripts/roster-discover.sh', [], {
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -1915,15 +1917,15 @@ try {
       SCL_DISPATCH_URL: `http://127.0.0.1:${port}`,
     },
   });
-  assert.ok(out.includes('demo-site') && out.includes('2 queued') && out.includes('demo-org/chauf-docs'));
+  assert.ok(out.includes('demo-site') && out.includes('2 queued') && out.includes('demo-org/super-docs'));
 } finally {
   srv.close();
 }
 
-console.log('chauf-docs.sh, fleet-discover.sh, and Dispatch bonus tests passed!');
+console.log('super-docs.sh, roster-discover.sh, and Dispatch bonus tests passed!');
 NODE_EOF
 
-echo "22. Testing worker billing modes (interactive/anthropic-api/openrouter), OAuth parking, cost capture, & API rationing bypass..."
+echo "22. Testing crew billing modes (interactive/anthropic-api/openrouter), OAuth parking, cost capture, & API rationing bypass..."
 TMP_BILL_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_BILL_DIR}"' EXIT
 mkdir -p "${TMP_BILL_DIR}/ws/corhub/nexus" "${TMP_BILL_DIR}/cfg/skills/cc-orchestration-barge"
@@ -1940,7 +1942,7 @@ CLAUDE_CONFIG_DIR="${TMP_BILL_DIR}/cfg" ANTHROPIC_BASE_URL="https://openrouter.a
 [ ! -f "${TMP_BILL_DIR}/cfg/.credentials.json" ] || { echo "ERROR: .credentials.json must be parked in OpenRouter mode" >&2; exit 1; }
 [ -f "${TMP_BILL_DIR}/cfg/.credentials.json.paused" ] || { echo "ERROR: .credentials.json.paused missing" >&2; exit 1; }
 [ ! -d "${TMP_BILL_DIR}/cfg/skills/cc-orchestration-barge" ] || { echo "ERROR: legacy skill dir must be removed" >&2; exit 1; }
-[ -f "${TMP_BILL_DIR}/cfg/skills/cc-chauf-barge/SKILL.md" ] && [ -f "${TMP_BILL_DIR}/cfg/skills/cc-chauf-resume/SKILL.md" ]
+[ -f "${TMP_BILL_DIR}/cfg/skills/cc-super-pause/SKILL.md" ] && [ -f "${TMP_BILL_DIR}/cfg/skills/cc-super-resume/SKILL.md" ]
 
 # Verify cc-launch skips --remote-control in OpenRouter mode even if credentials exist
 OR_LAUNCH="$(WORKSPACE_DIR="${TMP_BILL_DIR}/ws" CLAUDE_CONFIG_DIR="${TMP_BILL_DIR}/cfg" CLAUDE_BIN="${TMP_BILL_DIR}/fake-claude" \
@@ -2114,7 +2116,7 @@ try {
   assert.ok(termHtml.includes('id="help-btn"'), 'wrapper should include ? help button');
   assert.ok(termHtml.includes('id="help-backdrop"'), 'wrapper should include help guide dialog');
   assert.ok(termHtml.includes('id="help-snapshot"') && termHtml.includes('id="help-full-prompt"') && termHtml.includes('id="help-copy-full-btn"'), 'wrapper should include dynamic help snapshot and full prompt copy box');
-  assert.ok(termHtml.includes('🛞 Hand the Wheel') && termHtml.includes('Take the wheel on '), 'wrapper should use Hand the Wheel label and Take the wheel prompt');
+  assert.ok(termHtml.includes('👷 Assign Super') && termHtml.includes('Super, take the lead on '), 'wrapper should use Assign Super label and Super prompt');
   assert.ok(termHtml.includes('src="/terminal/?embed=1"'), 'wrapper should embed raw ttyd');
   assert.ok(termHtml.includes('href="/terminal/?raw=1"'), 'wrapper should include Raw escape hatch link');
   assert.ok(termHtml.includes('Auto-resuming last Claude session'), 'wrapper should announce auto-resume');
@@ -2202,7 +2204,7 @@ try {
   assert.equal(stData.lastSessionId, 'sess-abc-123');
   assert.equal(stData.orgMeta.orgName, 'demo-org');
   assert.equal(stData.orgMeta.gcpProject, 'demo-gcp-proj');
-  assert.equal(stData.orgMeta.chaufRuntimeRepoUrl, 'https://github.com/demo-org/cc-chauf');
+  assert.equal(stData.orgMeta.superRuntimeRepoUrl, 'https://github.com/demo-org/cc-super');
   assert.equal(stData.terminal.needsResumeChecks, false, 'uninitialized nexus should show Get On Road, not needsResumeChecks');
   assert.ok(stData.preview && Array.isArray(stData.preview.files), '/terminal/status should include preview summary');
   assert.ok(stData.preview.files.some((f) => f.name === 'demo.html' && f.urlPath === '/__files/demo.html'), '/terminal/status should list files in /workspace/preview/');
@@ -2499,18 +2501,18 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes('/cfd_tunnel/tun-alpha/token')) {
     return new Response(JSON.stringify({ success: true, result: 'mock-cf-tunnel-token-alpha' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
-  if (u.includes('api.github.com/repos/2ndcortex-labs/chauf-docs/git/trees/main')) {
+  if (u.includes('api.github.com/repos/2ndcortex-labs/super-docs/git/trees/main')) {
     return new Response(JSON.stringify({
       tree: [
-        { type: 'blob', path: 'workers/test-worker/BRIEF.md' },
-        { type: 'blob', path: 'workers/test-worker/HANDOFF.md' },
-        { type: 'blob', path: 'workers/test-worker/notes/spec.md' },
-        { type: 'blob', path: 'workers/test-worker/northstar.md' },
-        { type: 'blob', path: 'workers/test-worker/ignore.txt' },
+        { type: 'blob', path: 'crews/test-worker/BRIEF.md' },
+        { type: 'blob', path: 'crews/test-worker/HANDOFF.md' },
+        { type: 'blob', path: 'crews/test-worker/notes/spec.md' },
+        { type: 'blob', path: 'crews/test-worker/northstar.md' },
+        { type: 'blob', path: 'crews/test-worker/ignore.txt' },
       ],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
-  if (u.includes('api.github.com/repos/2ndcortex-labs/chauf-docs/contents/workers/test-worker/notes/spec.md')) {
+  if (u.includes('api.github.com/repos/2ndcortex-labs/super-docs/contents/crews/test-worker/notes/spec.md')) {
     return new Response('# Spec\n\nAll good.', { status: 200, headers: { 'Content-Type': 'text/plain' } });
   }
 
@@ -2534,11 +2536,11 @@ try {
     MCP_BASE_SECRET: '0123456789abcdef',
     RAILWAY_API_TOKEN: 'rw-tok',
     RAILWAY_WORKER_IMAGE: 'ghcr.io/2ndcortex-labs/cc-railway-worker:latest',
-    CHAUF_DOCS_REPO: '2ndcortex-labs/chauf-docs',
-    CHAUF_DOCS_RO_TOKEN: 'ghp_mock_ro',
+    SUPER_DOCS_REPO: '2ndcortex-labs/super-docs',
+    SUPER_DOCS_RO_TOKEN: 'ghp_mock_ro',
   };
 
-  // A. Fleet Railway usage sums ONLY rw-* projects (ignores Externalities Endpoints) and caches 5m
+  // A. Roster Railway usage sums ONLY cc-*/rw-* projects (ignores Externalities Endpoints) and caches 5m
   resetRailwayUsageCache();
   const u1 = await getFleetRailwayUsage(env, { nowMs: 1000000 });
   assert.equal(u1.enabled, true);
@@ -2574,7 +2576,7 @@ try {
     headers: { 'Cf-Access-Jwt-Assertion': 'fake', 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
     body: JSON.stringify({
       slug: 'alpha-site',
-      busType: 'express',
+      crewType: 'solo',
       billingMode: 'interactive',
       priority: 1,
       initialWorkTitle: 'Stand up Alpha Site',
@@ -2585,7 +2587,7 @@ try {
   const provData = await provRes.json();
   assert.equal(provData.ok, true);
   assert.equal(provData.slug, 'alpha-site');
-  assert.equal(provData.busType, 'express');
+  assert.equal(provData.crewType, 'solo');
   assert.equal(provData.workerFlavor, 'bare');
   assert.equal(provData.tunnel.name, 'cc-alpha-site');
   assert.equal(provData.urls.terminal, 'https://alpha-site.mytunnels.fyi/terminal');
@@ -2604,7 +2606,7 @@ try {
   assert.ok(provData.initialOrder && provData.initialOrder.title === 'Stand up Alpha Site');
   assert.equal(provData.initialOrder.priority, 1);
 
-  // D. Read-only chauf-docs .md lister + hover preview content endpoint + path traversal guard
+  // D. Read-only super-docs .md lister + hover preview content endpoint + path traversal guard
   resetDocsCache();
   assert.equal(validateDocRelPath('../secret.md'), '');
   assert.equal(validateDocRelPath('notes/spec.md'), 'notes/spec.md');
@@ -2626,7 +2628,7 @@ try {
   }), env);
   assert.equal(badDocRes.status, 400);
 
-  console.log('Railway live cost tracking, bare/corhub flavor, 1-click + New Worker, & chauf-docs .md preview tests passed!');
+  console.log('Railway live cost tracking, Roadwork/Solo crew types, 1-click + New Crew, & super-docs .md preview tests passed!');
 } finally {
   globalThis.fetch = origFetch;
   resetRailwayUsageCache();
