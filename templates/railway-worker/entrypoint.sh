@@ -17,10 +17,30 @@ export CORHUB_REPO_URL="${CORHUB_REPO_URL:-https://github.com/2ndcortex-labs/cor
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${WORKSPACE_DIR}/.config}"
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-${XDG_CONFIG_HOME}/git/config}"
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-${XDG_CONFIG_HOME}/claude}"
+if [ -z "${CREW_SECRETS_FILE:-}" ]; then
+  if [ -d /run ] && [ -w /run ]; then
+    export CREW_SECRETS_FILE="/run/crew-secrets.env"
+  else
+    export CREW_SECRETS_FILE="${XDG_CONFIG_HOME}/crew-secrets.env"
+  fi
+fi
 
 mkdir -p "${WORKSPACE_DIR}" "${PREVIEW_DIR}" "${XDG_CONFIG_HOME}/git" "${CLAUDE_CONFIG_DIR}"
 chmod 700 "${XDG_CONFIG_HOME}" "${CLAUDE_CONFIG_DIR}"
 [ -f "${GIT_CONFIG_GLOBAL}" ] || : > "${GIT_CONFIG_GLOBAL}"
+
+# Auto-source hot-injected per-crew tooling secrets in interactive & non-interactive bash shells
+if [ ! -f "${CREW_SECRETS_FILE}" ]; then
+  mkdir -p "$(dirname "${CREW_SECRETS_FILE}")"
+  : > "${CREW_SECRETS_FILE}"
+  chmod 600 "${CREW_SECRETS_FILE}"
+fi
+export BASH_ENV="${CREW_SECRETS_FILE}"
+if [ -d /root ] && [ -w /root ]; then
+  if ! grep -Fq "CREW_SECRETS_FILE" /root/.bashrc 2>/dev/null; then
+    printf '\n[ -r "${CREW_SECRETS_FILE:-/run/crew-secrets.env}" ] && . "${CREW_SECRETS_FILE:-/run/crew-secrets.env}"\n' >> /root/.bashrc
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 # 1. Directive 2: Idempotent Claude Code Project Instance Setup in <root> (/workspace)

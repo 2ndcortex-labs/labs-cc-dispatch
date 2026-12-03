@@ -93,7 +93,7 @@ The human Operator can step in directly in CC at any moment (via web terminal, C
   - `crews/<slug>/DECISIONS.md`
   - `crews/<slug>/notes/**` (and other working notes under `crews/<slug>/`)
 - **Do not touch CC's nexus directly:** Never write into `/workspace/corhub/nexus/` on a Railway crew — CC is the single writer for `nexus-<project>`.
-- **No secrets or binaries in git:** Never write tokens, API keys, passwords, cookies, or large binaries into `<roster>/super-docs`. Keep heavy artifacts on the crew's `/workspace/.super-artifacts/` and summarize or link them instead.
+- **No secrets or binaries in git:** Never write tokens, API keys, passwords, cookies, or large binaries into `<roster>/super-docs`. Keep heavy artifacts on the crew's `/workspace/.super-artifacts/` and summarize or link them instead. Manage per-crew dev/CLI **tooling** secrets strictly through `./scripts/crew-secrets.sh` (backed by isolated GSM `crew-tooling-<slug>`, synced live with zero restart, and completely separate from app/prod operational secret stores).
 - **Operator Visual Review (`/workspace/preview/` & live dev servers):** Every crew exposes a dedicated private preview origin at `https://<slug>-preview.<domain>` behind Cloudflare Access (zero public ports). Whenever you want the Operator to visually review an HTML report, mockup, diagram, screenshot, PDF, or running web app, ask CC naturally (in Operator persona) to save it into `/workspace/preview/` or start a local dev server on port `3000`, `5173`, `4321`, or `8000` — links automatically appear on the crew's Dispatch card and `/terminal` bar, and you can include the preview URL in `request-feedback.sh`, Dispatch progress updates, and `HANDOFF.md`.
 
 ---

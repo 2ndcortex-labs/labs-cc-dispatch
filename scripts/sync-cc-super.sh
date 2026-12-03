@@ -84,6 +84,7 @@ for f in \
   request-feedback.sh \
   dispatch.sh \
   super-docs.sh \
+  crew-secrets.sh \
   super-preflight.sh \
   roster-discover.sh \
   cc-init.sh \

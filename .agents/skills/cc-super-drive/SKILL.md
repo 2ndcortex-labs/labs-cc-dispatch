@@ -206,3 +206,17 @@ Every roster has a persistent Cloudflare D1 (SQLite, 60-day retention) Dispatch 
   - **Saved files (`/workspace/preview/`):** Ask CC naturally (in Operator persona) to save HTML reports, interactive mockups, diagrams, screenshots, PDFs, or static bundles into `/workspace/preview/` → served at `/__files/<name>` (and linked automatically on the crew's Dispatch card and `/terminal` bar).
   - **Live dev server:** Ask CC to run a local web app on `127.0.0.1` port `3000`, `5173`, `4321`, `8000`, `4000`, or `8088` → auto-proxied (HTTP + WebSocket HMR) at the root of `https://${PROJECT_SLUG}-preview.${SCL_CF_DOMAIN}` and shown as a **`🚀 Live App`** badge on the crew's Dispatch card and `/terminal` bar.
   - Include the private preview URL in `request-feedback.sh`, Dispatch progress updates, or `HANDOFF.md` whenever requesting Operator visual review.
+
+## Per-Crew Tooling Secret Stores (`crew-secrets.sh`)
+
+Each Crew has its own isolated **tooling secret store** in the roster's GCP Secret Manager (`crew-tooling-<slug>`) for dev/build/CLI tooling credentials (e.g., scoped GitHub PATs, Wrangler preview tokens, npm/GHCR registry tokens, MCP/browser tooling keys) — **strictly distinct** from any project app/production operational secret stores.
+
+- **List key names only (never values):** `./scripts/crew-secrets.sh list <slug>`
+- **Copy an Operator-approved tooling secret into a Crew (zero values printed to chat):**
+  `./scripts/crew-secrets.sh copy-from <slug> cce-tooling-pool <KEY> [--as <TARGET_KEY>]`
+- **Inject a newly generated/piped tooling secret (never pass raw values as CLI args):**
+  `printf '%s' "$VAL" | ./scripts/crew-secrets.sh set <slug> <KEY> --from-stdin`
+- **Remove a tooling secret:** `./scripts/crew-secrets.sh unset <slug> <KEY>`
+- **Re-sync GSM → live container (`POST /secrets/sync`, zero restart via `0600` env file + `tmux set-environment`) + Railway vars:**
+  `./scripts/crew-secrets.sh sync <slug>`
+- **Hard guardrails:** Never copy from `cce-orchestrator-admin` or `cce-orchestrator-shared`; never overwrite reserved platform/billing keys (`SCL_*`, `MCP_BEARER_TOKEN`, `ANTHROPIC_*`, `CF_TUNNEL_TOKEN`); never record secret values in `super-docs` (names/scopes only in `BRIEF.md`).

@@ -25,6 +25,10 @@ import {
   createPreviewServer,
   getPreviewSummary,
 } from './preview-server.mjs';
+import {
+  readCrewSecretsStatus,
+  syncCrewSecrets,
+} from './crew-secrets.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const PREVIEW_PORT = Number(process.env.PREVIEW_PORT ?? 8081);
@@ -3324,6 +3328,7 @@ export function isAuthorized(req) {
   const cfBrowserPaths = new Set([
     '/github-auth',
     '/github-auth/status',
+    '/secrets/keys',
     '/control',
     '/orchestration/status',
     '/orchestration/pause',
@@ -3442,6 +3447,50 @@ export const server = http.createServer((req, res) => {
     const status = getGitHubStatusSummary();
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, worker: slug, ...status }));
+  }
+  if (req.method === 'GET' && urlObj.pathname === '/secrets/keys') {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const status = readCrewSecretsStatus();
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, worker: slug, ...status }));
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/secrets/sync') {
+    if (!isValidToken(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: 'Bearer token required for /secrets/sync' }));
+    }
+    const chunks = [];
+    let totalBytes = 0;
+    let tooLarge = false;
+    req.on('data', (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes <= 512 * 1024) chunks.push(chunk);
+      else tooLarge = true;
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        res.writeHead(413, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+      }
+      let body = {};
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8').trim();
+        body = raw ? JSON.parse(raw) : {};
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: 'Invalid JSON payload' }));
+      }
+      try {
+        const result = syncCrewSecrets(body);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ worker: process.env.PROJECT_SLUG || 'claude-worker', ...result }));
+      } catch (err) {
+        const status = Number(err?.status) || 400;
+        res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: err?.message || 'Failed to sync tooling secrets' }));
+      }
+    });
+    return;
   }
   if (req.method === 'GET' && urlObj.pathname === '/github-auth') {
     const prefillRepo = urlObj.searchParams.get('repo') || '';

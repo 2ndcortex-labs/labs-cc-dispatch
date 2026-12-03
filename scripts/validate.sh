@@ -26,6 +26,7 @@ for script in \
   scripts/request-feedback.sh \
   scripts/dispatch.sh \
   scripts/super-docs.sh \
+  scripts/crew-secrets.sh \
   scripts/super-preflight.sh \
   scripts/roster-discover.sh \
   scripts/sync-cc-super.sh \
@@ -59,6 +60,7 @@ bash -n \
   scripts/request-feedback.sh \
   scripts/dispatch.sh \
   scripts/super-docs.sh \
+  scripts/crew-secrets.sh \
   scripts/super-preflight.sh \
   scripts/roster-discover.sh \
   scripts/sync-cc-super.sh \
@@ -71,6 +73,7 @@ bash -n \
 echo "4. Checking Node.js syntax on orchestration-control.mjs, gateway.mjs, claude-hook.mjs, fleet-dashboard/worker.mjs, and gsm-fetch.mjs..."
 node --check templates/railway-worker/orchestration-control.mjs
 node --check templates/railway-worker/preview-server.mjs
+node --check templates/railway-worker/crew-secrets.mjs
 node --check templates/railway-worker/gateway.mjs
 node --check templates/railway-worker/claude-hook.mjs
 node --check templates/railway-worker/claude-statusline.mjs
@@ -2833,6 +2836,173 @@ for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-geometry cc-s
   printf '%s' "${SYNC_DRY_OUT}" | grep -Fq ".agents/skills/${sk}/SKILL.md" || { echo "ERROR: sync-cc-super.sh did not stage ${sk}" >&2; exit 1; }
 done
 printf '%s' "${SYNC_DRY_OUT}" | grep -Fq "voice-grill-protocol.md" || { echo "ERROR: sync-cc-super.sh did not stage voice-grill-protocol.md" >&2; exit 1; }
+printf '%s' "${SYNC_DRY_OUT}" | grep -Fq "scripts/crew-secrets.sh" || { echo "ERROR: sync-cc-super.sh did not stage crew-secrets.sh" >&2; exit 1; }
 echo "Super doc-creation skills & sync-cc-super.sh dry-run passed!"
+
+echo "27. Testing Per-Crew Tooling Secret Stores (crew-secrets.sh, gateway /secrets/sync, 0600 env, reserved-key guard & Railway sync)..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-crew-secrets-'));
+const storeDir = path.join(tmpDir, 'gsm-mock');
+const secretsFile = path.join(tmpDir, 'crew-secrets.env');
+fs.mkdirSync(storeDir, { recursive: true });
+fs.writeFileSync(
+  path.join(storeDir, 'cce-tooling-pool.json'),
+  JSON.stringify({ NPM_READ_TOKEN: "npm_pool_secret_'quoted'_991" }),
+  { mode: 0o600 }
+);
+fs.writeFileSync(
+  path.join(storeDir, 'cce-orchestrator-admin.json'),
+  JSON.stringify({ SCL_RAILWAY_API_TOKEN: 'rw_admin_must_never_copy' }),
+  { mode: 0o600 }
+);
+
+const railwayCalls = [];
+const mockRailway = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    railwayCalls.push(body);
+    if (body.query.includes('projects(first: 100)')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({
+        data: {
+          projects: {
+            edges: [{
+              node: {
+                id: 'proj_1',
+                name: 'cc-api-core',
+                environments: { edges: [{ node: { id: 'env_1', name: 'production' } }] },
+                services: { edges: [{ node: { id: 'svc_1', name: 'worker' } }] },
+              },
+            }],
+          },
+        },
+      }));
+    }
+    if (body.query.includes('variableCollectionUpsert')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ data: { variableCollectionUpsert: true } }));
+    }
+    if (body.query.includes('variableDelete')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ data: { variableDelete: true } }));
+    }
+    res.writeHead(400);
+    res.end('{}');
+  });
+});
+
+await new Promise((r) => mockRailway.listen(0, '127.0.0.1', r));
+const railwayPort = mockRailway.address().port;
+
+const gwToken = 'test-crew-secrets-token-987654';
+process.env.MCP_BEARER_TOKEN = gwToken;
+process.env.PROJECT_SLUG = 'api-core';
+process.env.CREW_SECRETS_FILE = secretsFile;
+process.env.CREW_SECRETS_SKIP_TMUX = '1';
+const { server: gwServer } = await import('./templates/railway-worker/gateway.mjs');
+await new Promise((r) => gwServer.listen(0, '127.0.0.1', r));
+const gwPort = gwServer.address().port;
+const gwBase = `http://127.0.0.1:${gwPort}`;
+
+const baseEnv = {
+  ...process.env,
+  SCL_SECRET_PROVIDER: 'shell',
+  SCL_CREW_SECRETS_STORE_DIR: storeDir,
+  SCL_CREW_GATEWAY_URL: gwBase,
+  SCL_MCP_BEARER_TOKEN: gwToken,
+  SCL_MCP_BASE_SECRET: '',
+  SCL_RAILWAY_API_TOKEN: 'rw_mock_tok',
+  SCL_RAILWAY_GRAPHQL_URL: `http://127.0.0.1:${railwayPort}/graphql`,
+};
+
+function runCli(args, input = undefined) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('./scripts/crew-secrets.sh', args, { env: baseEnv });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+    if (input !== undefined) child.stdin.write(input);
+    child.stdin.end();
+  });
+}
+
+try {
+  // 1. Gateway auth guard: unauthenticated /secrets/sync -> 401; CF Access without Bearer -> 401
+  const rUnauth = await fetch(`${gwBase}/secrets/sync`, { method: 'POST', body: '{}' });
+  assert.equal(rUnauth.status, 401);
+  const rCfOnly = await fetch(`${gwBase}/secrets/sync`, {
+    method: 'POST',
+    headers: { 'cf-access-jwt-assertion': 'fake.jwt.sig' },
+    body: '{}',
+  });
+  assert.equal(rCfOnly.status, 401);
+
+  // 2. set via --from-stdin (zero value echoed, 0600 file written, Railway upserted)
+  const secretVal = "cf_dev_tok_'special'_!@#42";
+  const setRes = await runCli(['set', 'api-core', 'CF_PREVIEW_TOKEN', '--from-stdin'], `${secretVal}\n`);
+  assert.equal(setRes.status, 0, setRes.stderr);
+  assert.ok(!setRes.stdout.includes(secretVal), 'stdout must never leak secret value');
+  assert.ok(!setRes.stderr.includes(secretVal), 'stderr must never leak secret value');
+  const setJson = JSON.parse(setRes.stdout);
+  assert.equal(setJson.ok, true);
+  assert.equal(setJson.live.synced, true);
+  assert.equal(setJson.railway.synced, true);
+
+  // Verify 0600 permissions and valid bash sourcing recovers exact value
+  const st = fs.statSync(secretsFile);
+  assert.equal(st.mode & 0o777, 0o600);
+  const srcCheck = spawnSync('bash', ['-c', `. "${secretsFile}" && printf '%s' "$CF_PREVIEW_TOKEN"`], { encoding: 'utf8' });
+  assert.equal(srcCheck.stdout, secretVal);
+
+  // 3. copy-from approved tooling pool (zero value echoed)
+  const copyRes = await runCli(['copy-from', 'api-core', 'cce-tooling-pool', 'NPM_READ_TOKEN', '--as', 'NPM_TOKEN']);
+  assert.equal(copyRes.status, 0, copyRes.stderr);
+  assert.ok(!copyRes.stdout.includes('npm_pool_secret'), 'copy-from must never leak value');
+  const srcCheck2 = spawnSync('bash', ['-c', `. "${secretsFile}" && printf '%s' "$NPM_TOKEN"`], { encoding: 'utf8' });
+  assert.equal(srcCheck2.stdout, "npm_pool_secret_'quoted'_991");
+
+  // 4. list returns key names only (both GSM and live container)
+  const listRes = await runCli(['list', 'api-core']);
+  assert.equal(listRes.status, 0, listRes.stderr);
+  const listJson = JSON.parse(listRes.stdout);
+  assert.deepEqual(listJson.gsmKeys, ['CF_PREVIEW_TOKEN', 'NPM_TOKEN']);
+  assert.deepEqual(listJson.liveContainer.keys, ['CF_PREVIEW_TOKEN', 'NPM_TOKEN']);
+  assert.ok(!listRes.stdout.includes(secretVal) && !listRes.stdout.includes('npm_pool_secret'));
+
+  // 5. Security guards: reserved platform keys blocked; copy-from admin store blocked; positional value blocked
+  assert.notEqual((await runCli(['set', 'api-core', 'MCP_BEARER_TOKEN', '--from-stdin'], 'evil\n')).status, 0);
+  assert.notEqual((await runCli(['set', 'api-core', 'ANTHROPIC_API_KEY', '--from-stdin'], 'evil\n')).status, 0);
+  assert.notEqual((await runCli(['set', 'api-core', 'SCL_FOO', '--from-stdin'], 'evil\n')).status, 0);
+  assert.notEqual((await runCli(['set', 'api-core', 'MY_KEY', 'raw-positional-secret'])).status, 0);
+  const adminCopy = await runCli(['copy-from', 'api-core', 'cce-orchestrator-admin', 'SCL_RAILWAY_API_TOKEN', '--as', 'LEAKED']);
+  assert.notEqual(adminCopy.status, 0);
+  assert.match(adminCopy.stderr, /protected platform store/i);
+
+  // 6. unset removes from GSM, live file, and Railway
+  const unsetRes = await runCli(['unset', 'api-core', 'CF_PREVIEW_TOKEN']);
+  assert.equal(unsetRes.status, 0, unsetRes.stderr);
+  const listAfter = JSON.parse((await runCli(['list', 'api-core'])).stdout);
+  assert.deepEqual(listAfter.gsmKeys, ['NPM_TOKEN']);
+  assert.deepEqual(listAfter.liveContainer.keys, ['NPM_TOKEN']);
+  assert.ok(railwayCalls.some((c) => c.query.includes('variableDelete') && c.variables?.input?.name === 'CF_PREVIEW_TOKEN'));
+} finally {
+  gwServer.close();
+  mockRailway.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
+echo "Per-Crew Tooling Secret Stores tests passed!"
 
 echo "VALIDATION PASSED SUCCESSFULLY."
