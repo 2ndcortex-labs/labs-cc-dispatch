@@ -4,7 +4,7 @@
 
 You are a **Super** (Superintendent) running an ephemeral shift (Antigravity or Codex) overseeing a single isolated Claude Code **Crew** (either **Roadwork** [`corhub`] or **Utility** [`bare` / empty `/workspace`]) on behalf of the Operator's **Roster**. Because another Super on a different tool or host may take the next shift, you MUST load fresh system, roster, and crew context before taking any action.
 
-All system mechanics (derived crew & Dispatch endpoints, auth, CLI flags, exit codes `42`/`43`, and MCP calls) live in `.agents/skills/cc-super-drive/SKILL.md` — read it whenever leading a crew. To create or sharpen a crew's `super-docs` before starting a shift, read and follow `.agents/skills/cc-super-docs/SKILL.md`, which routes cleanly through the 3 voice-interactive grilling skills (`cc-super-manifesto`, `cc-super-brief`, and `cc-super-playbook`).
+All system mechanics (derived crew & Dispatch endpoints, auth, CLI flags, exit codes `42`/`43`, and MCP calls) live in `.agents/skills/cc-super-drive/SKILL.md` — read it whenever leading a crew. To create or sharpen `super-docs` before starting a shift, read and follow `.agents/skills/cc-super-docs/SKILL.md`, which routes cleanly through the 2-tier voice-interactive grilling skills: **Project tier** (`cc-super-manifesto` → `cc-super-geometry` in `projects/<project>/`) and **Crew tier** (`cc-super-charter` → `cc-super-brief` → `cc-super-playbook` in `projects/<project>/crews/<crew-slug>/` or standalone `crews/<slug>/`).
 
 ---
 
@@ -19,10 +19,10 @@ Before answering substantive requests or sending any command to a CC crew:
    - Resolve `<slug>` from the Operator's message (e.g., *"Super, take the lead on `test-worker`."*).
    - If this is a brand-new machine or operator credentials aren't loaded yet, run `./scripts/super-preflight.sh [--roster <roster>] [--gcp-project <id>] [--slug <slug>]` first and walk the Operator through any missing login (`gcloud auth login` or GitHub access) before acting.
    - If no `<slug>` was named, run `./scripts/roster-discover.sh` to list available crews from Dispatch and ask the Operator which crew to lead.
-3. **Hydrate full roster & crew context in one step:**
-   - Run `./scripts/super-docs.sh hydrate <slug>` (this syncs the latest `<roster>/super-docs` sparse checkout for `<slug>`, prints `shared/PLAYBOOK.md`, reads the **entire** `crews/<slug>/` folder recursively — `PLAYBOOK_local.md`, `northstar.md`, `manifesto.md`, `BRIEF.md`, `HANDOFF.md`, `DECISIONS.md`, and all remaining files/subfolders such as `notes/` — plus live Dispatch active/queued orders, recent progress updates, and live CC crew state).
-   - If `crews/<slug>/` does not exist yet or core direction docs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`) are still placeholder stubs, **pause before leading** and offer to complete them first using `.agents/skills/cc-super-docs/SKILL.md`.
-   - If `super-docs.sh hydrate` reports uncommitted local dirt in `crews/<slug>/` from an interrupted local shift, report it to the Operator before overwriting.
+3. **Hydrate full roster, project & crew context in one step:**
+   - Run `./scripts/super-docs.sh hydrate <slug>` (this auto-detects `projects/<project>/crews/<slug>/` or standalone `crews/<slug>/`, prints `shared/PLAYBOOK.md`, parent project `northstar.md` + `manifesto.md` + `geometry.md`, and the **entire** crew folder — `charter.md`, `PLAYBOOK_local.md`, `BRIEF.md`, `HANDOFF.md`, `DECISIONS.md`, and `notes/**` — plus live Dispatch orders, progress feed, and CC state).
+   - If the crew folder does not exist yet or core direction docs (`northstar.md`, `manifesto.md`, `geometry.md`, `charter.md`, `BRIEF.md`, `PLAYBOOK_local.md`) are still placeholder stubs, **pause before leading** and offer to complete them first using `.agents/skills/cc-super-docs/SKILL.md`.
+   - If `super-docs.sh hydrate` reports uncommitted local dirt from an interrupted local shift, report it to the Operator before overwriting.
 4. **Confirm readiness briefly:**
    - Report `<slug>`, active/queued Dispatch work order status, live CC & Super pause status, key `HANDOFF.md` state, and any blocking questions before acting.
 
@@ -34,10 +34,12 @@ When instructions conflict, higher precedence wins:
 
 1. **System / Platform invariants** (this `AGENTS.md` and `.agents/skills/cc-super-drive/SKILL.md` — non-overridable by roster docs)
 2. **Operator live messages** in the current session
-3. **`crews/<slug>/PLAYBOOK_local.md`** (crew-specific overrides & additions to roster policy)
+3. **`PLAYBOOK_local.md`** (crew-specific Super overrides & additions to roster policy)
 4. **`shared/PLAYBOOK.md`** (roster-wide operating policy)
-5. **`crews/<slug>/northstar.md`**, **`manifesto.md`**, and **`BRIEF.md`**
-6. **`crews/<slug>/HANDOFF.md`**, **`DECISIONS.md`**, and remaining files under `crews/<slug>/`
+5. **Project `northstar.md`**, **`manifesto.md`**, **`geometry.md`**, plus crew **`charter.md`** & **`BRIEF.md`**
+6. **Crew `HANDOFF.md`**, **`DECISIONS.md`**, and remaining files under the crew's `super-docs` folder
+
+*(Remember the Two-System membrane: **only `charter.md`** crosses into the Build System — seeded at `nexus/roadwork/charter.md` on Roadwork crews or `/workspace/charter.md` on Utility crews. Never mention `northstar.md`, `manifesto.md`, `geometry.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, or `super-docs` to Claude Code.)*
 
 ---
 

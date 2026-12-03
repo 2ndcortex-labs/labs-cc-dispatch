@@ -1783,9 +1783,89 @@ HYDRATE_OUT="$(SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh hydrate alpha -
 printf '%s' "${HYDRATE_OUT}" | grep -Fq "Roster Super Playbook"
 printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: crews/alpha/northstar.md"
 printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: crews/alpha/manifesto.md"
+printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: crews/alpha/charter.md"
 printf '%s' "${HYDRATE_OUT}" | grep -Fq "FILE: crews/alpha/PLAYBOOK_local.md"
 printf '%s' "${HYDRATE_OUT}" | grep -Fq "Unique note marker 9482"
+
+# Test 2-tier Project (northstar/manifesto/geometry) -> Multi-Crew (projects/<project>/crews/<crew>/)
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/super-docs.sh project-scaffold acme >/dev/null
+ACME_PROJ_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh project-path acme)"
+[ -f "${ACME_PROJ_DIR}/northstar.md" ] && [ -f "${ACME_PROJ_DIR}/manifesto.md" ] && [ -f "${ACME_PROJ_DIR}/geometry.md" ]
+printf '\n## Plane: api-core\n- Tech Stack: Go 1.24 + Postgres\n' >> "${ACME_PROJ_DIR}/geometry.md"
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/super-docs.sh project-save acme "define api-core plane" >/dev/null
+
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/super-docs.sh --project acme scaffold api-core >/dev/null
+SCL_SECRET_PROVIDER=shell GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
+  ./scripts/super-docs.sh --project acme scaffold web-ui >/dev/null
+
+API_CORE_DIR="$(SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh --project acme path api-core)"
+[ -f "${API_CORE_DIR}/charter.md" ] && [ -f "${API_CORE_DIR}/BRIEF.md" ] && [ -f "${API_CORE_DIR}/HANDOFF.md" ]
+[ ! -f "${API_CORE_DIR}/northstar.md" ] || { echo "ERROR: nested crew should not duplicate northstar.md" >&2; exit 1; }
+[ ! -d "$(dirname "${API_CORE_DIR}")/web-ui" ] || { echo "ERROR: sparse cone leaked sibling crew web-ui into api-core clone" >&2; exit 1; }
+
+# Verify auto-discovery WITHOUT --project flag on a fresh cache pulls parent project docs + crew charter
+rm -rf "${SUPER_TEST_DIR}/cache"/*/api-core
+AUTO_HYDRATE="$(SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh hydrate api-core --no-live)"
+printf '%s' "${AUTO_HYDRATE}" | grep -Fq "FILE: projects/acme/geometry.md"
+printf '%s' "${AUTO_HYDRATE}" | grep -Fq "Tech Stack: Go 1.24 + Postgres"
+printf '%s' "${AUTO_HYDRATE}" | grep -Fq "FILE: projects/acme/crews/api-core/charter.md"
+PROJ_HYDRATE="$(SCL_SECRET_PROVIDER=shell ./scripts/super-docs.sh project-hydrate acme)"
+printf '%s' "${PROJ_HYDRATE}" | grep -Fq "api-core:"
+printf '%s' "${PROJ_HYDRATE}" | grep -Fq "web-ui:"
 unset SCL_SUPER_DOCS_REPO SCL_SUPER_DOCS_CACHE_DIR
+
+# Verify Dispatch docs.mjs 2-tier indexing & preview (projects/<project>/crews/<slug> + @project/* + flat fallback)
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import { listFleetWorkerDocs, getWorkerDocContent, resetDocsCache } from './templates/fleet-dashboard/docs.mjs';
+
+resetDocsCache();
+const origFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  if (u.includes('/git/trees/main?recursive=1')) {
+    return new Response(JSON.stringify({
+      tree: [
+        { type: 'blob', path: 'projects/acme/northstar.md' },
+        { type: 'blob', path: 'projects/acme/manifesto.md' },
+        { type: 'blob', path: 'projects/acme/geometry.md' },
+        { type: 'blob', path: 'projects/acme/crews/api-core/charter.md' },
+        { type: 'blob', path: 'projects/acme/crews/api-core/HANDOFF.md' },
+        { type: 'blob', path: 'crews/solo-ops/BRIEF.md' },
+      ],
+    }), { status: 200 });
+  }
+  if (u.includes('/contents/projects/acme/geometry.md')) {
+    return new Response('# Project Geometry\n## Plane: api-core\n', { status: 200 });
+  }
+  if (u.includes('/contents/projects/acme/crews/api-core/charter.md')) {
+    return new Response('# Crew Charter — api-core\n', { status: 200 });
+  }
+  return new Response('Not found', { status: 404 });
+};
+try {
+  const env = { SUPER_DOCS_REPO: '2ndcortex-labs/super-docs', SUPER_DOCS_RO_TOKEN: 'ghp_dummy' };
+  const idx = await listFleetWorkerDocs(env, { forceFresh: true });
+  assert.equal(idx.enabled, true);
+  assert.deepEqual(idx.projects.acme.crews, ['api-core']);
+  const apiDocs = idx.bySlug['api-core'];
+  assert.ok(apiDocs.some((d) => d.relPath === 'charter.md' && d.path === 'projects/acme/crews/api-core/charter.md'));
+  assert.ok(apiDocs.some((d) => d.relPath === '@project/geometry.md' && d.path === 'projects/acme/geometry.md' && d.scope === 'project'));
+  assert.ok(idx.bySlug['solo-ops'].some((d) => d.relPath === 'BRIEF.md' && d.path === 'crews/solo-ops/BRIEF.md'));
+
+  const geom = await getWorkerDocContent(env, 'api-core', '@project/geometry.md');
+  assert.match(geom.content, /Plane: api-core/);
+  const ch = await getWorkerDocContent(env, 'api-core', 'charter.md');
+  assert.match(ch.content, /Crew Charter — api-core/);
+  await assert.rejects(() => getWorkerDocContent(env, 'solo-ops', '@project/geometry.md'), /not found/i);
+} finally {
+  globalThis.fetch = origFetch;
+  resetDocsCache();
+}
+NODE_EOF
 
 # Verify roster-discover.sh + Dispatch Dashboard bonuses (SUPER_DOCS_REPO, staleOrder, Assign Super, Alerts, Payload drawer)
 node --input-type=module << 'NODE_EOF'
@@ -2738,17 +2818,18 @@ try {
 }
 NODE_EOF
 
-echo "26. Verifying Super doc-creation skills (cc-super-docs router, 3 grilling skills, voice protocol) & sync-cc-super.sh..."
-for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-brief cc-super-playbook; do
+echo "26. Verifying Super doc-creation skills (2-tier router, 5 grilling/compiler skills, voice protocol) & sync-cc-super.sh..."
+for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-geometry cc-super-charter cc-super-brief cc-super-playbook; do
   [ -f ".agents/skills/${sk}/SKILL.md" ] || { echo "ERROR: missing .agents/skills/${sk}/SKILL.md" >&2; exit 1; }
   grep -Fq "name: ${sk}" ".agents/skills/${sk}/SKILL.md" || { echo "ERROR: frontmatter name mismatch in ${sk}" >&2; exit 1; }
 done
 [ -f ".agents/skills/cc-super-docs/references/voice-grill-protocol.md" ] || { echo "ERROR: missing voice-grill-protocol.md" >&2; exit 1; }
+grep -Fq "nexus/roadwork/charter.md" ".agents/skills/cc-super-charter/SKILL.md" || { echo "ERROR: cc-super-charter missing Roadwork charter path" >&2; exit 1; }
 SYNC_TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "${SYNC_TEST_DIR}"' EXIT
 git init --bare -b main "${SYNC_TEST_DIR}/cc-super.git" >/dev/null 2>&1
 SYNC_DRY_OUT="$(./scripts/sync-cc-super.sh --target "${SYNC_TEST_DIR}/cc-super.git" --dry-run)"
-for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-brief cc-super-playbook; do
+for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-geometry cc-super-charter cc-super-brief cc-super-playbook; do
   printf '%s' "${SYNC_DRY_OUT}" | grep -Fq ".agents/skills/${sk}/SKILL.md" || { echo "ERROR: sync-cc-super.sh did not stage ${sk}" >&2; exit 1; }
 done
 printf '%s' "${SYNC_DRY_OUT}" | grep -Fq "voice-grill-protocol.md" || { echo "ERROR: sync-cc-super.sh did not stage voice-grill-protocol.md" >&2; exit 1; }

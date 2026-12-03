@@ -1,11 +1,11 @@
 ---
 name: cc-super-manifesto
-description: Voice-interactive grilling skill to create or sharpen a crew's constitutional northstar.md and manifesto.md inside <roster>/super-docs/crews/<slug>/. Use when establishing enduring purpose, North Star outcomes, non-goals, craft convictions, ranked trade-offs, and red lines for a Roadwork or Utility crew.
+description: Voice-interactive grilling skill to create or sharpen a project's constitutional northstar.md and manifesto.md inside <roster>/super-docs/projects/<project>/ (or standalone crews/<slug>/). Use when establishing enduring purpose, North Star outcomes, non-goals, craft convictions, ranked trade-offs, and red lines before defining geometry.md or crew charters.
 ---
 
 # Skill: Super Manifesto & North Star (`cc-super-manifesto`)
 
-Create and evolve the two root-level **constitutional documents** (`northstar.md` and `manifesto.md`) for an isolated Crew in **`<roster>/super-docs/crews/<slug>/`**. Together, these documents hold both the Operator and every ephemeral **Super** shift to a shared strategic purpose and craft philosophy across initial creation and long-term maintenance of the work product.
+Create and evolve the two root-level **constitutional documents** (`northstar.md` and `manifesto.md`) inside **`<roster>/super-docs/projects/<project>/`** (for multi-crew projects — the default) or **`<roster>/super-docs/crews/<slug>/`** (for standalone 1-off Utility crews). Together, these documents hold both the Operator and every ephemeral **Super** shift to a shared strategic purpose and craft philosophy across initial creation and long-term maintenance of the work product.
 
 > **Always read and follow** `../cc-super-docs/references/voice-grill-protocol.md` for the 1-question-per-turn, voice-interactive grilling cadence.
 
@@ -13,33 +13,38 @@ Create and evolve the two root-level **constitutional documents** (`northstar.md
 
 ## When to Use
 
-- A new Crew (`Roadwork` or `Utility`) has been provisioned and needs enduring strategic direction before writing `BRIEF.md`, `PLAYBOOK_local.md`, or assigning a Super.
-- An existing Crew's `northstar.md` or `manifesto.md` is still a placeholder stub, feels generic/platitudinal, or needs sharpening to stop scope drift and quality erosion during maintenance.
-- Invoked directly by the Operator or routed as **Stage 1** from `cc-super-docs`.
+- A new **Project** (1 Super → N Crews) or standalone **Crew** needs enduring strategic direction before authoring `geometry.md`, crew `charter.md` files, `BRIEF.md`, or `PLAYBOOK_local.md`.
+- An existing `northstar.md` or `manifesto.md` is still a placeholder stub, feels generic/platitudinal, or needs sharpening to stop scope drift and quality erosion during maintenance.
+- Invoked directly by the Operator or routed as **Stage 1a** from `cc-super-docs`.
 
 ---
 
 ## Core Boundaries (Non-Negotiable)
 
-1. **Canonical `super-docs` location:** Write strictly to `$(./scripts/super-docs.sh path <slug>)/northstar.md` and `$(./scripts/super-docs.sh path <slug>)/manifesto.md` inside `<roster>/super-docs/crews/<slug>/`. Never write into the Crew's `/workspace`, `corhub/nexus/`, `shared/`, or another crew's folder.
-2. **Strict separation from Claude Code:** Claude Code inside the Crew never reads `super-docs`. These files shape the **Super's** judgment so the Super steers Claude Code in natural Operator voice without ever naming `super-docs`, `northstar.md`, or `manifesto.md`.
-3. **Environment vs. work-product separation:** The execution environment is an isolated Claude Code Crew led by an Operator and Super, but the **work product itself** can be anything (software, documentation, creative production, research, or operations). Adapt language to the actual work product rather than assuming software engineering jargon.
-4. **High-level durability across creation and maintenance:** Keep both files above transient implementation details, stacks, or release milestones. Statements must outlive individual iterations yet be sharp enough that a Super weighing a spec, plan, build, or maintenance change can tell immediately whether the choice honors or violates them.
-5. **Zero downstream document coupling:** Never name, index, prescribe, or define downstream artifacts inside either file (do **not** reference `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, `CLAUDE.md`, PRDs, Roadwork Registers, architecture docs, or directory layouts).
-6. **Zero enforcement or policing mechanics:** Never put procedural policing, approval gates, lifecycle tags (`DRAFT`/`FROZEN`), escalation commands, or agent-routing instructions (*"Supers must read X before Y"*) into `northstar.md` or `manifesto.md`. Enforcement belongs externally in `PLAYBOOK_local.md` and the Super's own discipline; these two files state pure, declarative truth about **purpose** (`northstar.md`) and **philosophy** (`manifesto.md`).
+1. **Canonical `super-docs` location:** Write strictly to `$(./scripts/super-docs.sh project-path <project>)/{northstar,manifesto}.md` (multi-crew project) or `$(./scripts/super-docs.sh path <slug>)/{northstar,manifesto}.md` (standalone flat crew). Never write into any Crew's `/workspace`, `corhub/nexus/`, or `shared/`.
+2. **Strict separation from Build Systems:** No Crew (Claude Code) ever reads `northstar.md` or `manifesto.md` directly. Their distilled essence crosses into each Crew solely via compiled `charter.md` (`cc-super-charter`), while the Super references `northstar.md` and `manifesto.md` in the background without ever naming them to Claude Code.
+3. **Environment vs. work-product separation:** The execution environment is an isolated Claude Code Crew (or multi-crew Project) led by an Operator and Super, but the **work product itself** can be anything (software, documentation, creative production, research, or operations). Adapt language to the actual work product rather than assuming software engineering jargon.
+4. **High-level durability across creation and maintenance:** Keep both files above transient implementation details, tech stacks, or release milestones. Statements must outlive individual iterations yet be sharp enough that a Super weighing a spec, plan, build, or maintenance change can tell immediately whether the choice honors or violates them.
+5. **Zero downstream document coupling:** Never name, index, prescribe, or define downstream artifacts inside either file (do **not** reference `geometry.md`, `charter.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, `CLAUDE.md`, PRDs, Roadwork Registers, architecture docs, or directory layouts).
+6. **Zero enforcement or policing mechanics:** Never put procedural policing, approval gates, lifecycle tags (`DRAFT`/`FROZEN`), escalation commands, or agent-routing instructions (*"Supers must read X before Y"*) into `northstar.md` or `manifesto.md`. Enforcement belongs externally in `charter.md` (for Crews) and `PLAYBOOK_local.md` (for Supers); these two files state pure, declarative truth about **purpose** (`northstar.md`) and **philosophy** (`manifesto.md`).
 
 ---
 
 ## Steps
 
 ### 1. Inspect Context First
-1. Resolve `<slug>` (run `./scripts/roster-discover.sh` if omitted) and hydrate existing docs:
+1. Determine whether this is a **Project** (`projects/<project>/`, recommended for any multi-plane work) or a **standalone Crew** (`crews/<slug>/`), and hydrate existing docs:
 
-       ./scripts/super-docs.sh hydrate "${PROJECT_SLUG}" --no-live
-       DOCS_DIR="$(./scripts/super-docs.sh path "${PROJECT_SLUG}")"
+       # Project tier (default):
+       ./scripts/super-docs.sh project-hydrate "${PROJECT_SLUG}"
+       DOCS_DIR="$(./scripts/super-docs.sh project-path "${PROJECT_SLUG}")"
+       [ -d "${DOCS_DIR}" ] || ./scripts/super-docs.sh project-scaffold "${PROJECT_SLUG}" --no-push
 
-2. If `crews/<slug>/` is missing, scaffold it first (`./scripts/super-docs.sh scaffold "${PROJECT_SLUG}" --no-push`).
-3. Read any existing `northstar.md`, `manifesto.md`, `BRIEF.md`, `notes/**`, and any Operator notes pasted into chat so the interview builds on known facts rather than asking the Operator to repeat themselves.
+       # Standalone single-crew fallback:
+       # ./scripts/super-docs.sh hydrate "${CREW_SLUG}" --no-live
+       # DOCS_DIR="$(./scripts/super-docs.sh path "${CREW_SLUG}")"
+
+2. Read any existing `northstar.md`, `manifesto.md`, `geometry.md`, `BRIEF.md`, and any Operator notes pasted into chat so the interview builds on known facts rather than asking the Operator to repeat themselves.
 
 ### 2. Run the Voice-Interactive Grilling Interview
 Follow `../cc-super-docs/references/voice-grill-protocol.md` strictly (**one focused question per turn**, 2–4 spoken sentences, concrete default/hypothesis, relentless Flip-Test pushback against platitudes, no premature drafts).
@@ -88,9 +93,14 @@ Audit both files against every check before saving:
 
 Commit and push safely:
 
-    ./scripts/super-docs.sh save "${PROJECT_SLUG}" "Author northstar.md and manifesto.md"
+    # Project tier:
+    ./scripts/super-docs.sh project-save "${PROJECT_SLUG}" "Author northstar.md and manifesto.md"
+    # Or standalone crew:
+    # ./scripts/super-docs.sh save "${CREW_SLUG}" "Author northstar.md and manifesto.md"
 
-If invoked standalone, offer to proceed next to **`cc-super-brief`** (`BRIEF.md`).
+If revising an existing project with active crews, remind the Operator to update each affected crew's Super-side context (`BRIEF.md` / `DECISIONS.md`) so active Supers steer with the new direction.
+
+If invoked standalone for a new project, offer to proceed next to **`cc-super-geometry`** (`geometry.md` — plane split & per-plane tech stacks), or directly to **`cc-super-charter`** for a standalone single-crew Utility project.
 
 ---
 

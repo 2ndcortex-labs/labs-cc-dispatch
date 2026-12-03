@@ -1,11 +1,11 @@
 ---
 name: cc-super-playbook
-description: Voice-interactive grilling skill to create or revise a crew's PLAYBOOK_local.md inside <roster>/super-docs/crews/<slug>/. Captures crew-specific overrides to shared/PLAYBOOK.md — Super autonomy vs Operator escalation, verification & visual preview gates, Roadwork vs Utility workflow alignment, and Dispatch work-order pacing.
+description: Voice-interactive grilling skill to create or revise a crew's PLAYBOOK_local.md inside <roster>/super-docs/projects/<project>/crews/<crew-slug>/ (or standalone crews/<slug>/). Captures Super-only overrides to shared/PLAYBOOK.md — Super autonomy vs Operator escalation, verification & visual preview gates, Roadwork vs Utility workflow alignment, and Dispatch work-order pacing.
 ---
 
 # Skill: Super Local Playbook (`cc-super-playbook`)
 
-Create and evolve **`PLAYBOOK_local.md`** inside **`<roster>/super-docs/crews/<slug>/`**. While `northstar.md` and `manifesto.md` define enduring purpose and craft philosophy, and `BRIEF.md` defines concrete operational reality, `PLAYBOOK_local.md` defines **how an ephemeral Super governs this specific Crew** — extending or overriding `shared/PLAYBOOK.md` where this Crew needs tighter gates, higher autonomy, or custom verification.
+Create and evolve **`PLAYBOOK_local.md`** inside **`<roster>/super-docs/projects/<project>/crews/<crew-slug>/`** (or standalone `crews/<slug>/`). While `northstar.md`, `manifesto.md`, and `geometry.md` govern the Project, `charter.md` governs the Build System, and `BRIEF.md` captures live operational facts, `PLAYBOOK_local.md` defines **how an ephemeral Super governs this specific Crew** — extending or overriding `shared/PLAYBOOK.md` where this Crew needs tighter gates, higher autonomy, or custom verification. *(Claude Code never reads `PLAYBOOK_local.md`.)*
 
 > **Always read and follow** `../cc-super-docs/references/voice-grill-protocol.md` for the 1-question-per-turn, voice-interactive grilling cadence.
 
@@ -13,17 +13,17 @@ Create and evolve **`PLAYBOOK_local.md`** inside **`<roster>/super-docs/crews/<s
 
 ## When to Use
 
-- Immediately after `cc-super-brief` (Stage 3 of `cc-super-docs`) once `northstar.md`, `manifesto.md`, and `BRIEF.md` are settled.
+- Immediately after `cc-super-brief` (**Stage 4** of `cc-super-docs`) once `northstar.md`, `manifesto.md`, `geometry.md`, `charter.md`, and `BRIEF.md` are settled.
 - Whenever a Super escalates too often, takes too much autonomy without asking, misses a crew-specific test/preview gate, or needs updated Roadwork/Utility operating rules.
-- Invoked directly by the Operator to configure or tune `PLAYBOOK_local.md` for `<slug>`.
+- Invoked directly by the Operator to configure or tune `PLAYBOOK_local.md` for `<crew-slug>`.
 
 ---
 
 ## Core Boundaries (Non-Negotiable)
 
-1. **Canonical `super-docs` location:** Write strictly to `$(./scripts/super-docs.sh path <slug>)/PLAYBOOK_local.md`. Never edit `shared/PLAYBOOK.md`, the Crew's `/workspace`, `corhub/nexus/`, or another crew's folder.
+1. **Canonical `super-docs` location:** Write strictly to `$(./scripts/super-docs.sh [--project <project>] path <crew-slug>)/PLAYBOOK_local.md`. Never edit `shared/PLAYBOOK.md`, the Crew's `/workspace`, `corhub/nexus/`, or another crew's folder.
 2. **Delta-only against `shared/PLAYBOOK.md`:** Read `shared/PLAYBOOK.md` first. Never copy-paste roster-wide defaults into `PLAYBOOK_local.md` — only record **overrides, tightenings, or crew-specific additions**. If a section cleanly inherits `shared/PLAYBOOK.md`, say *"Inherits `shared/PLAYBOOK.md`"* in one line.
-3. **System invariants are non-overridable:** `PLAYBOOK_local.md` can never weaken platform rules (strict Operator persona, never revealing `super-docs`/`cc-super` to Claude Code, immediate stand-down on Operator Pause / exit `42` / HTTP `423`, zero secrets in git, never writing into `/workspace/corhub/nexus/` directly).
+3. **System invariants are non-overridable:** `PLAYBOOK_local.md` can never weaken platform rules (strict Operator persona, never revealing `super-docs`/`cc-super`/`northstar.md`/`manifesto.md`/`geometry.md` to Claude Code, immediate stand-down on Operator Pause / exit `42` / HTTP `423`, zero secrets in git, never writing into `/workspace/corhub/nexus/` directly).
 4. **Actionable triggers over vague advice:** Every escalation or verification rule must specify an **observable trigger** and the **exact action** (*"Pause via `request-feedback.sh` with preview link before merging any schema change"* — never *"Be careful with important changes"*).
 5. **Explicit Roadwork vs. Utility alignment:** Tailor rules to the Crew's actual runtime (`Roadwork` [`corhub`] vs `Utility` [`bare`]).
 
@@ -32,13 +32,13 @@ Create and evolve **`PLAYBOOK_local.md`** inside **`<roster>/super-docs/crews/<s
 ## Steps
 
 ### 1. Inspect Context First
-1. Resolve `<slug>` and hydrate full context:
+1. Resolve `<project>` (if part of a multi-crew project) and `<crew-slug>`, then hydrate full context:
 
-       ./scripts/super-docs.sh hydrate "${PROJECT_SLUG}"
-       DOCS_DIR="$(./scripts/super-docs.sh path "${PROJECT_SLUG}")"
+       ./scripts/super-docs.sh [--project "${PROJECT_SLUG}"] hydrate "${CREW_SLUG}"
+       DOCS_DIR="$(./scripts/super-docs.sh [--project "${PROJECT_SLUG}"] path "${CREW_SLUG}")"
 
-2. Read `shared/PLAYBOOK.md`, `northstar.md`, `manifesto.md`, `BRIEF.md`, existing `PLAYBOOK_local.md`, and live crew billing/flavor from `./scripts/roster-discover.sh --json` (best-effort).
-3. Identify any natural friction points from `BRIEF.md` (e.g., live production surfaces, Roadwork Target Repos, metered API/OpenRouter billing, visual UI deliverables) so your questions start sharp and concrete.
+2. Read `shared/PLAYBOOK.md`, project `northstar.md`/`manifesto.md`/`geometry.md`, crew `charter.md`, `BRIEF.md`, existing `PLAYBOOK_local.md`, and live crew billing/flavor from `./scripts/roster-discover.sh --json` (best-effort).
+3. Identify any natural friction points from `charter.md` and `BRIEF.md` (e.g., live production surfaces, Roadwork Target Repos, metered API/OpenRouter billing, visual UI deliverables) so your questions start sharp and concrete.
 
 ### 2. Run the Voice-Interactive Grilling Interview
 Follow `../cc-super-docs/references/voice-grill-protocol.md` strictly (**one focused question per turn**, 2–4 spoken sentences, concrete default/hypothesis based on `shared/PLAYBOOK.md` + `BRIEF.md`, no walls of text, no premature drafts).
@@ -83,9 +83,9 @@ Audit `"${DOCS_DIR}/PLAYBOOK_local.md"` before saving:
 
 Commit and push safely:
 
-    ./scripts/super-docs.sh save "${PROJECT_SLUG}" "Author PLAYBOOK_local.md"
+    ./scripts/super-docs.sh [--project "${PROJECT_SLUG}"] save "${CREW_SLUG}" "Author PLAYBOOK_local.md"
 
-Confirm to the Operator that all 4 core direction docs (`northstar.md`, `manifesto.md`, `BRIEF.md`, `PLAYBOOK_local.md`) are checked and whether `<slug>` is ready to assign a Super (*"Super, take the lead on `<slug>`."*).
+Confirm to the Operator that all core direction docs (`northstar.md`, `manifesto.md`, `geometry.md`, `charter.md`, `BRIEF.md`, `PLAYBOOK_local.md`) are checked, whether `charter.md` is ready to be seeded (`nexus/roadwork/charter.md` on Roadwork or `/workspace/charter.md` on Utility), and whether `<crew-slug>` is ready to assign a Super (*"Super, take the lead on `<crew-slug>`."*).
 
 ---
 

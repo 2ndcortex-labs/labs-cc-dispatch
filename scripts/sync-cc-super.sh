@@ -67,7 +67,7 @@ mkdir -p "${WORK_DIR}/target/.agents/skills" "${WORK_DIR}/target/scripts"
 
 cp "${REPO_ROOT}/templates/super-runtime/AGENTS.md" "${WORK_DIR}/target/AGENTS.md"
 cp "${REPO_ROOT}/templates/super-runtime/README.md" "${WORK_DIR}/target/README.md"
-for skill in cc-super-drive cc-super-docs cc-super-manifesto cc-super-brief cc-super-playbook; do
+for skill in cc-super-drive cc-super-docs cc-super-manifesto cc-super-geometry cc-super-charter cc-super-brief cc-super-playbook; do
   cp -R "${REPO_ROOT}/.agents/skills/${skill}" \
     "${WORK_DIR}/target/.agents/skills/"
 done

@@ -1,38 +1,95 @@
 #!/usr/bin/env bash
-# Per-slug sparse-checkout manager for the roster-owned <roster>/super-docs repo.
-# Isolates each crew slug into its own local working tree so concurrent Supers
+# Per-slug / per-project sparse-checkout manager for the roster-owned <roster>/super-docs repo.
+# Supports both:
+#   - 2-tier multi-crew Projects: projects/<project>/{northstar,manifesto,geometry}.md
+#                                 projects/<project>/crews/<crew>/{charter,BRIEF,PLAYBOOK_local,HANDOFF,DECISIONS}.md
+#   - Standalone flat Crews:      crews/<slug>/{northstar,manifesto,charter,BRIEF,PLAYBOOK_local,HANDOFF,DECISIONS}.md
+#   - Legacy fallback:            workers/<slug>/...
+#
+# Isolates each crew slug (and project) into its own local working tree so concurrent Supers
 # (Antigravity & Codex on the same host) never collide on .git/index.lock.
 #
 # Usage:
-#   ./scripts/super-docs.sh [--roster <roster>] path <slug>
-#   ./scripts/super-docs.sh [--roster <roster>] sync <slug> [--autostash]
-#   ./scripts/super-docs.sh [--roster <roster>] hydrate <slug> [--no-live] [--autostash]
-#   ./scripts/super-docs.sh [--roster <roster>] save <slug> "<commit-summary>"
-#   ./scripts/super-docs.sh [--roster <roster>] scaffold <slug> [--no-push]
+#   # Project-level (northstar.md, manifesto.md, geometry.md)
+#   ./scripts/super-docs.sh [--roster <roster>] project-path <project>
+#   ./scripts/super-docs.sh [--roster <roster>] project-sync <project> [--autostash]
+#   ./scripts/super-docs.sh [--roster <roster>] project-hydrate <project> [--autostash]
+#   ./scripts/super-docs.sh [--roster <roster>] project-save <project> "<commit-summary>"
+#   ./scripts/super-docs.sh [--roster <roster>] project-scaffold <project> [--no-push]
+#
+#   # Crew-level (auto-detects projects/<project>/crews/<slug> or uses --project <project>, falls back to crews/<slug>)
+#   ./scripts/super-docs.sh [--roster <roster>] [--project <project>] path <slug>
+#   ./scripts/super-docs.sh [--roster <roster>] [--project <project>] sync <slug> [--autostash]
+#   ./scripts/super-docs.sh [--roster <roster>] [--project <project>] hydrate <slug> [--no-live] [--autostash]
+#   ./scripts/super-docs.sh [--roster <roster>] [--project <project>] save <slug> "<commit-summary>"
+#   ./scripts/super-docs.sh [--roster <roster>] [--project <project>] scaffold <slug> [--no-push]
 set -euo pipefail
 
-case "${1:-}" in
-  --roster|--fleet|--org)
-    export SCL_ORG="${2:?Missing value for $1}"
-    shift 2
-    ;;
-esac
+PROJECT_SLUG="${SCL_PROJECT:-}"
 
-CMD="${1:?Usage: super-docs.sh [--roster <roster>] <path|sync|hydrate|save|scaffold> <slug> ...}"
+while [ $# -gt 0 ]; do
+  case "${1:-}" in
+    --roster|--fleet|--org)
+      export SCL_ORG="${2:?Missing value for $1}"
+      shift 2
+      ;;
+    --project)
+      PROJECT_SLUG="${2:?Missing value for --project}"
+      shift 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+CMD="${1:?Usage: super-docs.sh [--roster <roster>] [--project <project>] <path|sync|hydrate|save|scaffold|project-path|project-sync|project-hydrate|project-save|project-scaffold> <slug> ...}"
 shift
 
 if [ "${CMD}" = "-h" ] || [ "${CMD}" = "--help" ]; then
-  echo "Usage: super-docs.sh [--roster <roster>] <path|sync|hydrate|save|scaffold> <slug> ..."
+  echo "Usage: super-docs.sh [--roster <roster>] [--project <project>] <path|sync|hydrate|save|scaffold|project-path|project-sync|project-hydrate|project-save|project-scaffold> <slug> ..."
   exit 0
 fi
+
+# Allow --project immediately after CMD as well
+while [ $# -gt 0 ]; do
+  case "${1:-}" in
+    --project)
+      PROJECT_SLUG="${2:?Missing value for --project}"
+      shift 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
 
 SLUG="${1:?Missing <slug> argument}"
 shift
 
-if ! printf '%s' "${SLUG}" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
-  echo "ERROR: Invalid crew slug '${SLUG}' (must match ^[a-z0-9][a-z0-9-]{0,62}$)" >&2
-  exit 2
-fi
+validate_slug() {
+  local label="$1"
+  local val="$2"
+  if ! printf '%s' "${val}" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
+    echo "ERROR: Invalid ${label} '${val}' (must match ^[a-z0-9][a-z0-9-]{0,62}$)" >&2
+    exit 2
+  fi
+}
+
+IS_PROJECT_CMD=0
+case "${CMD}" in
+  project-path|project-sync|project-hydrate|project-save|project-scaffold)
+    IS_PROJECT_CMD=1
+    PROJECT_SLUG="${SLUG}"
+    validate_slug "project slug" "${PROJECT_SLUG}"
+    ;;
+  *)
+    validate_slug "crew slug" "${SLUG}"
+    if [ -n "${PROJECT_SLUG}" ]; then
+      validate_slug "project slug" "${PROJECT_SLUG}"
+    fi
+    ;;
+esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -65,7 +122,11 @@ normalize_repo_url() {
 REMOTE_URL="$(normalize_repo_url "${RAW_REPO}")"
 ORG_KEY="${SCL_ORG:-default}"
 CACHE_BASE="${SCL_SUPER_DOCS_CACHE_DIR:-${HOME}/.local/share/cc-super/super-docs}"
-WORK_DIR="${CACHE_BASE}/${ORG_KEY}/${SLUG}"
+if [ "${IS_PROJECT_CMD}" = "1" ]; then
+  WORK_DIR="${CACHE_BASE}/${ORG_KEY}/project--${PROJECT_SLUG}"
+else
+  WORK_DIR="${CACHE_BASE}/${ORG_KEY}/${SLUG}"
+fi
 CREW_REL="crews/${SLUG}"
 LEGACY_REL="workers/${SLUG}"
 
@@ -103,8 +164,59 @@ resolve_branch() {
   printf '%s' "${b:-main}"
 }
 
+detect_project_for_crew() {
+  if [ -n "${PROJECT_SLUG}" ]; then
+    printf '%s' "${PROJECT_SLUG}"
+    return 0
+  fi
+  if [ -d "${WORK_DIR}/.git" ]; then
+    local found=""
+    found="$(git -C "${WORK_DIR}" ls-tree -r --name-only HEAD -- projects 2>/dev/null \
+      | awk -F/ -v s="${SLUG}" '$1=="projects" && $3=="crews" && $4==s { print $2; exit }' || true)"
+    if [ -n "${found}" ]; then
+      printf '%s' "${found}"
+      return 0
+    fi
+  fi
+  # Also check untracked/local project crew dir if scaffolded locally
+  if [ -d "${WORK_DIR}/projects" ]; then
+    local d=""
+    for d in "${WORK_DIR}/projects"/*/crews/"${SLUG}"; do
+      if [ -d "${d}" ]; then
+        basename "$(dirname "$(dirname "${d}")")"
+        return 0
+      fi
+    done
+  fi
+  return 0
+}
+
+apply_sparse_set() {
+  if [ "${IS_PROJECT_CMD}" = "1" ]; then
+    git -C "${WORK_DIR}" sparse-checkout set --cone shared "projects/${PROJECT_SLUG}" >/dev/null 2>&1 || true
+    return 0
+  fi
+  local proj
+  proj="$(detect_project_for_crew)"
+  if [ -n "${proj}" ]; then
+    # In --cone mode, adding projects/<proj>/crews/<slug> automatically includes top-level files
+    # in projects/<proj>/ (northstar.md, manifesto.md, geometry.md) WITHOUT sibling crews!
+    git -C "${WORK_DIR}" sparse-checkout set --cone shared "projects/${proj}/crews/${SLUG}" "${CREW_REL}" "${LEGACY_REL}" >/dev/null 2>&1 || true
+  else
+    git -C "${WORK_DIR}" sparse-checkout set --cone shared "${CREW_REL}" "${LEGACY_REL}" >/dev/null 2>&1 || true
+  fi
+}
+
 resolve_active_rel() {
-  if [ -d "${WORK_DIR}/${CREW_REL}" ]; then
+  if [ "${IS_PROJECT_CMD}" = "1" ]; then
+    printf 'projects/%s' "${PROJECT_SLUG}"
+    return 0
+  fi
+  local proj
+  proj="$(detect_project_for_crew)"
+  if [ -n "${proj}" ]; then
+    printf 'projects/%s/crews/%s' "${proj}" "${SLUG}"
+  elif [ -d "${WORK_DIR}/${CREW_REL}" ]; then
     printf '%s' "${CREW_REL}"
   elif [ -d "${WORK_DIR}/${LEGACY_REL}" ]; then
     printf '%s' "${LEGACY_REL}"
@@ -116,18 +228,18 @@ resolve_active_rel() {
 ensure_clone() {
   if [ -d "${WORK_DIR}/.git" ]; then
     git -C "${WORK_DIR}" remote set-url origin "${REMOTE_URL}" >/dev/null 2>&1 || true
-    git -C "${WORK_DIR}" sparse-checkout set --cone shared "${CREW_REL}" "${LEGACY_REL}" >/dev/null 2>&1 || true
+    apply_sparse_set
     return 0
   fi
 
   mkdir -p "$(dirname "${WORK_DIR}")"
   git clone --no-checkout "${REMOTE_URL}" "${WORK_DIR}" >/dev/null 2>&1
   git -C "${WORK_DIR}" sparse-checkout init --cone >/dev/null 2>&1
-  git -C "${WORK_DIR}" sparse-checkout set shared "${CREW_REL}" "${LEGACY_REL}" >/dev/null 2>&1
   local branch=""
   branch="$(git -C "${WORK_DIR}" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
   branch="${branch:-main}"
   git -C "${WORK_DIR}" checkout "${branch}" >/dev/null 2>&1
+  apply_sparse_set
 }
 
 sync_repo() {
@@ -136,7 +248,11 @@ sync_repo() {
   local active_rel
   active_rel="$(resolve_active_rel)"
   local dirty=""
-  dirty="$(git -C "${WORK_DIR}" status --porcelain -- "${active_rel}" 2>/dev/null || true)"
+  if [ "${IS_PROJECT_CMD}" = "1" ]; then
+    dirty="$(git -C "${WORK_DIR}" status --porcelain -- "${active_rel}" ":(exclude)${active_rel}/crews" 2>/dev/null || true)"
+  else
+    dirty="$(git -C "${WORK_DIR}" status --porcelain -- "${active_rel}" 2>/dev/null || true)"
+  fi
   if [ -n "${dirty}" ] && [ "${autostash}" != "1" ]; then
     echo "ERROR: Uncommitted local changes exist in ${WORK_DIR}/${active_rel}:" >&2
     printf '%s\n' "${dirty}" >&2
@@ -150,7 +266,7 @@ sync_repo() {
   else
     git -C "${WORK_DIR}" pull --ff-only origin "${branch}" >/dev/null
   fi
-  git -C "${WORK_DIR}" sparse-checkout set --cone shared "${CREW_REL}" "${LEGACY_REL}" >/dev/null 2>&1 || true
+  apply_sparse_set
 }
 
 push_with_retry() {
@@ -174,15 +290,18 @@ push_with_retry() {
   exit 1
 }
 
-scan_crew_secrets() {
+scan_docs_secrets() {
   local active_rel="$1"
-  node - "${WORK_DIR}" "${active_rel}" << 'NODE_EOF'
+  local exclude_sub="${2:-}"
+  node - "${WORK_DIR}" "${active_rel}" "${exclude_sub}" << 'NODE_EOF'
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const [workDir, crewRel] = process.argv.slice(2);
-const statusOut = execFileSync('git', ['-C', workDir, 'status', '--porcelain', '-uall', '--', crewRel], { encoding: 'utf8' });
+const [workDir, targetRel, excludeSub] = process.argv.slice(2);
+const gitArgs = ['-C', workDir, 'status', '--porcelain', '-uall', '--', targetRel];
+if (excludeSub) gitArgs.push(`:(exclude)${excludeSub}`);
+const statusOut = execFileSync('git', gitArgs, { encoding: 'utf8' });
 const files = statusOut
   .split('\n')
   .map((l) => l.trimEnd())
@@ -237,8 +356,186 @@ if (violations.length > 0) {
 NODE_EOF
 }
 
+resolve_template_dir() {
+  local tpl="${WORK_DIR}/shared/templates"
+  if [ ! -d "${tpl}" ] && [ -d "${REPO_ROOT}/templates/super-docs-skeleton/shared/templates" ]; then
+    tpl="${REPO_ROOT}/templates/super-docs-skeleton/shared/templates"
+  fi
+  printf '%s' "${tpl}"
+}
+
+scaffold_project_files() {
+  local proj="$1"
+  local proj_dir="${WORK_DIR}/projects/${proj}"
+  local tpl_dir
+  tpl_dir="$(resolve_template_dir)"
+  mkdir -p "${proj_dir}/crews"
+  [ -f "${proj_dir}/crews/.gitkeep" ] || touch "${proj_dir}/crews/.gitkeep"
+  for fname in northstar.md manifesto.md geometry.md; do
+    if [ ! -f "${proj_dir}/${fname}" ]; then
+      if [ -f "${tpl_dir}/${fname}" ]; then
+        sed -e "s/<project>/${proj}/g" -e "s/<slug>/${proj}/g" "${tpl_dir}/${fname}" > "${proj_dir}/${fname}"
+      elif [ -f "${REPO_ROOT}/templates/super-docs-skeleton/shared/templates/${fname}" ]; then
+        sed -e "s/<project>/${proj}/g" -e "s/<slug>/${proj}/g" "${REPO_ROOT}/templates/super-docs-skeleton/shared/templates/${fname}" > "${proj_dir}/${fname}"
+      fi
+    fi
+  done
+}
+
 case "${CMD}" in
+  project-path)
+    ensure_clone
+    printf '%s/projects/%s\n' "${WORK_DIR}" "${PROJECT_SLUG}"
+    ;;
+
+  project-sync)
+    AUTOSTASH=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --autostash) AUTOSTASH=1; shift ;;
+        *) echo "ERROR: Unknown option: $1" >&2; exit 2 ;;
+      esac
+    done
+    sync_repo "${AUTOSTASH}"
+    echo "[super-docs] Synced ${WORK_DIR}/projects/${PROJECT_SLUG}"
+    ;;
+
+  project-hydrate)
+    AUTOSTASH=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --autostash) AUTOSTASH=1; shift ;;
+        --no-live)   shift ;;
+        *) echo "ERROR: Unknown option: $1" >&2; exit 2 ;;
+      esac
+    done
+    sync_repo "${AUTOSTASH}"
+
+    node - "${WORK_DIR}" "${PROJECT_SLUG}" "${RAW_REPO}" << 'NODE_EOF'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const [workDir, projSlug, rawRepo] = process.argv.slice(2);
+const projDir = path.join(workDir, 'projects', projSlug);
+const sharedPlaybook = path.join(workDir, 'shared', 'PLAYBOOK.md');
+
+console.log(`========================================================================`);
+console.log(` PROJECT HYDRATE: ${projSlug} (repo: ${rawRepo})`);
+console.log(` Local path: ${projDir}`);
+console.log(`========================================================================\n`);
+
+console.log(`--- [1] SHARED ROSTER PLAYBOOK: shared/PLAYBOOK.md ---`);
+if (fs.existsSync(sharedPlaybook)) {
+  console.log(fs.readFileSync(sharedPlaybook, 'utf8').trimEnd());
+} else {
+  console.log('(shared/PLAYBOOK.md not found)');
+}
+console.log('');
+
+if (!fs.existsSync(projDir)) {
+  console.log(`--- [2] PROJECT FOLDER: projects/${projSlug}/ (NOT FOUND) ---`);
+  console.log(`Run './scripts/super-docs.sh project-scaffold ${projSlug}' to create starter stubs.`);
+  process.exit(0);
+}
+
+const canonicalOrder = ['northstar.md', 'manifesto.md', 'geometry.md'];
+const entries = fs.readdirSync(projDir, { withFileTypes: true });
+const topFiles = entries
+  .filter((e) => e.isFile() && !e.name.startsWith('.'))
+  .map((e) => ({ rel: e.name, full: path.join(projDir, e.name) }))
+  .sort((a, b) => {
+    const ia = canonicalOrder.indexOf(a.rel);
+    const ib = canonicalOrder.indexOf(b.rel);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.rel.localeCompare(b.rel);
+  });
+
+console.log(`--- [2] PROJECT DOCS: projects/${projSlug}/ (${topFiles.length} file(s)) ---`);
+for (const f of topFiles) {
+  console.log(`\n### FILE: projects/${projSlug}/${f.rel}`);
+  const buf = fs.readFileSync(f.full);
+  console.log(buf.includes(0) ? `(binary file skipped: ${buf.length} bytes)` : buf.toString('utf8').trimEnd());
+}
+console.log('');
+
+const crewsRoot = path.join(projDir, 'crews');
+const crewSlugs = fs.existsSync(crewsRoot)
+  ? fs.readdirSync(crewsRoot, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+      .map((e) => e.name)
+      .sort()
+  : [];
+
+console.log(`--- [3] PROJECT CREWS: projects/${projSlug}/crews/ (${crewSlugs.length} crew(s)) ---`);
+if (crewSlugs.length === 0) {
+  console.log('(no crews scaffolded yet — run ./scripts/super-docs.sh --project <project> scaffold <crew-slug>)');
+} else {
+  for (const c of crewSlugs) {
+    const cDir = path.join(crewsRoot, c);
+    const docs = fs.readdirSync(cDir, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith('.md'))
+      .map((e) => e.name)
+      .sort();
+    console.log(`- ${c}: ${docs.join(', ') || '(empty)'}`);
+  }
+}
+console.log('');
+NODE_EOF
+    ;;
+
+  project-save)
+    MSG="${1:?Usage: super-docs.sh project-save <project> \"<commit-summary>\"}"
+    ensure_clone
+    PROJ_REL="projects/${PROJECT_SLUG}"
+    if [ ! -d "${WORK_DIR}/${PROJ_REL}" ]; then
+      echo "ERROR: Project directory '${WORK_DIR}/${PROJ_REL}' does not exist." >&2
+      exit 1
+    fi
+    scan_docs_secrets "${PROJ_REL}" "${PROJ_REL}/crews"
+    git -C "${WORK_DIR}" add -A -- "${PROJ_REL}" ":(exclude)${PROJ_REL}/crews"
+    if git -C "${WORK_DIR}" diff --cached --quiet -- "${PROJ_REL}" ":(exclude)${PROJ_REL}/crews"; then
+      echo "[super-docs] No project-level changes in ${PROJ_REL} to commit."
+      exit 0
+    fi
+    git -C "${WORK_DIR}" commit -m "super(project/${PROJECT_SLUG}): ${MSG}" -- "${PROJ_REL}" ":(exclude)${PROJ_REL}/crews" >/dev/null
+    push_with_retry "${PROJ_REL}"
+    echo "[super-docs] Committed and pushed ${PROJ_REL} ('super(project/${PROJECT_SLUG}): ${MSG}')."
+    ;;
+
+  project-scaffold)
+    NO_PUSH=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --no-push) NO_PUSH=1; shift ;;
+        *) echo "ERROR: Unknown option: $1" >&2; exit 2 ;;
+      esac
+    done
+    sync_repo 0
+    PROJ_REL="projects/${PROJECT_SLUG}"
+    scaffold_project_files "${PROJECT_SLUG}"
+    git -C "${WORK_DIR}" add -A -- "${PROJ_REL}"
+    if git -C "${WORK_DIR}" diff --cached --quiet -- "${PROJ_REL}"; then
+      echo "[super-docs] Project folder '${PROJ_REL}' is already scaffolded."
+      exit 0
+    fi
+    git -C "${WORK_DIR}" commit -m "super(project/${PROJECT_SLUG}): scaffold project docs from templates" -- "${PROJ_REL}" >/dev/null
+    if [ "${NO_PUSH}" != "1" ]; then
+      push_with_retry "${PROJ_REL}"
+      echo "[super-docs] Scaffolded and pushed ${PROJ_REL}."
+    else
+      echo "[super-docs] Scaffolded ${PROJ_REL} locally (--no-push)."
+    fi
+    ;;
+
   path)
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --project) PROJECT_SLUG="${2:?Missing value for --project}"; validate_slug "project slug" "${PROJECT_SLUG}"; shift 2 ;;
+        *) echo "ERROR: Unknown option: $1" >&2; exit 2 ;;
+      esac
+    done
     ensure_clone
     ACTIVE_REL="$(resolve_active_rel)"
     printf '%s/%s\n' "${WORK_DIR}" "${ACTIVE_REL}"
@@ -249,6 +546,7 @@ case "${CMD}" in
     while [ $# -gt 0 ]; do
       case "$1" in
         --autostash) AUTOSTASH=1; shift ;;
+        --project)   PROJECT_SLUG="${2:?Missing value for --project}"; validate_slug "project slug" "${PROJECT_SLUG}"; shift 2 ;;
         *) echo "ERROR: Unknown option: $1" >&2; exit 2 ;;
       esac
     done
@@ -264,22 +562,24 @@ case "${CMD}" in
       case "$1" in
         --no-live)   NO_LIVE=1; shift ;;
         --autostash) AUTOSTASH=1; shift ;;
+        --project)   PROJECT_SLUG="${2:?Missing value for --project}"; validate_slug "project slug" "${PROJECT_SLUG}"; shift 2 ;;
         *) echo "ERROR: Unknown option: $1" >&2; exit 2 ;;
       esac
     done
     sync_repo "${AUTOSTASH}"
     ACTIVE_REL="$(resolve_active_rel)"
+    DETECTED_PROJ="$(detect_project_for_crew)"
 
-    node - "${WORK_DIR}" "${SLUG}" "${RAW_REPO}" "${ACTIVE_REL}" << 'NODE_EOF'
+    node - "${WORK_DIR}" "${SLUG}" "${RAW_REPO}" "${ACTIVE_REL}" "${DETECTED_PROJ}" << 'NODE_EOF'
 const fs = require('node:fs');
 const path = require('node:path');
 
-const [workDir, slug, rawRepo, activeRel] = process.argv.slice(2);
+const [workDir, slug, rawRepo, activeRel, projectSlug] = process.argv.slice(2);
 const crewDir = path.join(workDir, activeRel);
 const sharedPlaybook = path.join(workDir, 'shared', 'PLAYBOOK.md');
 
 console.log(`========================================================================`);
-console.log(` SUPER HYDRATE: ${slug} (repo: ${rawRepo})`);
+console.log(` SUPER HYDRATE: ${slug}${projectSlug ? ` (project: ${projectSlug})` : ''} (repo: ${rawRepo})`);
 console.log(` Local path: ${crewDir}`);
 console.log(`========================================================================\n`);
 
@@ -291,13 +591,41 @@ if (fs.existsSync(sharedPlaybook)) {
 }
 console.log('');
 
+let sectionIdx = 2;
+if (projectSlug) {
+  const projDir = path.join(workDir, 'projects', projectSlug);
+  const projOrder = ['northstar.md', 'manifesto.md', 'geometry.md'];
+  const projFiles = fs.existsSync(projDir)
+    ? fs.readdirSync(projDir, { withFileTypes: true })
+        .filter((e) => e.isFile() && !e.name.startsWith('.'))
+        .map((e) => ({ rel: e.name, full: path.join(projDir, e.name) }))
+        .sort((a, b) => {
+          const ia = projOrder.indexOf(a.rel);
+          const ib = projOrder.indexOf(b.rel);
+          if (ia !== -1 && ib !== -1) return ia - ib;
+          if (ia !== -1) return -1;
+          if (ib !== -1) return 1;
+          return a.rel.localeCompare(b.rel);
+        })
+    : [];
+  console.log(`--- [${sectionIdx}] PROJECT CONSTITUTION & GEOMETRY: projects/${projectSlug}/ (${projFiles.length} file(s)) ---`);
+  for (const f of projFiles) {
+    console.log(`\n### FILE: projects/${projectSlug}/${f.rel}`);
+    const buf = fs.readFileSync(f.full);
+    console.log(buf.includes(0) ? `(binary file skipped: ${buf.length} bytes)` : buf.toString('utf8').trimEnd());
+  }
+  console.log('');
+  sectionIdx += 1;
+}
+
 if (!fs.existsSync(crewDir)) {
-  console.log(`--- [2] CREW FOLDER: ${activeRel}/ (NOT FOUND) ---`);
-  console.log(`Run './scripts/super-docs.sh scaffold ${slug}' to create starter stubs from shared/templates/.`);
+  console.log(`--- [${sectionIdx}] CREW FOLDER: ${activeRel}/ (NOT FOUND) ---`);
+  console.log(`Run './scripts/super-docs.sh${projectSlug ? ` --project ${projectSlug}` : ''} scaffold ${slug}' to create starter stubs from shared/templates/.`);
   process.exit(0);
 }
 
 const canonicalOrder = [
+  'charter.md',
   'PLAYBOOK_local.md',
   'northstar.md',
   'manifesto.md',
@@ -331,7 +659,7 @@ allFiles.sort((a, b) => {
   return a.rel.localeCompare(b.rel);
 });
 
-console.log(`--- [2] ENTIRE CREW FOLDER: ${activeRel}/ (${allFiles.length} file(s)) ---`);
+console.log(`--- [${sectionIdx}] ENTIRE CREW FOLDER: ${activeRel}/ (${allFiles.length} file(s)) ---`);
 for (const f of allFiles) {
   console.log(`\n### FILE: ${activeRel}/${f.rel}`);
   const buf = fs.readFileSync(f.full);
@@ -345,26 +673,42 @@ console.log('');
 NODE_EOF
 
     if [ "${NO_LIVE}" != "1" ] && [ -n "${SCL_CF_DOMAIN:-}" ]; then
-      echo "--- [3] LIVE DISPATCH ORDERBOOK & RECENT PROGRESS (${SLUG}) ---"
+      echo "--- [LIVE] DISPATCH ORDERBOOK & RECENT PROGRESS (${SLUG}) ---"
       "${SCRIPT_DIR}/dispatch.sh" list "${SLUG}" --limit 10 2>/dev/null || echo "(dispatch orderbook unavailable)"
       echo ""
       "${SCRIPT_DIR}/dispatch.sh" feed "${SLUG}" --limit 5 2>/dev/null || echo "(dispatch progress feed unavailable)"
       echo ""
-      echo "--- [4] LIVE CC CREW STATUS (${SLUG}) ---"
+      echo "--- [LIVE] CC CREW STATUS (${SLUG}) ---"
       "${SCRIPT_DIR}/wait-for-claude.sh" "${SLUG}" --state 2>/dev/null || echo "(crew status unavailable)"
       echo ""
     fi
     ;;
 
   save)
-    MSG="${1:?Usage: super-docs.sh save <slug> \"<commit-summary>\"}"
+    MSG=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --project) PROJECT_SLUG="${2:?Missing value for --project}"; validate_slug "project slug" "${PROJECT_SLUG}"; shift 2 ;;
+        *)
+          if [ -z "${MSG}" ]; then
+            MSG="$1"; shift
+          else
+            echo "ERROR: Unexpected argument: $1" >&2; exit 2
+          fi
+          ;;
+      esac
+    done
+    if [ -z "${MSG}" ]; then
+      echo 'Usage: super-docs.sh [--project <project>] save <slug> "<commit-summary>"' >&2
+      exit 2
+    fi
     ensure_clone
     ACTIVE_REL="$(resolve_active_rel)"
     if [ ! -d "${WORK_DIR}/${ACTIVE_REL}" ]; then
       echo "ERROR: Crew directory '${WORK_DIR}/${ACTIVE_REL}' does not exist." >&2
       exit 1
     fi
-    scan_crew_secrets "${ACTIVE_REL}"
+    scan_docs_secrets "${ACTIVE_REL}"
     git -C "${WORK_DIR}" add -A -- "${ACTIVE_REL}"
     if git -C "${WORK_DIR}" diff --cached --quiet -- "${ACTIVE_REL}"; then
       echo "[super-docs] No changes in ${ACTIVE_REL} to commit."
@@ -380,32 +724,58 @@ NODE_EOF
     while [ $# -gt 0 ]; do
       case "$1" in
         --no-push) NO_PUSH=1; shift ;;
+        --project) PROJECT_SLUG="${2:?Missing value for --project}"; validate_slug "project slug" "${PROJECT_SLUG}"; shift 2 ;;
         *) echo "ERROR: Unknown option: $1" >&2; exit 2 ;;
       esac
     done
     sync_repo 0
+    DETECTED_PROJ="$(detect_project_for_crew)"
     ACTIVE_REL="$(resolve_active_rel)"
     TARGET_DIR="${WORK_DIR}/${ACTIVE_REL}"
     mkdir -p "${TARGET_DIR}/notes"
     [ -f "${TARGET_DIR}/notes/.gitkeep" ] || touch "${TARGET_DIR}/notes/.gitkeep"
 
-    TPL_DIR="${WORK_DIR}/shared/templates"
-    if [ ! -d "${TPL_DIR}" ] && [ -d "${REPO_ROOT}/templates/super-docs-skeleton/shared/templates" ]; then
-      TPL_DIR="${REPO_ROOT}/templates/super-docs-skeleton/shared/templates"
+    TPL_DIR="$(resolve_template_dir)"
+    FALLBACK_TPL="${REPO_ROOT}/templates/super-docs-skeleton/shared/templates"
+
+    if [ -n "${DETECTED_PROJ}" ]; then
+      scaffold_project_files "${DETECTED_PROJ}"
+      CREW_TEMPLATES=(charter.md BRIEF.md PLAYBOOK_local.md HANDOFF.md DECISIONS.md)
+    else
+      CREW_TEMPLATES=(northstar.md manifesto.md charter.md BRIEF.md PLAYBOOK_local.md HANDOFF.md DECISIONS.md)
     fi
 
-    for fname in northstar.md manifesto.md BRIEF.md PLAYBOOK_local.md HANDOFF.md DECISIONS.md; do
-      if [ ! -f "${TARGET_DIR}/${fname}" ] && [ -f "${TPL_DIR}/${fname}" ]; then
-        sed "s/<slug>/${SLUG}/g" "${TPL_DIR}/${fname}" > "${TARGET_DIR}/${fname}"
+    for fname in "${CREW_TEMPLATES[@]}"; do
+      if [ ! -f "${TARGET_DIR}/${fname}" ]; then
+        if [ -f "${TPL_DIR}/${fname}" ]; then
+          sed "s/<slug>/${SLUG}/g" "${TPL_DIR}/${fname}" > "${TARGET_DIR}/${fname}"
+        elif [ -f "${FALLBACK_TPL}/${fname}" ]; then
+          sed "s/<slug>/${SLUG}/g" "${FALLBACK_TPL}/${fname}" > "${TARGET_DIR}/${fname}"
+        fi
       fi
     done
 
-    git -C "${WORK_DIR}" add -A -- "${ACTIVE_REL}"
-    if git -C "${WORK_DIR}" diff --cached --quiet -- "${ACTIVE_REL}"; then
-      echo "[super-docs] Crew folder '${ACTIVE_REL}' is already scaffolded."
-      exit 0
+    if [ -n "${DETECTED_PROJ}" ]; then
+      for pfile in northstar.md manifesto.md geometry.md crews/.gitkeep; do
+        if [ -f "${WORK_DIR}/projects/${DETECTED_PROJ}/${pfile}" ]; then
+          git -C "${WORK_DIR}" add -- "projects/${DETECTED_PROJ}/${pfile}" >/dev/null 2>&1 || true
+        fi
+      done
+      git -C "${WORK_DIR}" add -A -- "${ACTIVE_REL}"
+      if git -C "${WORK_DIR}" diff --cached --quiet; then
+        echo "[super-docs] Crew folder '${ACTIVE_REL}' is already scaffolded."
+        exit 0
+      fi
+      git -C "${WORK_DIR}" commit -m "super(${SLUG}): scaffold crew docs under project/${DETECTED_PROJ}" >/dev/null
+    else
+      git -C "${WORK_DIR}" add -A -- "${ACTIVE_REL}"
+      if git -C "${WORK_DIR}" diff --cached --quiet -- "${ACTIVE_REL}"; then
+        echo "[super-docs] Crew folder '${ACTIVE_REL}' is already scaffolded."
+        exit 0
+      fi
+      git -C "${WORK_DIR}" commit -m "super(${SLUG}): scaffold crew docs from templates" -- "${ACTIVE_REL}" >/dev/null
     fi
-    git -C "${WORK_DIR}" commit -m "super(${SLUG}): scaffold crew docs from templates" -- "${ACTIVE_REL}" >/dev/null
+
     if [ "${NO_PUSH}" != "1" ]; then
       push_with_retry "${ACTIVE_REL}"
       echo "[super-docs] Scaffolded and pushed ${ACTIVE_REL}."
@@ -415,7 +785,7 @@ NODE_EOF
     ;;
 
   *)
-    echo "ERROR: Unknown command '${CMD}'. Expected: path, sync, hydrate, save, scaffold" >&2
+    echo "ERROR: Unknown command '${CMD}'. Expected: path, sync, hydrate, save, scaffold, project-path, project-sync, project-hydrate, project-save, project-scaffold" >&2
     exit 2
     ;;
 esac
