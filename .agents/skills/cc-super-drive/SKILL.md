@@ -48,17 +48,20 @@ Check that the worker container and Cloudflare Tunnel are online:
 
 If `/health` is unreachable (`530` / `404`), check whether `rw-${PROJECT_SLUG}` exists in Railway (`RAILWAY_API_TOKEN="${SCL_RAILWAY_API_TOKEN}" railway list`) and ask the user if they want to bootstrap `<project-slug>` using `.agents/skills/cc-dispatch-bootstrap/SKILL.md`.
 
-## 3. Directive 2 Instance Layout & Launching Claude Code
-Every worker volume (`/workspace`) is structured according to Directive 2 and `corhub`:
-- `/workspace/CLAUDE.md` — Root beacon (`# Root beacon`, byte-identical to `corhub/skeleton/beacon/CLAUDE.md`) that stops Claude if launched outside `corhub/nexus/` and checks that `corhub/CLAUDE.md` loaded in full.
-- `/workspace/corhub/` — Full clone of `2ndcortex-labs/corhub`.
-- `/workspace/corhub/.claude/settings.local.json` — Machine settings copied from `skeleton/settings/settings.local.json` at container boot (gitignored by `corhub`; selects the `"Terse bullets"` output style and stores Claude Code folder approvals).
-- `/workspace/corhub/nexus/` — The project folder where `claude-work` tmux starts and where Claude Code MUST be launched.
-- `/workspace/<target-repo>/` — Sibling target repositories added via `/corhub-target-repo-setup` (repositories this project works on).
-- `/workspace/reference/<ref-repo>/` — Read-only shallow clones added via `/corhub-reference-repo-setup`.
-- `/workspace/.config/` — Persistent `XDG_CONFIG_HOME` + `GIT_CONFIG_GLOBAL` (`0700`) storing `gh` auth and `corhub-git-credential` per-owner tokens across container restarts.
-- `/workspace/.config/claude/` — Persistent `CLAUDE_CONFIG_DIR` (`0700`) storing interactive Claude Code OAuth credentials (`.credentials.json`), session transcripts, `last-session.json` (persisted `lastSessionId` for `--resume` across restarts), `orchestration-lock.json`, user-level barge/resume skills, and observational `settings.json` hooks across redeploys—enabling Claude Code Remote Control (`/remote-control`).
-- `/workspace/.corhub-instance-report.txt` — Verification report generated on first container boot.
+## 3. Crew Runtime Layout (`Roadwork` vs. `Utility`) & Launching Claude Code
+
+Check `workerFlavor` from `GET ${WORKER_URL}/orchestration/status` (or `./scripts/roster-discover.sh --json`):
+- **`🔧 Utility` (`bare`):** Works directly in `/workspace` (no `corhub/`, no `nexus/`, no Launch Checks L1–L8). Skip `corhub`-specific steps below; launch Claude with `cc-launch` in `/workspace`, then run **Step 6 (Charter Seeding & Tooling Secrets Check)** below.
+- **`🚧 Roadwork` (`corhub`):** Every volume (`/workspace`) is structured according to Directive 2 and `corhub`:
+  - `/workspace/CLAUDE.md` — Root beacon (`# Root beacon`, byte-identical to `corhub/skeleton/beacon/CLAUDE.md`) that stops Claude if launched outside `corhub/nexus/` and checks that `corhub/CLAUDE.md` loaded in full.
+  - `/workspace/corhub/` — Full clone of `2ndcortex-labs/corhub`.
+  - `/workspace/corhub/.claude/settings.local.json` — Machine settings copied from `skeleton/settings/settings.local.json` at container boot (gitignored by `corhub`; selects the `"Terse bullets"` output style and stores Claude Code folder approvals).
+  - `/workspace/corhub/nexus/` — The project folder where `claude-work` tmux starts and where Claude Code MUST be launched.
+  - `/workspace/<target-repo>/` — Sibling target repositories added via `/corhub-target-repo-setup` (repositories this project works on).
+  - `/workspace/reference/<ref-repo>/` — Read-only shallow clones added via `/corhub-reference-repo-setup`.
+  - `/workspace/.config/` — Persistent `XDG_CONFIG_HOME` + `GIT_CONFIG_GLOBAL` (`0700`) storing `gh` auth and `corhub-git-credential` per-owner tokens across container restarts.
+  - `/workspace/.config/claude/` — Persistent `CLAUDE_CONFIG_DIR` (`0700`) storing interactive Claude Code OAuth credentials (`.credentials.json`), session transcripts, `last-session.json` (persisted `lastSessionId` for `--resume` across restarts), `orchestration-lock.json`, user-level barge/resume skills, and observational `settings.json` hooks across redeploys—enabling Claude Code Remote Control (`/remote-control`).
+  - `/workspace/.corhub-instance-report.txt` — Verification report generated on first container boot.
 
 **Pre-Launch Readiness (Before First Run of Claude Code) & Launch Command:**
 1. **Verify Directive 2 layout:** Inspect `/workspace/.corhub-instance-report.txt` via `/files` MCP to confirm all 7 Directive 2 checks passed (including machine settings and `gh` CLI availability).
@@ -125,6 +128,17 @@ Every worker volume (`/workspace`) is structured according to Directive 2 and `c
      *(Optional CLI fallback: the user can still open `https://${WORKER_HOST}/terminal`, press `Ctrl-b c`, and run `/workspace/corhub/bin/corhub-github-auth` if they prefer a terminal.)*
    - **Target & Reference Repos:** After `nexus/` initializes, `corhub` notes the `"Terse bullets"` output style and prompts to add a **Target Repository** (`/corhub-target-repo-setup`, which also runs `git push --dry-run` to verify write access) and any **Reference Repositories** (`/corhub-reference-repo-setup`, read-only clones under `/workspace/reference/`).
    - **Out-of-folder permissions:** Claude Code will ask permission the first time the session reaches a folder outside `nexus/` (such as a target or reference repo), which the operator/human approves.
+
+6. **First-Stand-Up Charter Seeding & Tooling Secrets Readiness (Both `Roadwork` & `Utility`):**
+   - **Check Charter seeding via `/files` MCP:**
+     - `🚧 Roadwork`: check whether `/workspace/corhub/nexus/roadwork/charter.md` exists (after `nexus/` is initialized).
+     - `🔧 Utility`: check whether `/workspace/charter.md` exists.
+   - If the Build System does **not** have `charter.md` yet AND the crew's `super-docs` folder contains a compiled, non-stub `charter.md`:
+     - Verify membrane purity first (zero mentions of `super-docs`, `Super`, `northstar.md`, `manifesto.md`, `geometry.md`, or `cc-dispatch`).
+     - Hand the contents of `charter.md` to Claude Code in **natural Operator voice** via `./scripts/send-and-wait.sh`:
+       - *Roadwork:* ask Claude Code to save it at `roadwork/charter.md` and commit it via `nexus-git` *(never write directly into `/workspace/corhub/nexus/` via `/files`)*.
+       - *Utility:* ask Claude Code to save it at `/workspace/charter.md` and reference it from `/workspace/CLAUDE.md`.
+   - **Check per-crew tooling secrets:** Run `./scripts/crew-secrets.sh list "${PROJECT_SLUG}"` and compare loaded key names against any tooling secret names declared in the crew's `BRIEF.md`. Inject approved pool keys via `copy-from` or ask the Operator for any missing third-party tooling keys (never paste values in chat).
 
 ## 4. Execute Remote MCP Tools (`/tmux` & `/files`)
 
