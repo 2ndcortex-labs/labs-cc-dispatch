@@ -128,12 +128,27 @@ setup_corhub_instance() {
 
   local v_settings="FAIL"
   if [ -f "${root}/corhub/.claude/settings.local.json" ] \
-    && [ -z "$(git -C "${root}/corhub" status --porcelain)" ]; then
+    && cmp -s "${root}/corhub/.claude/settings.local.json" "${root}/corhub/skeleton/settings/settings.local.json" \
+    && [ -z "$(git -C "${root}/corhub" status --short)" ]; then
     v_settings="PASS"
   fi
 
   local v_gh="FAIL"
   command -v gh >/dev/null 2>&1 && v_gh="PASS"
+
+  local tool_node_version tool_gh_version tool_gh_auth_status
+  if command -v node >/dev/null 2>&1; then
+    tool_node_version="$(node --version 2>&1 || true)"
+  else
+    tool_node_version="MISSING"
+  fi
+  if command -v gh >/dev/null 2>&1; then
+    tool_gh_version="$(gh --version 2>&1 | head -n 1 || true)"
+    tool_gh_auth_status="$(gh auth status 2>&1 | tr '\n' ' ' | sed -E 's/[[:space:]]+/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//' || true)"
+  else
+    tool_gh_version="MISSING"
+    tool_gh_auth_status="N/A (gh not installed)"
+  fi
 
   {
     echo "=== Directive 2 Instance Report ==="
@@ -144,12 +159,21 @@ setup_corhub_instance() {
     echo "Check 3 (<root>/corhub/nexus/ contains only .gitkeep): ${v_nexus}"
     echo "Check 4 (Required corhub files/dirs exist): ${v_files} ${missing_items[*]:-}"
     echo "Check 5 (<root>/corhub/.nexus-git/ does not exist): ${v_no_nexus_git}"
-    echo "Check 6 (<root>/corhub/.claude/settings.local.json present & corhub worktree clean): ${v_settings}"
+    echo "Check 6 (<root>/corhub/.claude/settings.local.json matches skeleton & git status --short empty): ${v_settings}"
     echo "Check 7 (GitHub CLI 'gh' installed): ${v_gh}"
     echo ""
-    echo "Launch command:"
-    echo "cd ${root}/corhub/nexus && claude"
-    echo "Note: Send any first message to run launch checks. On first run Claude Code asks for a nexus-<project> GitHub repo URL (new repo with only README.md on main, or an existing corhub project) and guides the human to run ${root}/corhub/bin/corhub-github-auth in a separate terminal (never paste tokens into Claude Code)."
+    echo "Tool checks (Step 6):"
+    echo "  node --version: ${tool_node_version}"
+    echo "  gh --version:   ${tool_gh_version}"
+    echo "  gh auth status: ${tool_gh_auth_status}"
+    echo ""
+    echo "Next steps:"
+    echo "- Have a GitHub repository ready named nexus-<project> holding only README.md on main (or an existing corhub project)."
+    echo "- Launch from ${root}/corhub/nexus and send any first message:"
+    echo "  cd ${root}/corhub/nexus && claude"
+    echo "- If gh is not logged in, authenticate via /github-auth or run ${root}/corhub/bin/corhub-github-auth in a second terminal (never paste tokens into Claude Code)."
+    echo "- Approve Claude Code's out-of-folder permission prompt when it first reads outside nexus/."
+    echo "- After init, verify the 'Terse bullets' style via /output-style, optionally add target/reference repos, and optionally enable Remote Control."
   } | tee "${root}/.corhub-instance-report.txt"
 
   if [ "${v_git}" != "PASS" ] || [ "${v_beacon}" != "PASS" ] || [ "${v_nexus}" != "PASS" ] || [ "${v_files}" != "PASS" ] || [ "${v_no_nexus_git}" != "PASS" ] || [ "${v_settings}" != "PASS" ] || [ "${v_gh}" != "PASS" ]; then
