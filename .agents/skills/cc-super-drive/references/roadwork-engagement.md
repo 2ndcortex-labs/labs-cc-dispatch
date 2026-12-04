@@ -127,6 +127,21 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
 
 ---
 
+## Understanding `/unlazy` During `/roadwork-make`
+
+Every `/roadwork-make` build runs under **`unlazy`** (completion-discipline gate ledger). Know its 5 behaviors so you never misread pauses, handoffs, or multi-wave runs:
+
+1. **Gate Ledger (`GATES.md`) & Re-Verification:** FORE copies `plan.md`'s gates into `<item>/GATES.md`, lints them (`gate-lint.mjs`), and proves every runnable gate via digest-bound `CHECK:` / `EXPECT:` commands, 4 refinement passes, and parent `--reverify`. Do not accept a done claim unless `GATES.md` shows all required gates met.
+2. **Oracle Approval (`--approve`) & Restarts:** `unlazy` treats `CHECK:` lines as untrusted code and refuses to execute unapproved commands until FORE inspects and approves them (`gate-check.mjs --approve`; subagents never approve oracles). Approvals live under `~/.unlazy/approved` bound to command, `cwd`, and `PATH` — after a container restart or `PATH` change, FORE will re-inspect/re-approve oracles normally.
+3. **Three Distinct Stop States (Never Treat as "Done"):**
+   - **`ABANDON: <id> <reason>` → `HANDOFF REQUIRED` (exit `1`):** Impossible gates are never silently deleted; abandonment halts as a required handoff, **never** completion. Resolve the blocker or escalate via `request-feedback.sh` for a disposition decision.
+   - **`gated: "<date>: G<n> — <reason>"`:** A runnable gate stopped on something **outside the build** (missing tooling secret, unreachable service, Operator-supplied file). First check whether injecting a tooling secret via `./scripts/crew-secrets.sh` or fixing an environment prerequisite unblocks it; otherwise escalate via `request-feedback.sh`.
+   - **Manual review gates:** Outcomes no command can verify (e.g., visual UI/UX check via `/workspace/preview/`) pause for explicit review — verify against `northstar.md`/`manifesto.md` or escalate with the preview URL.
+4. **Optional Stop Hook Offer (`install-hooks.mjs`):** `unlazy` may offer once to install a Claude Code Stop hook that returns `decision: "block"` while unmet gates remain (with a 6-block progress guard; removable with `--uninstall`; kept untracked alongside `.unlazy/` and `.unlazy-hook-state.json`). If FORE continues working after a Stop-hook block during `/roadwork-make`, that is `unlazy` enforcing completion — not a hang.
+5. **Orchestrated Cohort Waves (`.unlazy/<cm-name>/`):** On a Cohortmeister (`feature/cm-...`), `unlazy` fans out per-leaf ledgers (`gates/leaf-<member>.md`) in rolling waves with parent `--reverify`. Expect longer build turns, post 15m Dispatch heartbeats, and do not interrupt FORE mid-wave.
+
+---
+
 ## Quick Reference: Super Autonomy vs. Operator Escalation (Default)
 
 | Stage / Event | Default Super Action *(overridable in `PLAYBOOK_local.md`)* |
@@ -139,4 +154,5 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
 | **`/roadwork-destination <atlas> propose` breakdown** | **Escalate (`request-feedback.sh`)** to confirm destination split before creating/navigating |
 | `/roadwork-destination`, `/roadwork-map`, `/roadwork-nav-to-destination`, `/roadwork-navsanity` | **Autonomous** within approved destination list |
 | `/roadwork-ingest` → `/roadwork-intentify` → `/roadwork-specplan` → `/roadwork-make` → `/roadwork-verify-and-archive` | **Autonomous** within approved destinations (escalate on manifesto conflict, ambiguity, or 2+ failed retries) |
+| **`unlazy` stop: `ABANDON` (`HANDOFF REQUIRED`), unresolved `gated:`, or visual manual gate** | **Check tooling secrets (`crew-secrets.sh`) first; otherwise escalate (`request-feedback.sh`)** with gate evidence / preview URL |
 | **Target Repo `git push`** | **Escalate (`request-feedback.sh`)** unless `PLAYBOOK_local.md` explicitly grants push authority |
