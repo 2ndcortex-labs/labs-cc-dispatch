@@ -49,7 +49,7 @@ In our Two-System Orchestration model, **`charter.md` is the Transition Layer**:
 
 2. If the crew folder does not exist yet, scaffold it (`./scripts/super-docs.sh [--project "${PROJECT_SLUG}"] scaffold "${CREW_SLUG}" --no-push`).
 3. Read in full:
-   - Project `northstar.md`, `manifesto.md`, and **`geometry.md`** (locating the exact `## Plane: <crew-slug>` section and its **Tech Stack** and **Contracts & Interfaces**).
+   - Project `northstar.md`, `manifesto.md`, and **`geometry.md`** (locating the exact `## Plane: <crew-slug>` section — its authoritative **Crew Type** [`Roadwork` vs `Utility`], **Tech Stack**, and **Contracts & Interfaces**).
    - *(Or for a standalone flat Utility crew: `crews/<slug>/northstar.md` and `manifesto.md`.)*
    - Any existing `charter.md` or `BRIEF.md` in `"${CREW_DIR}"`.
 4. Confirm you have enough upstream clarity to compile. If `northstar.md`, `manifesto.md`, or (for a multi-crew project) this crew's plane in `geometry.md` are missing or stubbed, offer to author them first via `cc-super-manifesto` / `cc-super-geometry`.

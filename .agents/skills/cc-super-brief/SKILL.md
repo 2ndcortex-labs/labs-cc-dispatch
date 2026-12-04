@@ -38,7 +38,7 @@ Create and evolve the **Super-side per-crew context (`BRIEF.md` and optional `no
        DOCS_DIR="$(./scripts/super-docs.sh [--project "${PROJECT_SLUG}"] path "${CREW_SLUG}")"
        ./scripts/roster-discover.sh --json 2>/dev/null || true
 
-2. Read project `northstar.md`, `manifesto.md`, `geometry.md`, crew `charter.md`, existing `BRIEF.md`, `notes/**`, and any active/queued Dispatch work orders so you already know the Crew Type (`Roadwork` vs `Utility`), plane tech stack, billing mode, and prior context before asking Question 1.
+2. Read project `northstar.md`, `manifesto.md`, `geometry.md`, crew `charter.md`, existing `BRIEF.md`, `notes/**`, and any active/queued Dispatch work orders so you already know the authoritative Crew Type (`Roadwork` vs `Utility` from `geometry.md` — flag any mismatch with the provisioned crew!), plane tech stack, billing mode, and prior context before asking Question 1.
 3. If `charter.md` is still an empty stub, briefly ask whether the Operator wants to run `cc-super-charter` first (recommended) or proceed straight into `BRIEF.md`.
 
 ### 2. Run the Voice-Interactive Grilling Interview

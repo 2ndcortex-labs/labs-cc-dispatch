@@ -46,8 +46,11 @@ Follow `../cc-super-docs/references/voice-grill-protocol.md` strictly (**one foc
 
 Walk the decision tree in dependency order:
 
-#### Branch A — Plane Decomposition & Crew Mapping
-- **Plane Split:** Based on `northstar.md`, propose the cleanest split into independent planes (= Crews) — e.g., frontend/app plane, API/backend plane, data/infra plane, docs/ops plane — with kebab-case `<crew-slug>` names and recommended Crew Type (`Roadwork` for structured multi-item builds, `Utility` for lightweight ops/research/scripts).
+#### Branch A — Plane Decomposition, Crew Type & Ownership
+- **Plane Split:** Based on `northstar.md`, propose the cleanest split into independent planes (= Crews) — e.g., frontend/app plane, API/backend plane, data/infra plane, docs/ops plane — with kebab-case `<crew-slug>` names.
+- **Mandatory Crew Type per Plane (`Roadwork` vs. `Utility`):** Explicitly lock the Crew Type for **every single plane** (never leave undecided — `geometry.md` is the authoritative source of truth for provisioning `+ New Crew`, Charter seeding path, `BRIEF.md`, and `PLAYBOOK_local.md`):
+  - **`Roadwork` (`corhub`):** Use for structured, multi-item software/product/spec-driven planes that benefit from the Roadwork register (`nexus-<slug>`), Target/Reference repo discipline, and staged `intentify` → `specplan` → `make` → `verify-and-archive` execution.
+  - **`Utility` (`bare`):** Use for lightweight operational, research, content, scripting, or ad-hoc helper planes working directly in `/workspace` without Roadwork register ceremony.
 - **Ownership & Anti-Overlap:** For each plane, clarify the exact line between what it exclusively owns and what belongs to sibling planes (preventing two crews from editing the same responsibility or repo).
 
 #### Branch B — Per-Plane Tech Stack (One Plane at a Time)
@@ -68,17 +71,18 @@ Give a brief **spoken recap checkpoint** listing all planes, crew slugs, Crew Ty
 ### 3. Draft `geometry.md`
 Write crisp, scannable Markdown into `"${PROJ_DIR}/geometry.md"`:
 
-- **Plane Map Overview:** Summary table (`Plane / Crew Slug`, `Crew Type`, `Primary Ownership`, `Interfaces With`).
+- **Plane Map Overview:** Summary table (`Plane / Crew Slug`, `Crew Type` [`Roadwork` or `Utility`], `Primary Ownership`, `Interfaces With`).
 - **One Dedicated Section per Plane (`## Plane: <crew-slug>`):**
-  - Crew Type (`Roadwork` or `Utility`)
-  - Owned Responsibility
-  - Explicitly Off-Limits (sibling planes' territory)
+  - **Crew Type:** Exactly `Roadwork` (`corhub`) **or** `Utility` (`bare`) + 1-line rationale
+  - **Owned Responsibility**
+  - **Explicitly Off-Limits** (sibling planes' territory)
   - **Tech Stack** (structured bullets ready for `cc-super-charter` to reprise verbatim/cleanly)
-  - Contracts & Interfaces (authoritative owner vs. consumer)
+  - **Contracts & Interfaces** (authoritative owner vs. consumer)
 - **Cross-Plane Sequencing & Shared Invariants**
 
 ### 4. Verify & Save
 Audit `"${PROJ_DIR}/geometry.md"` before saving:
+- **Explicit Crew Type per plane:** Every plane in both the Plane Map Overview table and its `## Plane: <crew-slug>` section specifies an unambiguous **`Roadwork`** or **`Utility`** Crew Type (never blank or `Roadwork / Utility`) with a brief rationale.
 - **Zero overlap:** No two planes claim ownership of the same codebase or surface without an explicit owner/consumer split.
 - **Complete tech stacks:** Every plane section contains a clear, actionable tech stack ready to be reprised in its `charter.md`.
 - **Manifesto-aligned:** Every stack choice honors `manifesto.md` trade-offs and red lines.

@@ -12,7 +12,7 @@
 
 ## Plane: `<crew-slug-a>`
 
-- **Crew Type:** `Roadwork` (`corhub`) | `Utility` (`bare`)
+- **Crew Type:** `Roadwork` (`corhub`) | `Utility` (`bare`) — *(choose exactly one + 1-line rationale)*
 - **Owned Responsibility:** *(What this plane exclusively builds, operates, and maintains)*
 - **Explicitly Off-Limits:** *(What belongs to sibling planes and must never be modified here)*
 - **Tech Stack:**
