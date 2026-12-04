@@ -456,11 +456,191 @@ export async function pruneExpiredRecords(db, retentionDays = RETENTION_DAYS, no
     `DELETE FROM work_orders
      WHERE status IN ('completed', 'failed', 'cancelled') AND updated_at < ?`
   ).bind(cutoffIso).run();
+  let deletedWaits = 0;
+  try {
+    const waitDel = await db.prepare(
+      `DELETE FROM external_waits
+       WHERE state = 'cleared' AND updated_at < ?`
+    ).bind(cutoffIso).run();
+    deletedWaits = Number(waitDel?.meta?.changes ?? waitDel?.changes ?? 0);
+  } catch {
+    deletedWaits = 0;
+  }
 
   return {
     retentionDays,
     cutoffIso,
     deletedProgress: Number(progDel?.meta?.changes ?? progDel?.changes ?? 0),
     deletedOrders: Number(ordDel?.meta?.changes ?? ordDel?.changes ?? 0),
+    deletedWaits,
   };
+}
+
+function formatExternalWaitRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    worker_slug: row.worker_slug,
+    item: row.item_ref,
+    what: row.what,
+    who_acts: row.who_acts || '',
+    how_observed: row.how_observed || '',
+    atlas: row.atlas || '',
+    state: row.state === 'cleared' ? 'cleared' : 'open',
+    set_date: row.set_date || '',
+    cleared_date: row.cleared_date || '',
+    cleared_words: row.cleared_words || '',
+    third_party_notice_url: row.third_party_notice_url || '',
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export async function upsertExternalWait(db, workerSlug, input = {}) {
+  const cleanSlug = String(workerSlug || '').trim().toLowerCase();
+  if (!VALID_SLUG_RE.test(cleanSlug)) {
+    throw new Error('Invalid worker_slug');
+  }
+  const itemRef = String(input.item || input.item_ref || '').trim().slice(0, 240);
+  const what = redactText(String(input.what || '').trim(), 500);
+  if (!itemRef) throw new Error('item is required');
+  if (!what) throw new Error('what is required');
+  const rawState = String(input.state || 'open').trim().toLowerCase();
+  if (rawState !== 'open' && rawState !== 'cleared') {
+    throw new Error('state must be open or cleared');
+  }
+  const whoActs = redactText(String(input['who-acts'] ?? input.who_acts ?? '').trim(), 240);
+  const howObserved = redactText(String(input['how-observed'] ?? input.how_observed ?? '').trim(), 500);
+  const atlas = String(input.atlas || '').trim().slice(0, 120);
+  const setDate = String(input['set-date'] ?? input.set_date ?? '').trim().slice(0, 64);
+  const clearedDate = String(input['cleared-date'] ?? input.cleared_date ?? '').trim().slice(0, 64);
+  const clearedWords = redactText(String(input['cleared-words'] ?? input.cleared_words ?? '').trim(), 500);
+  const thirdPartyUrl = String(input['3rdparty-notice-url'] ?? input.third_party_notice_url ?? '').trim().slice(0, 500);
+  const now = new Date().toISOString();
+
+  const existing = await db.prepare(
+    'SELECT * FROM external_waits WHERE worker_slug = ? AND item_ref = ? AND what = ?'
+  ).bind(cleanSlug, itemRef, what).first();
+
+  let waitId;
+  if (existing) {
+    waitId = existing.id;
+    await db.prepare(
+      `UPDATE external_waits
+       SET who_acts = ?, how_observed = ?, atlas = ?, state = ?, set_date = ?,
+           cleared_date = ?, cleared_words = ?, third_party_notice_url = ?, updated_at = ?
+       WHERE id = ?`
+    ).bind(
+      whoActs || existing.who_acts || '',
+      howObserved || existing.how_observed || '',
+      atlas || existing.atlas || '',
+      rawState,
+      setDate || existing.set_date || '',
+      rawState === 'cleared' ? (clearedDate || now) : '',
+      rawState === 'cleared' ? clearedWords : '',
+      thirdPartyUrl || existing.third_party_notice_url || '',
+      now,
+      waitId
+    ).run();
+  } else {
+    waitId = `ext_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    await db.prepare(
+      `INSERT INTO external_waits
+         (id, worker_slug, item_ref, what, who_acts, how_observed, atlas, state,
+          set_date, cleared_date, cleared_words, third_party_notice_url, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      waitId,
+      cleanSlug,
+      itemRef,
+      what,
+      whoActs,
+      howObserved,
+      atlas,
+      rawState,
+      setDate || now,
+      rawState === 'cleared' ? (clearedDate || now) : '',
+      rawState === 'cleared' ? clearedWords : '',
+      thirdPartyUrl,
+      now,
+      now
+    ).run();
+  }
+
+  try {
+    await recordProgressUpdate(db, cleanSlug, {
+      phase: rawState === 'open' ? 'blocked' : 'progress',
+      summary: rawState === 'open'
+        ? `External wait opened (${itemRef}): ${what}`
+        : `External wait cleared (${itemRef}): ${what}`,
+      author: 'roadwork',
+    });
+  } catch {
+    // Non-fatal if progress log fails
+  }
+
+  const saved = await db.prepare('SELECT * FROM external_waits WHERE id = ?').bind(waitId).first();
+  return formatExternalWaitRow(saved);
+}
+
+export async function listExternalWaits(db, { workerSlug = '', itemRef = '', state = '', limit = 50 } = {}) {
+  const clauses = [];
+  const binds = [];
+  if (workerSlug) {
+    clauses.push('worker_slug = ?');
+    binds.push(String(workerSlug).trim().toLowerCase());
+  }
+  if (itemRef) {
+    clauses.push('item_ref = ?');
+    binds.push(String(itemRef).trim());
+  }
+  if (state === 'open' || state === 'cleared') {
+    clauses.push('state = ?');
+    binds.push(state);
+  }
+  const lim = Math.min(Math.max(Number.parseInt(String(limit || '50'), 10) || 50, 1), 200);
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const res = await db.prepare(
+    `SELECT * FROM external_waits ${where} ORDER BY CASE WHEN state = 'open' THEN 0 ELSE 1 END, updated_at DESC LIMIT ?`
+  ).bind(...binds, lim).all();
+  return (res.results || []).map(formatExternalWaitRow);
+}
+
+export async function clearExternalWaitById(db, waitId, { clearedWords = 'Marked cleared via CC Dispatch', actor = 'operator' } = {}) {
+  const existing = await db.prepare('SELECT * FROM external_waits WHERE id = ?').bind(String(waitId || '').trim()).first();
+  if (!existing) return null;
+  const now = new Date().toISOString();
+  const cleanWords = redactText(String(clearedWords || 'Marked cleared via CC Dispatch').trim(), 500);
+  await db.prepare(
+    `UPDATE external_waits
+     SET state = 'cleared', cleared_date = ?, cleared_words = ?, updated_at = ?
+     WHERE id = ?`
+  ).bind(now, cleanWords, now, existing.id).run();
+
+  try {
+    await recordProgressUpdate(db, existing.worker_slug, {
+      phase: 'progress',
+      summary: `External wait cleared (${existing.item_ref}): ${existing.what} — ${cleanWords}`,
+      author: actor || 'operator',
+    });
+  } catch {
+    // Non-fatal
+  }
+  const refreshed = await db.prepare('SELECT * FROM external_waits WHERE id = ?').bind(existing.id).first();
+  return formatExternalWaitRow(refreshed);
+}
+
+export async function getFleetExternalWaitsSummary(db) {
+  const res = await db.prepare(
+    `SELECT * FROM external_waits WHERE state = 'open' ORDER BY updated_at DESC LIMIT 200`
+  ).all();
+  const byWorker = new Map();
+  let totalOpen = 0;
+  for (const row of res.results || []) {
+    const formatted = formatExternalWaitRow(row);
+    if (!byWorker.has(formatted.worker_slug)) byWorker.set(formatted.worker_slug, []);
+    byWorker.get(formatted.worker_slug).push(formatted);
+    totalOpen += 1;
+  }
+  return { byWorker, totalOpen };
 }

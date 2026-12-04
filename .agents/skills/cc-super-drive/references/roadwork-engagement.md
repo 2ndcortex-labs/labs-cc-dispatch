@@ -30,7 +30,10 @@ No setting in `nexus/roadwork/config.json` is required. Only run `/roadwork-conf
 - **Org guidebook template store:** `/roadwork-config guidebook-templates <repo-url>` *(note: `templates.mjs` shallow-clones into system `/tmp`, so private template repos require a GitHub token covering that owner)*.
 - **Project standards folders:** `/roadwork-config standards-folders <path1> [<path2> ...]` *(paths relative to project root)*.
 - **Worker model overrides:** `/roadwork-config subagent-<worker> <family>` *(defaults: `reader`/`explorer`/`researcher` = `sonnet`, `finder` = `haiku`, `builder`/`reviewer` = `opus`; `fable` is reserved for Fore and refused for workers)*.
-- **Secret settings (`notify-token`, `status-token`) — NEVER type in chat:** Roadwork refuses both in conversation. If ever used, set them out-of-band in `/workspace/corhub/nexus/` using:
+- **External-wait webhooks to CC Dispatch (`notify-url` / `status-url`):** To surface Roadwork `external` waits directly on CC Dispatch (with 1-click Operator clearing), configure:
+  - `/roadwork-config notify-url https://cc-dispatch.<domain>/api/roadwork/notify/<slug>`
+  - `/roadwork-config status-url https://cc-dispatch.<domain>/api/roadwork/status/<slug>`
+- **Secret settings (`notify-token`, `status-token`) — NEVER type in chat:** Roadwork refuses both in conversation. Set them out-of-band in `/workspace/corhub/nexus/` (using the crew's derived worker token so zero shared admin secrets ever touch the crew!) via:
   `CONFIG_KEY=<key> CONFIG_VALUE="$V" node /workspace/corhub/.claude/skills/roadwork-config/scripts/config.mjs set-from-env` (or `set-from-file`), keeping `nexus-<slug>` strictly private.
 
 ---

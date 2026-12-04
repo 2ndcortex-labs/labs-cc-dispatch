@@ -51,3 +51,27 @@ CREATE INDEX IF NOT EXISTS idx_progress_order_time
 
 CREATE INDEX IF NOT EXISTS idx_progress_time
   ON progress_updates(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS external_waits (
+  id TEXT PRIMARY KEY,
+  worker_slug TEXT NOT NULL,
+  item_ref TEXT NOT NULL,
+  what TEXT NOT NULL,
+  who_acts TEXT NOT NULL DEFAULT '',
+  how_observed TEXT NOT NULL DEFAULT '',
+  atlas TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'cleared')),
+  set_date TEXT NOT NULL DEFAULT '',
+  cleared_date TEXT NOT NULL DEFAULT '',
+  cleared_words TEXT NOT NULL DEFAULT '',
+  third_party_notice_url TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(worker_slug, item_ref, what)
+);
+
+CREATE INDEX IF NOT EXISTS idx_external_waits_worker_state
+  ON external_waits(worker_slug, state, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_external_waits_item
+  ON external_waits(worker_slug, item_ref);

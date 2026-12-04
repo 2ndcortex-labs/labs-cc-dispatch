@@ -15,13 +15,17 @@
 import {
   RETENTION_DAYS,
   claimNextWorkOrder,
+  clearExternalWaitById,
   createWorkOrder,
+  getFleetExternalWaitsSummary,
   getFleetOrderbookSummary,
+  listExternalWaits,
   listProgressUpdates,
   listWorkOrders,
   pruneExpiredRecords,
   recordProgressUpdate,
   updateWorkOrder,
+  upsertExternalWait,
 } from './orderbook.mjs';
 import {
   defaultWorkerImage,
@@ -430,7 +434,7 @@ export async function probeWorker(tunnel, env) {
 
 function workerUrgencyRank(w) {
   if (!w.online) return 5;
-  if (w.operatorFeedback?.waiting || w.claudeState === 'waiting_operator' || w.claudeActivity === 'waiting_permission' || w.claudeActivity === 'waiting_input' || Boolean(w.staleOrder)) {
+  if (w.operatorFeedback?.waiting || w.claudeState === 'waiting_operator' || w.claudeActivity === 'waiting_permission' || w.claudeActivity === 'waiting_input' || Boolean(w.staleOrder) || (Array.isArray(w.externalWaits) && w.externalWaits.length > 0)) {
     return 0;
   }
   if (w.claudeActivity === 'working' && !w.orchestrationPaused) return 1;
@@ -461,9 +465,10 @@ export async function handleFleetApi(env, { forceFresh = false } = {}) {
   }
 
   try {
-    const [tunnels, obSummary, rwUsage, docsSummary] = await Promise.all([
+    const [tunnels, obSummary, waitsSummary, rwUsage, docsSummary] = await Promise.all([
       listWorkerTunnels(env),
       env.DB ? getFleetOrderbookSummary(env.DB).catch(() => ({ byWorker: new Map(), totalQueued: 0, totalActive: 0 })) : Promise.resolve({ byWorker: new Map(), totalQueued: 0, totalActive: 0 }),
+      env.DB ? getFleetExternalWaitsSummary(env.DB).catch(() => ({ byWorker: new Map(), totalOpen: 0 })) : Promise.resolve({ byWorker: new Map(), totalOpen: 0 }),
       env.RAILWAY_API_TOKEN
         ? getFleetRailwayUsage(env, { forceFresh }).catch((err) => ({ enabled: true, error: err instanceof Error ? err.message : String(err), bySlug: {} }))
         : Promise.resolve({ enabled: false, error: '', bySlug: {} }),
@@ -474,10 +479,15 @@ export async function handleFleetApi(env, { forceFresh = false } = {}) {
     const workers = await Promise.all(tunnels.map(async (t) => {
       const w = await probeWorker(t, env);
       const ob = obSummary.byWorker.get(w.slug) || { queuedCount: 0, activeCount: 0, activeOrder: null, items: [], latestProgress: null };
+      const externalWaits = waitsSummary.byWorker.get(w.slug) || [];
       const staleOrder = computeStaleOrder(w, ob);
       const railway = rwUsage?.bySlug?.[w.slug] || null;
       const slugFiles = Array.isArray(docsSummary?.bySlug?.[w.slug]) ? docsSummary.bySlug[w.slug] : [];
       const rootDir = slugFiles[0]?.rootDir || 'crews';
+      w.urls = {
+        ...w.urls,
+        secrets: `https://${w.slug}.${domain}/tooling-secrets`,
+      };
       if (activeDocsRepo) {
         const docsBase = `https://github.com/${activeDocsRepo}/tree/main/${rootDir}/${encodeURIComponent(w.slug)}`;
         const docsBlobBase = `https://github.com/${activeDocsRepo}/blob/main/${rootDir}/${encodeURIComponent(w.slug)}`;
@@ -496,7 +506,7 @@ export async function handleFleetApi(env, { forceFresh = false } = {}) {
         rootDir,
         files: slugFiles,
       };
-      return { ...w, orderbook: ob, staleOrder, railway, docs };
+      return { ...w, orderbook: ob, externalWaits, staleOrder, railway, docs };
     }));
     workers.sort((a, b) => {
       const ra = workerUrgencyRank(a);
@@ -2508,6 +2518,14 @@ function renderDashboardHtml(env) {
           ? '<div class="stale-strip"><span>⚠️ <strong>Stale Order (' + esc(w.staleOrder.orderId) + ')</strong> — CC idle &amp; Super silent for ' + esc(w.staleOrder.silentMinutes) + 'm</span><button type="button" data-copy-pickup="' + esc(w.slug) + '" data-tip="Copy &quot;Super, take the lead on ' + esc(w.slug) + '.&quot; for cc-super">👷 Assign Super</button></div>'
           : '';
 
+        // Roadwork External Waits alert strip (populated by /api/roadwork/notify/:slug)
+        const openWaits = Array.isArray(w.externalWaits) ? w.externalWaits : [];
+        const externalWaitsStripHtml = openWaits.length
+          ? openWaits.slice(0, 3).map((ew) =>
+              '<div class="stale-strip"><span>⏳ <strong>External Wait (' + esc(ew.item) + ')</strong> — ' + esc(ew.what) + (ew.who_acts ? ' <em>(' + esc(ew.who_acts) + ')</em>' : '') + '</span><button type="button" data-clear-wait="' + esc(ew.id) + '" data-tip="Mark this external wait cleared so Roadwork status-url sees it as cleared">✓ Cleared</button></div>'
+            ).join('')
+          : '';
+
         // Per-crew Work section (up to 5 active/queued work items beside + Work button)
         const rawWorkItems = Array.isArray(ob.items) && ob.items.length
           ? ob.items.slice(0, 5)
@@ -2587,6 +2605,7 @@ function renderDashboardHtml(env) {
               modeStripHtml +
               rationStripHtml +
               staleStripHtml +
+              externalWaitsStripHtml +
               toolStripHtml +
               feedbackBoxHtml +
             '</div>' +
@@ -2603,6 +2622,7 @@ function renderDashboardHtml(env) {
                 '<button type="button" data-copy-pickup="' + esc(w.slug) + '" data-tip="Copies &quot;Super, take the lead on ' + esc(w.slug) + '.&quot; for cc-super (new machine? click ? at top right of card).">👷 Assign Super</button>' +
                 '<a class="btn primary" href="' + esc(w.urls.terminal) + '" target="_blank" rel="noopener noreferrer" data-tip="Open context-aware web terminal (auto-launches Claude if shell is idle).">Terminal</a>' +
                 '<a class="btn" href="' + esc(w.urls.control) + '" target="_blank" rel="noopener noreferrer" data-tip="Open the /control page for this crew.">Control</a>' +
+                (w.urls.secrets ? '<a class="btn" href="' + esc(w.urls.secrets) + '" target="_blank" rel="noopener noreferrer" data-tip="Open password-masked /tooling-secrets form (dev/CLI tooling keys only; zero restart).">🔑 Secrets</a>' : '') +
                 prioSelectHtml +
               '</div>' +
               (quickToggle ? '<div class="actions">' + quickToggle + '</div>' : '') +
@@ -2730,6 +2750,31 @@ function renderDashboardHtml(env) {
       const docsHelpBtn = e.target.closest('button[data-open-docs-help]');
       if (docsHelpBtn) {
         openDocsHelpModal(docsHelpBtn.dataset.openDocsHelp);
+        return;
+      }
+
+      const clearWaitBtn = e.target.closest('button[data-clear-wait]');
+      if (clearWaitBtn) {
+        const waitId = clearWaitBtn.dataset.clearWait;
+        clearWaitBtn.disabled = true;
+        try {
+          const res = await fetch('/api/roadwork/waits/' + encodeURIComponent(waitId) + '/clear', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+            body: JSON.stringify({ cleared_words: 'Marked cleared via CC Dispatch' }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.ok) {
+            showBanner('error', (data && data.error) || 'Failed to clear external wait');
+          } else {
+            showBanner('info', 'External wait marked cleared — Roadwork status-url will now report cleared.');
+            await fetchFleet(true);
+          }
+        } catch {
+          showBanner('error', 'Network error clearing external wait');
+        } finally {
+          clearWaitBtn.disabled = false;
+        }
         return;
       }
 
@@ -3600,6 +3645,70 @@ export default {
       } catch (err) {
         return jsonResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
       }
+    }
+
+    // Roadwork External-Wait Hooks (exact contract for roadwork-config/scripts/externality.mjs):
+    //   POST /api/roadwork/notify/:slug       -> receives open/cleared external wait notices
+    //   GET  /api/roadwork/status/:slug?item= -> returns JSON array [{ what, state }]
+    //   GET  /api/roadwork/waits              -> admin/UI fleet wait listing
+    //   POST /api/roadwork/waits/:id/clear    -> Operator clears wait from Dispatch UI
+    const rwNotifyMatch = url.pathname.match(/^\/api\/roadwork\/notify\/([a-z0-9][a-z0-9-]{0,62})$/);
+    if (rwNotifyMatch && request.method === 'POST') {
+      const slug = rwNotifyMatch[1];
+      const auth = await authorizeWorkerOrAdmin(request, env, slug, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      try {
+        const body = await parseJsonRequest(request);
+        const wait = await upsertExternalWait(env.DB, slug, body);
+        return jsonResponse({ ok: true, wait }, 200);
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+
+    const rwStatusMatch = url.pathname.match(/^\/api\/roadwork\/status\/([a-z0-9][a-z0-9-]{0,62})$/);
+    if (rwStatusMatch && request.method === 'GET') {
+      const slug = rwStatusMatch[1];
+      const auth = await authorizeWorkerOrAdmin(request, env, slug, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      const itemRef = url.searchParams.get('item') || '';
+      const waits = await listExternalWaits(env.DB, { workerSlug: slug, itemRef, limit: 100 });
+      // externality.mjs requires a top-level JSON array of { what, state: 'open' | 'cleared' }
+      return jsonResponse(waits.map((w) => ({ what: w.what, state: w.state })), 200);
+    }
+
+    if (url.pathname === '/api/roadwork/waits' && request.method === 'GET') {
+      const auth = await authorizeAdmin(request, env, false);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      const waits = await listExternalWaits(env.DB, {
+        workerSlug: url.searchParams.get('worker_slug') || '',
+        itemRef: url.searchParams.get('item') || '',
+        state: url.searchParams.get('state') || '',
+        limit: url.searchParams.get('limit') || '50',
+      });
+      return jsonResponse({ ok: true, count: waits.length, waits }, 200);
+    }
+
+    const rwClearMatch = url.pathname.match(/^\/api\/roadwork\/waits\/([A-Za-z0-9_-]{4,64})\/clear$/);
+    if (rwClearMatch && request.method === 'POST') {
+      const auth = await authorizeAdmin(request, env, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      if (!env.DB) return jsonResponse({ ok: false, error: 'D1 database binding (DB) not configured' }, 503);
+      let body = {};
+      try {
+        body = await parseJsonRequest(request);
+      } catch {
+        body = {};
+      }
+      const cleared = await clearExternalWaitById(env.DB, rwClearMatch[1], {
+        clearedWords: body.cleared_words || body.clearedWords || 'Marked cleared via CC Dispatch',
+        actor: auth.actor || 'operator',
+      });
+      if (!cleared) return jsonResponse({ ok: false, error: 'External wait not found' }, 404);
+      return jsonResponse({ ok: true, wait: cleared }, 200);
     }
 
     const actionMatch = url.pathname.match(/^\/api\/workers\/([a-z0-9][a-z0-9-]{0,62})\/(pause|resume|feedback-reply|policy)$/);

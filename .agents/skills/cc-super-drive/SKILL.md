@@ -239,4 +239,5 @@ Each Crew has its own isolated **tooling secret store** in the roster's GCP Secr
 - **Remove a tooling secret:** `./scripts/crew-secrets.sh unset <slug> <KEY>`
 - **Re-sync GSM → live container (`POST /secrets/sync`, zero restart via `0600` env file + `tmux set-environment`) + Railway vars:**
   `./scripts/crew-secrets.sh sync <slug>`
+- **Operator zero-transcript browser drop-in:** When a brand-new third-party tooling secret must come from the human Operator, hand them the crew's password-masked link **`https://${WORKER_HOST}/tooling-secrets?key=<KEY_NAME>`** (persists `0600` on `/workspace/.config/crew-secrets.env` + hot-injects live into `tmux` with zero restart — never ask the Operator to paste secrets in chat).
 - **Hard guardrails:** Never copy from `cce-orchestrator-admin` or `cce-orchestrator-shared`; never overwrite reserved platform/billing keys (`SCL_*`, `MCP_BEARER_TOKEN`, `ANTHROPIC_*`, `CF_TUNNEL_TOKEN`); never record secret values in `super-docs` (names/scopes only in `BRIEF.md`).

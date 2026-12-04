@@ -94,13 +94,10 @@ export function resolveCrewSecretsFile() {
   if (process.env.CREW_SECRETS_FILE) {
     return process.env.CREW_SECRETS_FILE;
   }
-  try {
-    fs.accessSync('/run', fs.constants.W_OK);
-    return '/run/crew-secrets.env';
-  } catch {
-    const base = process.env.XDG_CONFIG_HOME || path.join(process.env.WORKSPACE_DIR || '/workspace', '.config');
-    return path.join(base, 'crew-secrets.env');
-  }
+  // Persist on the 0700 /workspace/.config volume (outside all git repos) so both
+  // CLI-synced and browser-dropped tooling secrets survive container restarts.
+  const base = process.env.XDG_CONFIG_HOME || path.join(process.env.WORKSPACE_DIR || '/workspace', '.config');
+  return path.join(base, 'crew-secrets.env');
 }
 
 function shellSingleQuote(value) {
@@ -273,4 +270,199 @@ export function syncCrewSecrets(payload = {}, options = {}) {
     filePath,
     updatedAt,
   };
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function renderToolingSecretsPage(slug, prefillKey = '') {
+  const safeSlug = String(slug || 'claude-worker');
+  const cleanPrefill = VALID_SECRET_KEY_RE.test(String(prefillKey || '').trim().toUpperCase())
+    ? String(prefillKey || '').trim().toUpperCase()
+    : '';
+  const status = readCrewSecretsStatus();
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tooling Secrets — ${escapeHtml(safeSlug)}</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 28px 16px; display: flex; justify-content: center; }
+    .card { width: 100%; max-width: 680px; background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 24px; box-shadow: 0 12px 32px rgba(0,0,0,.35); }
+    h1 { margin: 0 0 8px; font-size: 20px; color: #f8fafc; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .pill { background: #0f172a; border: 1px solid #475569; border-radius: 999px; padding: 4px 10px; font-size: 12px; color: #cbd5e1; }
+    .warn { background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.4); color: #fde68a; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 18px; line-height: 1.45; }
+    label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 6px; color: #cbd5e1; }
+    input { width: 100%; box-sizing: border-box; background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    input:focus { outline: none; border-color: #38bdf8; }
+    .row { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
+    button { background: #0284c7; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 600; font-size: 13px; cursor: pointer; }
+    button:hover { background: #0369a1; }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+    .btn-danger { background: #991b1b; padding: 5px 10px; font-size: 12px; }
+    .btn-danger:hover { background: #7f1d1d; }
+    .status { margin-top: 12px; font-size: 13px; min-height: 20px; }
+    .status.ok { color: #86efac; }
+    .status.err { color: #fca5a5; }
+    h2 { margin: 22px 0 10px; font-size: 15px; color: #f1f5f9; border-top: 1px solid #334155; padding-top: 16px; }
+    .keys-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+    .key-row { display: flex; justify-content: space-between; align-items: center; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 8px 12px; }
+    .key-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: #7dd3fc; }
+    .empty { color: #94a3b8; font-size: 13px; }
+    .note { margin-top: 16px; font-size: 12px; color: #94a3b8; line-height: 1.5; }
+    code { background: #0f172a; padding: 2px 5px; border-radius: 4px; color: #e2e8f0; }
+    .links { margin-top: 18px; display: flex; gap: 14px; font-size: 13px; }
+    .links a { color: #38bdf8; text-decoration: none; }
+    .links a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>🔑 Tooling Secrets — ${escapeHtml(safeSlug)}</h1>
+    <div class="meta">
+      <span class="pill">Crew: ${escapeHtml(safeSlug)}</span>
+      <span id="count-pill" class="pill">${status.count} key(s) loaded</span>
+      <span class="pill">Zero-restart hot inject</span>
+    </div>
+    <div class="warn">
+      <strong>Per-Crew Dev/CLI Tooling Secrets ONLY.</strong> Values are written to a persistent <code>0600</code> file outside git and injected live into <code>tmux</code> + Bash shells (never echoed back). <strong>Never</strong> enter production/app operational secrets or platform admin keys here.
+    </div>
+
+    <form id="secret-form" autocomplete="off">
+      <label for="key-input">Secret Key Name (UPPER_SNAKE_CASE)</label>
+      <input id="key-input" name="key" type="text" required pattern="[A-Z][A-Z0-9_]{1,63}" placeholder="e.g. CF_PREVIEW_TOKEN" value="${escapeHtml(cleanPrefill)}" />
+      <label for="val-input">Secret Value (password-masked; never stored in chat transcripts)</label>
+      <input id="val-input" name="value" type="password" required placeholder="Paste secret value here" autocomplete="new-password" />
+      <div class="row">
+        <button id="save-btn" type="submit">Inject Tooling Secret</button>
+      </div>
+      <div id="status-msg" class="status" role="status"></div>
+    </form>
+
+    <h2>Loaded Tooling Secret Keys (Names Only)</h2>
+    <ul id="keys-list" class="keys-list"></ul>
+
+    <p class="note">
+      To also back up a key in Google Cloud Secret Manager (<code>crew-tooling-${escapeHtml(safeSlug)}</code>) and Railway variables, run
+      <code>./scripts/crew-secrets.sh set ${escapeHtml(safeSlug)} &lt;KEY&gt;</code> on your Operator host.
+    </p>
+
+    <div class="links">
+      <a href="/terminal">Open Web Terminal</a>
+      <a href="/control">Super Control</a>
+      <a href="/github-auth">GitHub Repo Access</a>
+    </div>
+  </main>
+
+  <script>
+    const form = document.getElementById('secret-form');
+    const keyInput = document.getElementById('key-input');
+    const valInput = document.getElementById('val-input');
+    const saveBtn = document.getElementById('save-btn');
+    const statusMsg = document.getElementById('status-msg');
+    const keysList = document.getElementById('keys-list');
+    const countPill = document.getElementById('count-pill');
+
+    function setStatus(text, ok) {
+      statusMsg.textContent = text;
+      statusMsg.className = 'status ' + (ok ? 'ok' : 'err');
+    }
+
+    function renderKeys(keys) {
+      countPill.textContent = keys.length + ' key(s) loaded';
+      keysList.innerHTML = '';
+      if (!keys.length) {
+        const li = document.createElement('li');
+        li.className = 'empty';
+        li.textContent = 'No per-crew tooling secrets loaded yet.';
+        keysList.appendChild(li);
+        return;
+      }
+      for (const k of keys) {
+        const li = document.createElement('li');
+        li.className = 'key-row';
+        const span = document.createElement('span');
+        span.className = 'key-name';
+        span.textContent = k;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-danger';
+        btn.textContent = 'Remove';
+        btn.addEventListener('click', () => removeKey(k));
+        li.appendChild(span);
+        li.appendChild(btn);
+        keysList.appendChild(li);
+      }
+    }
+
+    async function refreshKeys() {
+      try {
+        const res = await fetch('/secrets/keys', { headers: { 'X-Requested-With': 'fetch' } });
+        const data = await res.json();
+        if (data && data.ok) renderKeys(data.keys || []);
+      } catch {}
+    }
+
+    async function removeKey(key) {
+      if (!confirm('Remove tooling secret ' + key + ' from this crew?')) return;
+      try {
+        const res = await fetch('/tooling-secrets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+          body: JSON.stringify({ action: 'unset', key }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setStatus(data.error || 'Failed to remove secret', false);
+          return;
+        }
+        renderKeys(data.keys || []);
+        setStatus('Removed ' + key + ' (zero restart).', true);
+      } catch (err) {
+        setStatus('Network error removing secret.', false);
+      }
+    }
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const key = keyInput.value.trim().toUpperCase();
+      const value = valInput.value;
+      if (!key || !value) return;
+      saveBtn.disabled = true;
+      setStatus('Injecting...', true);
+      try {
+        const res = await fetch('/tooling-secrets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+          body: JSON.stringify({ action: 'set', key, value }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setStatus(data.error || 'Failed to inject secret', false);
+          return;
+        }
+        valInput.value = '';
+        renderKeys(data.keys || []);
+        setStatus('Injected ' + data.key + ' live into crew (zero restart; persisted 0600).', true);
+      } catch (err) {
+        setStatus('Network error injecting secret.', false);
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    renderKeys(${JSON.stringify(status.keys)});
+  </script>
+</body>
+</html>`;
 }

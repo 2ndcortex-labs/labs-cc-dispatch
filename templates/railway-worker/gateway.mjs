@@ -27,6 +27,7 @@ import {
 } from './preview-server.mjs';
 import {
   readCrewSecretsStatus,
+  renderToolingSecretsPage,
   syncCrewSecrets,
 } from './crew-secrets.mjs';
 
@@ -648,6 +649,7 @@ function renderControlPage() {
     <div class="links">
       <a href="/terminal">Open Web Terminal</a>
       <a href="/github-auth">GitHub Repo Access</a>
+      <a href="/tooling-secrets">Tooling Secrets</a>
     </div>
   </main>
   <script>
@@ -3328,6 +3330,7 @@ export function isAuthorized(req) {
   const cfBrowserPaths = new Set([
     '/github-auth',
     '/github-auth/status',
+    '/tooling-secrets',
     '/secrets/keys',
     '/control',
     '/orchestration/status',
@@ -3447,6 +3450,75 @@ export const server = http.createServer((req, res) => {
     const status = getGitHubStatusSummary();
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, worker: slug, ...status }));
+  }
+  if (req.method === 'GET' && urlObj.pathname === '/tooling-secrets') {
+    const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const prefillKey = urlObj.searchParams.get('key') || '';
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Frame-Options': 'DENY',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(renderToolingSecretsPage(slug, prefillKey));
+  }
+  if (req.method === 'POST' && urlObj.pathname === '/tooling-secrets') {
+    if ((req.headers['x-requested-with'] || '').toLowerCase() !== 'fetch') {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: 'Missing X-Requested-With: fetch header' }));
+    }
+    const chunks = [];
+    let totalBytes = 0;
+    let tooLarge = false;
+    req.on('data', (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes <= 128 * 1024) chunks.push(chunk);
+      else tooLarge = true;
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        res.writeHead(413, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+      }
+      let body = {};
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: 'Invalid JSON body' }));
+      }
+      const action = body.action === 'unset' ? 'unset' : 'set';
+      const key = typeof body.key === 'string' ? body.key.trim().toUpperCase() : '';
+      try {
+        let result;
+        if (action === 'unset') {
+          result = syncCrewSecrets({ mode: 'merge', unset: [key] });
+        } else {
+          const val = typeof body.value === 'string' ? body.value : '';
+          if (!val) {
+            res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(JSON.stringify({ ok: false, error: 'Secret value is required' }));
+          }
+          result = syncCrewSecrets({ mode: 'merge', secrets: { [key]: val } });
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({
+          ok: true,
+          worker: process.env.PROJECT_SLUG || 'claude-worker',
+          action,
+          key,
+          count: result.count,
+          keys: result.keys,
+          removed: result.removed,
+          updatedAt: result.updatedAt,
+        }));
+      } catch (err) {
+        const status = Number(err?.status) || 400;
+        res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: false, error: err?.message || 'Failed to update tooling secret' }));
+      }
+    });
+    return;
   }
   if (req.method === 'GET' && urlObj.pathname === '/secrets/keys') {
     const slug = process.env.PROJECT_SLUG || 'claude-worker';

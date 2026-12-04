@@ -27,6 +27,7 @@ for script in \
   scripts/dispatch.sh \
   scripts/super-docs.sh \
   scripts/crew-secrets.sh \
+  scripts/project-factory.sh \
   scripts/super-preflight.sh \
   scripts/roster-discover.sh \
   scripts/sync-cc-super.sh \
@@ -61,6 +62,7 @@ bash -n \
   scripts/dispatch.sh \
   scripts/super-docs.sh \
   scripts/crew-secrets.sh \
+  scripts/project-factory.sh \
   scripts/super-preflight.sh \
   scripts/roster-discover.sh \
   scripts/sync-cc-super.sh \
@@ -3007,5 +3009,302 @@ try {
 }
 NODE_EOF
 echo "Per-Crew Tooling Secret Stores tests passed!"
+
+echo "28. Testing Project Crew Factory (project-factory.sh: geometry.md parser, plan, scaffold, provision, fail-closed Crew Type)..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-factory-'));
+const projDir = path.join(tmpDir, 'projects', 'acme');
+fs.mkdirSync(projDir, { recursive: true });
+
+const validGeom = path.join(projDir, 'geometry.md');
+fs.writeFileSync(validGeom, [
+  '# Project Geometry — acme',
+  '## Plane: api-core',
+  '- **Crew Type:** `Roadwork` (`corhub`) — multi-feature backend',
+  '- **Owned Responsibility:** Core API service',
+  '- **Tech Stack:**',
+  '  - **Language / Runtime:** Go 1.24',
+  '  - **Data / Storage:** Postgres',
+  '## Plane: ops-helper',
+  '- **Crew Type:** Utility — lightweight scripts',
+  '- **Owned Responsibility:** Ad-hoc ops scripts',
+  '- **Tech Stack:**',
+  '  - **Language / Runtime:** Bash + Node 22',
+].join('\n'));
+
+const badGeom = path.join(tmpDir, 'bad-geometry.md');
+fs.writeFileSync(badGeom, [
+  '# Project Geometry — bad',
+  '## Plane: vague-crew',
+  '- **Crew Type:** `Roadwork` (`corhub`) | `Utility` (`bare`)',
+].join('\n'));
+
+const provisionedPayloads = [];
+const mockDispatch = http.createServer((req, res) => {
+  if (req.method === 'GET' && req.url === '/api/fleet') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, workers: [{ slug: 'ops-helper' }] }));
+  }
+  if (req.method === 'POST' && req.url === '/api/workers/provision') {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      provisionedPayloads.push(body);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, slug: body.slug, urls: { terminal: `https://${body.slug}.example.test/terminal` } }));
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end('{}');
+});
+await new Promise((r) => mockDispatch.listen(0, '127.0.0.1', r));
+const dPort = mockDispatch.address().port;
+
+const baseEnv = {
+  ...process.env,
+  SCL_SECRET_PROVIDER: 'shell',
+  SCL_DISPATCH_URL: `http://127.0.0.1:${dPort}`,
+  SCL_MCP_BASE_SECRET: 'factory-admin-secret-123',
+};
+
+function runFactory(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('./scripts/project-factory.sh', args, { env: baseEnv });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+try {
+  // 1. plan --json parses planes, exact Crew Types, and live Dispatch state
+  const planRes = await runFactory(['plan', 'acme', '--json', '--geometry', validGeom]);
+  assert.equal(planRes.status, 0, planRes.stderr);
+  const plan = JSON.parse(planRes.stdout);
+  assert.equal(plan.planes.length, 2);
+  assert.equal(plan.planes[0].slug, 'api-core');
+  assert.equal(plan.planes[0].crewType, 'roadwork');
+  assert.equal(plan.planes[0].liveProvisioned, false);
+  assert.equal(plan.planes[1].slug, 'ops-helper');
+  assert.equal(plan.planes[1].crewType, 'utility');
+  assert.equal(plan.planes[1].liveProvisioned, true);
+
+  // 2. Fail-closed on ambiguous Crew Type (Roadwork | Utility)
+  const badRes = await runFactory(['plan', 'bad', '--no-live', '--geometry', badGeom]);
+  assert.notEqual(badRes.status, 0);
+  assert.match(badRes.stderr, /Ambiguous Crew Type/i);
+
+  // 3. provision skips already-live ops-helper and provisions api-core with crewType=roadwork
+  const provRes = await runFactory(['provision', 'acme', '--no-scaffold', '--geometry', validGeom]);
+  assert.equal(provRes.status, 0, provRes.stderr);
+  const provJson = JSON.parse(provRes.stdout);
+  assert.equal(provJson.results.find((r) => r.slug === 'ops-helper').provisionAction, 'already-live');
+  assert.equal(provJson.results.find((r) => r.slug === 'api-core').provisionAction, 'provisioned');
+  assert.equal(provisionedPayloads.length, 1);
+  assert.deepEqual(provisionedPayloads[0], { slug: 'api-core', crewType: 'roadwork', billingMode: 'interactive' });
+} finally {
+  mockDispatch.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
+echo "Project Crew Factory tests passed!"
+
+echo "29. Testing Browser /tooling-secrets Drop-In Form (CF Access auth, CSRF guard, masked UI, 0600 persist, reserved-key block)..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-tooling-ui-'));
+const secretsFile = path.join(tmpDir, 'crew-secrets.env');
+process.env.MCP_BEARER_TOKEN = 'ui-secrets-test-token-777';
+process.env.PROJECT_SLUG = 'web-ui';
+process.env.CREW_SECRETS_FILE = secretsFile;
+process.env.CREW_SECRETS_SKIP_TMUX = '1';
+
+const { server: gwServer } = await import('./templates/railway-worker/gateway.mjs');
+await new Promise((r) => gwServer.listen(0, '127.0.0.1', r));
+const port = gwServer.address().port;
+const base = `http://127.0.0.1:${port}`;
+const cfHeaders = { 'cf-access-jwt-assertion': 'mock.cf.jwt' };
+
+try {
+  // 1. Unauthenticated blocked
+  const r0 = await fetch(`${base}/tooling-secrets`);
+  assert.equal(r0.status, 401);
+
+  // 2. CF Access browser GET renders masked form with prefilled key
+  const rGet = await fetch(`${base}/tooling-secrets?key=LINEAR_API_KEY`, { headers: cfHeaders });
+  assert.equal(rGet.status, 200);
+  const html = await rGet.text();
+  assert.match(html, /Tooling Secrets — web-ui/);
+  assert.match(html, /type="password"/);
+  assert.match(html, /value="LINEAR_API_KEY"/);
+
+  // 3. POST without CSRF header rejected with 403
+  const rNoCsrf = await fetch(`${base}/tooling-secrets`, {
+    method: 'POST',
+    headers: { ...cfHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'set', key: 'LINEAR_API_KEY', value: 'lin_secret_123' }),
+  });
+  assert.equal(rNoCsrf.status, 403);
+
+  // 4. Valid POST set injects secret, never echoes value, persists 0600
+  const val = "lin_api_'test'_987";
+  const rSet = await fetch(`${base}/tooling-secrets`, {
+    method: 'POST',
+    headers: { ...cfHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ action: 'set', key: 'LINEAR_API_KEY', value: val }),
+  });
+  assert.equal(rSet.status, 200);
+  const setText = await rSet.text();
+  assert.ok(!setText.includes(val), 'POST /tooling-secrets must never echo secret value');
+  const setJson = JSON.parse(setText);
+  assert.deepEqual(setJson.keys, ['LINEAR_API_KEY']);
+  assert.equal(fs.statSync(secretsFile).mode & 0o777, 0o600);
+  const bashOut = spawnSync('bash', ['-c', `. "${secretsFile}" && printf '%s' "$LINEAR_API_KEY"`], { encoding: 'utf8' });
+  assert.equal(bashOut.stdout, val);
+
+  // 5. Reserved key blocked (400)
+  const rRes = await fetch(`${base}/tooling-secrets`, {
+    method: 'POST',
+    headers: { ...cfHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ action: 'set', key: 'MCP_BEARER_TOKEN', value: 'bad' }),
+  });
+  assert.equal(rRes.status, 400);
+
+  // 6. Unset removes key cleanly
+  const rUnset = await fetch(`${base}/tooling-secrets`, {
+    method: 'POST',
+    headers: { ...cfHeaders, 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+    body: JSON.stringify({ action: 'unset', key: 'LINEAR_API_KEY' }),
+  });
+  assert.equal(rUnset.status, 200);
+  const unsetJson = await rUnset.json();
+  assert.deepEqual(unsetJson.keys, []);
+} finally {
+  gwServer.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+NODE_EOF
+echo "Browser /tooling-secrets Drop-In Form tests passed!"
+
+echo "30. Testing Dispatch <-> Roadwork External-Wait Hooks (/api/roadwork/notify, /api/roadwork/status, /api/roadwork/waits/:id/clear)..."
+node --input-type=module << 'NODE_EOF'
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker, { deriveWorkerToken } from './templates/fleet-dashboard/worker.mjs';
+
+const schemaSql = fs.readFileSync('./templates/fleet-dashboard/schema.sql', 'utf8');
+const sqlite = new DatabaseSync(':memory:');
+sqlite.exec(schemaSql);
+const db = {
+  prepare(sql) {
+    let args = [];
+    const stmt = sqlite.prepare(sql);
+    return {
+      bind(...b) { args = b; return this; },
+      async first() { return stmt.get(...args) ?? null; },
+      async all() { return { results: stmt.all(...args) }; },
+      async run() {
+        const info = stmt.run(...args);
+        return { success: true, meta: { changes: Number(info.changes || 0) } };
+      },
+    };
+  },
+};
+
+const baseSecret = 'dispatch-rw-hooks-secret-999';
+const env = {
+  CF_ACCOUNT_ID: 'acc',
+  CF_DOMAIN: 'mytunnels.fyi',
+  CF_API_TOKEN: 'tok',
+  CF_ACCESS_CLIENT_ID: 'cid',
+  CF_ACCESS_CLIENT_SECRET: 'csec',
+  MCP_BASE_SECRET: baseSecret,
+  ORG_NAME: '2ndcortex-labs',
+  DB: db,
+};
+
+const apiCoreTok = await deriveWorkerToken(baseSecret, 'api-core');
+const otherCrewTok = await deriveWorkerToken(baseSecret, 'web-ui');
+const adminTok = await deriveWorkerToken(baseSecret, 'orderbook-admin');
+
+// 1. Cross-crew token rejected (403)
+const rForbidden = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/roadwork/notify/api-core', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${otherCrewTok}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ item: 'feature/oauth', what: 'Vendor OAuth client ID', state: 'open' }),
+}), env);
+assert.equal(rForbidden.status, 403);
+
+// 2. Crew-scoped notify opens an external wait (exact externality.mjs payload)
+const rNotify = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/roadwork/notify/api-core', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${apiCoreTok}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    item: 'feature/oauth',
+    what: 'Vendor OAuth client ID issued',
+    'who-acts': 'Partner security team',
+    'how-observed': 'Email confirmation',
+    atlas: 'auth-plane',
+    state: 'open',
+    'set-date': '2026-12-04T00:00:00Z',
+    'cleared-date': '',
+    'cleared-words': '',
+  }),
+}), env);
+assert.equal(rNotify.status, 200);
+const notifyJson = await rNotify.json();
+assert.equal(notifyJson.ok, true);
+const waitId = notifyJson.wait.id;
+
+// 3. status-url returns exact top-level JSON array expected by externality.mjs
+const rStatus1 = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/roadwork/status/api-core?item=feature%2Foauth', {
+  headers: { Authorization: `Bearer ${apiCoreTok}` },
+}), env);
+assert.equal(rStatus1.status, 200);
+const statusArr1 = await rStatus1.json();
+assert.deepEqual(statusArr1, [{ what: 'Vendor OAuth client ID issued', state: 'open' }]);
+
+// 4. Operator clears wait via Dispatch admin endpoint
+const rClear = await worker.fetch(new Request(`https://cc-dispatch.mytunnels.fyi/api/roadwork/waits/${waitId}/clear`, {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${adminTok}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ cleared_words: 'Partner issued credentials' }),
+}), env);
+assert.equal(rClear.status, 200);
+
+// 5. status-url immediately reports cleared to Roadwork!
+const rStatus2 = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/roadwork/status/api-core?item=feature%2Foauth', {
+  headers: { Authorization: `Bearer ${apiCoreTok}` },
+}), env);
+assert.equal(rStatus2.status, 200);
+const statusArr2 = await rStatus2.json();
+assert.deepEqual(statusArr2, [{ what: 'Vendor OAuth client ID issued', state: 'cleared' }]);
+
+// 6. Admin fleet waits listing filters cleanly by state
+const rListOpen = await worker.fetch(new Request('https://cc-dispatch.mytunnels.fyi/api/roadwork/waits?state=open', {
+  headers: { Authorization: `Bearer ${adminTok}` },
+}), env);
+const listOpen = await rListOpen.json();
+assert.equal(listOpen.count, 0);
+NODE_EOF
+echo "Dispatch <-> Roadwork External-Wait Hooks tests passed!"
 
 echo "VALIDATION PASSED SUCCESSFULLY."
