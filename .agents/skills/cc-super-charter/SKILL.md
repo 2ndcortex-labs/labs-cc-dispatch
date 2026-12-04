@@ -65,22 +65,21 @@ Do **not** re-interview the Operator on things already settled in `northstar.md`
 Give a brief **spoken recap checkpoint** confirming the compiled Charter's pillars and get explicit confirmation before writing.
 
 ### 3. Draft `charter.md`
-Write crisp, authoritative, self-contained Markdown into `"${CREW_DIR}/charter.md"`:
+Write crisp, authoritative, self-contained Markdown into `"${CREW_DIR}/charter.md"` (structured so both Utility workspaces and Roadwork's `/roadwork-charter` / `/roadwork-atlas` readers resolve every term cleanly by meaning):
 
-1. **Purpose & Mandate:** Why this workspace/system exists, who it serves, and the concrete outcome that defines success (distilled from `northstar.md` for this plane).
-2. **Scope, Boundaries & External Contracts:**
-   - **In Scope:** What this Build System owns and delivers.
-   - **Out of Scope / Non-Goals:** Explicit exclusions and adjacent temptations never to absorb.
-   - **External Interfaces & Contracts:** Authoritative contracts consumed or exposed across system boundaries.
-3. **Tech Stack & Tooling:**
+1. **Scope (What Is In & What Is Out):**
+   - **What is in:** What this Build System owns and delivers, plus authoritative external interfaces/contracts consumed or exposed.
+   - **What is out:** Explicit exclusions, non-goals, and adjacent temptations never to absorb.
+2. **Standing Constraints & Tech Stack:**
    - Clean, complete reprise of this plane's tech stack from `geometry.md` (language/runtime, frameworks, storage, hosting, build/test tooling, and explicitly disallowed dependencies/patterns).
-4. **Craft Trade-Offs & Quality Bar:**
-   - Concrete **X over Y** engineering/craft priorities and coherence standards distilled from `manifesto.md` so the Build System resolves ambiguity consistently without seeing `manifesto.md`.
-5. **Governance, Core Rules & Workflow Mechanics:**
-   - **Autonomous Authority:** What the Build System may execute freely within scope.
-   - **Mandatory Operator Checkpoints:** Observable triggers that require pausing for Operator approval.
-   - **Definition of Done:** Concrete verification checks required before any work is considered complete.
-   - **Non-Negotiable Red Lines:** Absolute prohibitions under any deadline.
+   - Craft **X over Y** trade-offs, coherence standards, and non-negotiable red lines distilled from `manifesto.md`.
+3. **How Success Is Seen & When It Ends:**
+   - Observable outcomes, quality bar, Definition of Done checks, and completion/lifecycle horizon (distilled from `northstar.md`).
+4. **Governance (Who Decides, Priority Ranking, Parties & Change Rule):**
+   - **Who decides / Autonomous authority vs. Mandatory Operator checkpoints** (observable triggers requiring Operator approval).
+   - **How work/destinations rank** when priorities compete, relevant parties, and the rule for changing this charter.
+5. **Purpose:**
+   - Crisp declarative statement of why this system exists and the value transformation it delivers.
 
 ### 4. Membrane Purity Audit & Save
 Audit `"${CREW_DIR}/charter.md"` line-by-line before saving:
@@ -96,7 +95,12 @@ Commit and push safely:
 
 ### 5. Build-System Seeding Handoff
 State clearly how the Super (or Operator) seeds this compiled `charter.md` into the Crew's Build System:
-- **🚧 Roadwork (`corhub`):** Hand `charter.md` to Claude Code in **natural Operator voice** so the AIR writes and commits it cleanly via `nexus-git` at **`<root>/corhub/nexus/roadwork/charter.md`** *(never write directly into `corhub/nexus/` via `/files`)*.
+- **🚧 Roadwork (`corhub`):** Send via Roadwork's native zero-interview receive command in **natural Operator voice** so FORE writes it verbatim to **`<root>/corhub/nexus/roadwork/charter.md`** and commits via `nexus-git` *(never write directly into `corhub/nexus/` via `/files`)*:
+  ```text
+  /roadwork-charter folder
+  ## charter
+  <verbatim charter.md content>
+  ```
 - **🔧 Utility (`bare`):** Seed into **`/workspace/charter.md`** and ensure `/workspace/CLAUDE.md` points to it so it persists across restarts and compactions.
 
 If invoked standalone, offer to proceed next to **`cc-super-brief`** (`BRIEF.md` — the crew's Super-side live context) and **`cc-super-playbook`** (`PLAYBOOK_local.md`).

@@ -2827,7 +2827,9 @@ for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-geometry cc-s
   grep -Fq "name: ${sk}" ".agents/skills/${sk}/SKILL.md" || { echo "ERROR: frontmatter name mismatch in ${sk}" >&2; exit 1; }
 done
 [ -f ".agents/skills/cc-super-docs/references/voice-grill-protocol.md" ] || { echo "ERROR: missing voice-grill-protocol.md" >&2; exit 1; }
+[ -f ".agents/skills/cc-super-drive/references/roadwork-engagement.md" ] || { echo "ERROR: missing roadwork-engagement.md" >&2; exit 1; }
 grep -Fq "nexus/roadwork/charter.md" ".agents/skills/cc-super-charter/SKILL.md" || { echo "ERROR: cc-super-charter missing Roadwork charter path" >&2; exit 1; }
+grep -Fq "/roadwork-charter folder" ".agents/skills/cc-super-charter/SKILL.md" || { echo "ERROR: cc-super-charter missing /roadwork-charter folder receive command" >&2; exit 1; }
 SYNC_TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "${SYNC_TEST_DIR}"' EXIT
 git init --bare -b main "${SYNC_TEST_DIR}/cc-super.git" >/dev/null 2>&1
@@ -2836,6 +2838,7 @@ for sk in cc-super-drive cc-super-docs cc-super-manifesto cc-super-geometry cc-s
   printf '%s' "${SYNC_DRY_OUT}" | grep -Fq ".agents/skills/${sk}/SKILL.md" || { echo "ERROR: sync-cc-super.sh did not stage ${sk}" >&2; exit 1; }
 done
 printf '%s' "${SYNC_DRY_OUT}" | grep -Fq "voice-grill-protocol.md" || { echo "ERROR: sync-cc-super.sh did not stage voice-grill-protocol.md" >&2; exit 1; }
+printf '%s' "${SYNC_DRY_OUT}" | grep -Fq "roadwork-engagement.md" || { echo "ERROR: sync-cc-super.sh did not stage roadwork-engagement.md" >&2; exit 1; }
 printf '%s' "${SYNC_DRY_OUT}" | grep -Fq "scripts/crew-secrets.sh" || { echo "ERROR: sync-cc-super.sh did not stage crew-secrets.sh" >&2; exit 1; }
 echo "Super doc-creation skills & sync-cc-super.sh dry-run passed!"
 

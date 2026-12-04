@@ -52,7 +52,7 @@ If `/health` is unreachable (`530` / `404`), check whether `rw-${PROJECT_SLUG}` 
 
 Check `workerFlavor` from `GET ${WORKER_URL}/orchestration/status` (or `./scripts/roster-discover.sh --json`):
 - **`🔧 Utility` (`bare`):** Works directly in `/workspace` (no `corhub/`, no `nexus/`, no Launch Checks L1–L8). Skip `corhub`-specific steps below; launch Claude with `cc-launch` in `/workspace`, then run **Step 6 (Charter Seeding & Tooling Secrets Check)** below.
-- **`🚧 Roadwork` (`corhub`):** Every volume (`/workspace`) is structured according to Directive 2 and `corhub`:
+- **`🚧 Roadwork` (`corhub`):** Runs a strict structured lifecycle led by **FORE** *(Foreman — the Claude Code session agent, currently labelled `AIR` in upstream `corhub`)*. **Always read and follow `references/roadwork-engagement.md`** once Claude Code is launched! Every volume (`/workspace`) is structured according to Directive 2 and `corhub`:
   - `/workspace/CLAUDE.md` — Root beacon (`# Root beacon`, byte-identical to `corhub/skeleton/beacon/CLAUDE.md`) that stops Claude if launched outside `corhub/nexus/` and checks that `corhub/CLAUDE.md` loaded in full.
   - `/workspace/corhub/` — Full clone of `2ndcortex-labs/corhub`.
   - `/workspace/corhub/.claude/settings.local.json` — Machine settings copied from `skeleton/settings/settings.local.json` at container boot (gitignored by `corhub`; selects the `"Terse bullets"` output style and stores Claude Code folder approvals).
@@ -129,15 +129,21 @@ Check `workerFlavor` from `GET ${WORKER_URL}/orchestration/status` (or `./script
    - **Target & Reference Repos:** After `nexus/` initializes, `corhub` notes the `"Terse bullets"` output style and prompts to add a **Target Repository** (`/corhub-target-repo-setup`, which also runs `git push --dry-run` to verify write access) and any **Reference Repositories** (`/corhub-reference-repo-setup`, read-only clones under `/workspace/reference/`).
    - **Out-of-folder permissions:** Claude Code will ask permission the first time the session reaches a folder outside `nexus/` (such as a target or reference repo), which the operator/human approves.
 
-6. **First-Stand-Up Charter Seeding & Tooling Secrets Readiness (Both `Roadwork` & `Utility`):**
+6. **First-Stand-Up Charter Seeding, Tooling Secrets & Roadwork Engagement (`Roadwork` & `Utility`):**
    - **Check Charter seeding via `/files` MCP:**
      - `🚧 Roadwork`: check whether `/workspace/corhub/nexus/roadwork/charter.md` exists (after `nexus/` is initialized).
      - `🔧 Utility`: check whether `/workspace/charter.md` exists.
    - If the Build System does **not** have `charter.md` yet AND the crew's `super-docs` folder contains a compiled, non-stub `charter.md`:
      - Verify membrane purity first (zero mentions of `super-docs`, `Super`, `northstar.md`, `manifesto.md`, `geometry.md`, or `cc-dispatch`).
      - Hand the contents of `charter.md` to Claude Code in **natural Operator voice** via `./scripts/send-and-wait.sh`:
-       - *Roadwork:* ask Claude Code to save it at `roadwork/charter.md` and commit it via `nexus-git` *(never write directly into `/workspace/corhub/nexus/` via `/files`)*.
-       - *Utility:* ask Claude Code to save it at `/workspace/charter.md` and reference it from `/workspace/CLAUDE.md`.
+       - *Roadwork:* Use Roadwork's native zero-interview receive command so FORE saves it verbatim to `nexus/roadwork/charter.md` and commits cleanly via `nexus-git` *(never write directly into `/workspace/corhub/nexus/` via `/files`)*:
+         ```text
+         /roadwork-charter folder
+         ## charter
+         <verbatim charter.md content>
+         ```
+       - *Utility:* Ask Claude Code to save it at `/workspace/charter.md` and reference it from `/workspace/CLAUDE.md`.
+   - **Roadwork Crews — Continue via `references/roadwork-engagement.md`:** After seeding the folder charter, follow `references/roadwork-engagement.md` through the interactive **`/roadwork-atlas`** interview (`vision: interview intent: interview architecture: interview`), guidebook offer, Atlas activation checkpoint, destination proposal checkpoint, navigation/sanity check, and the per-item lifecycle (`/roadwork-inventory`, `O1` offers, `spec accepted`, `/roadwork-make`, `/roadwork-verify-and-archive`).
    - **Check per-crew tooling secrets:** Run `./scripts/crew-secrets.sh list "${PROJECT_SLUG}"` and compare loaded key names against any tooling secret names declared in the crew's `BRIEF.md`. Inject approved pool keys via `copy-from` or ask the Operator for any missing third-party tooling keys (never paste values in chat).
 
 ## 4. Execute Remote MCP Tools (`/tmux` & `/files`)

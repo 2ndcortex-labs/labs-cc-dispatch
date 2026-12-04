@@ -1,0 +1,142 @@
+# Roadwork Crew Engagement Guide (Super → FORE)
+
+Use this guide whenever driving a **`🚧 Roadwork`** (`corhub`) Crew. Unlike a `🔧 Utility` crew (where you can give free-form commands directly in `/workspace`), a Roadwork crew runs a strict, structured lifecycle inside `/workspace/corhub/nexus/` led by **FORE** *(Foreman — the Claude Code session agent, currently labelled `AIR` inside upstream `corhub`)* and its 6 subagent Workers (`reader`, `finder`, `explorer`, `researcher`, `builder`, `reviewer`).
+
+**Golden Rule:** Never fight the Roadwork lifecycle. Engage it natively in **natural Operator voice** using Roadwork's exact commands, shorthand (`O1`, `go with recos`, `confirm`, `activate`, `spec accepted`, `build`), and gates — while silently grounding every answer in your Super-side context (`northstar.md`, `manifesto.md`, `geometry.md`, `BRIEF.md`, `DECISIONS.md`) without ever naming those files to FORE.
+
+---
+
+## Phase 0 — Boot, Startup Checks & `corhub` Init Notes
+
+1. **Launch & 8 Startup Checks (`L1–L8`):**
+   - Launch via `cc-launch` in `/workspace/corhub/nexus/`.
+   - On every launch (`--resume` included), send an opening message so FORE runs `L1–L8` before answering anything.
+   - If `L4 (R2)` pulled changes to `corhub/CLAUDE.md` or `corhub/.claude/`, FORE stops and asks for a restart — simply run `cc-launch` again and send an opening message to re-run `L1–L8`.
+   - On existing crews upgrading to newer `corhub`, `L8` automatically refreshes `roadwork/docs/{teachme,facts,settings}.md` (`air: refresh ...`) and may report missing optional keys in `roadwork/config.json` (harmless; report-only).
+2. **Handle Once-Per-Init Notes Cleanly (Brand-New Crew):**
+   After `L8` completes on a brand-new `nexus-<slug>`, FORE walks through:
+   - **Output style note:** Verify `/output-style` reads `Terse bullets`.
+   - **Settings note:** Reply `"none for now"` unless `BRIEF.md` / `PLAYBOOK_local.md` specifies `/roadwork-config` overrides (see Phase 0.5).
+   - **Target Repository setup (`/corhub-target-repo-setup`):** Seat every read/write Target Repo listed in `BRIEF.md` (FORE verifies write access via `git push --dry-run`; widen GitHub FGT via Operator if prompted).
+   - **Reference Repository setup (`/corhub-reference-repo-setup`):** Install any read-only Reference Repos listed in `BRIEF.md` (or reply `"none"`).
+   - **Remote Control note:** Acknowledge/skip — `cc-launch` already enables `--remote-control` on interactive OAuth crews.
+
+---
+
+## Phase 0.5 — Optional `/roadwork-config` Setup (Before Atlas)
+
+No setting in `nexus/roadwork/config.json` is required. Only run `/roadwork-config` if `BRIEF.md` or `PLAYBOOK_local.md` declares specific settings:
+
+- **Org guidebook template store:** `/roadwork-config guidebook-templates <repo-url>` *(note: `templates.mjs` shallow-clones into system `/tmp`, so private template repos require a GitHub token covering that owner)*.
+- **Project standards folders:** `/roadwork-config standards-folders <path1> [<path2> ...]` *(paths relative to project root)*.
+- **Worker model overrides:** `/roadwork-config subagent-<worker> <family>` *(defaults: `reader`/`explorer`/`researcher` = `sonnet`, `finder` = `haiku`, `builder`/`reviewer` = `opus`; `fable` is reserved for FORE and refused for workers)*.
+- **Secret settings (`notify-token`, `status-token`) — NEVER type in chat:** Roadwork refuses both in conversation. If ever used, set them out-of-band in `/workspace/corhub/nexus/` using:
+  `CONFIG_KEY=<key> CONFIG_VALUE="$V" node /workspace/corhub/.claude/skills/roadwork-config/scripts/config.mjs set-from-env` (or `set-from-file`), keeping `nexus-<slug>` strictly private.
+
+---
+
+## Phase 1 — Seed the Crew Charter Natively (`/roadwork-charter folder`)
+
+Once `nexus/` is initialized, check via `/files` MCP whether `/workspace/corhub/nexus/roadwork/charter.md` exists. If absent and your crew's `super-docs` folder has a compiled, membrane-pure `charter.md`:
+
+Send this exact native receive invocation via `./scripts/send-and-wait.sh` *(zero interview — Roadwork saves the document byte-for-byte to `nexus/roadwork/charter.md` and commits via `nexus-git`)*:
+
+```text
+/roadwork-charter folder
+## charter
+<exact verbatim contents of super-docs/.../charter.md>
+```
+
+> **Membrane check before sending:** Confirm zero mentions of `northstar.md`, `manifesto.md`, `geometry.md`, `super-docs`, `PLAYBOOK_local.md`, `Super`, or `cc-dispatch`. Never write directly into `/workspace/corhub/nexus/` via `/files` MCP.
+
+---
+
+## Phase 2 — First Interactive Step: Make & Validate the Atlas (`/roadwork-atlas`)
+
+An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above destinations and holds three Operator documents (`vision.md`, `intent.md`, `architecture.md`) plus `atlas.md`.
+
+1. **Start the interactive Atlas interview (default Super flow):**
+
+   ```text
+   /roadwork-atlas <atlas-slug> vision: interview intent: interview architecture: interview
+   ```
+
+   *(Use a clean kebab-case `<atlas-slug>` for the major capability or product plane — never reuse a destination slug.)*
+2. **Walk FORE's 3 Document Interviews (`vision` → `intent` → `architecture`):**
+   - FORE reads `nexus/roadwork/charter.md` first, then asks one structured round per required part:
+     - `vision.md`: **the problem**, **the target user**, **the desired future outcome**
+     - `intent.md`: **the design principles**, **the trade-offs**, **the explicit non-goals**
+     - `architecture.md`: **languages**, **frameworks**, **hosting**, **data layers**, **operational baselines**
+   - Answer each round concisely in **natural Operator voice** using `go with recos` or `go with recos except: <overrides>` (grounded in `northstar.md`, `manifesto.md`, `geometry.md`, and `BRIEF.md`).
+   - Escalate to the human Operator via `./scripts/request-feedback.sh` **only** if a question surfaces a genuine decision not settled by `super-docs`.
+   - Review each printed document whole and reply **`confirm`** (or request edits before confirming).
+3. **Automatic Validation + Scoping & Kind Round (`Q1–Q6`):**
+   - After all 3 documents are confirmed, FORE automatically validates all 11 parts, plain contradictions, and boundaries against `roadwork/charter.md`. If any finding appears, resolve it cleanly.
+   - Answer the single scoping round (`Q1 One outcome?`, `Q2 One way of working?`, `Q3 One job or several?`, `Q4 Already housed?`, `Q5 Repeating work expected? [Yes/No/not known yet]`, `Q6 Which kind? [project-build, recurring-work, maintenance, dev-ops, audit, accounting, or custom]`) using `go with recos` or `go with recos except: ...`.
+   - FORE writes `atlases/<atlas-slug>/` in **`Status: pending`**. *(Nothing can be filed or built under a `pending` atlas yet!)*
+
+---
+
+## Phase 3 — Answer Guidebook Offer & Activate the Atlas
+
+1. **Answer the Guidebook Offer explicitly *(silence is never a skip!)*:**
+   - Make a guidebook for the atlas: `/roadwork-guidebook <guidebook-slug> <description>` (hosts, MCPs, coding standards, SOPs, stack), **OR**
+   - Name existing held guidebooks: `/roadwork-atlas <atlas-slug> guidebooks <slug> [...]`, **OR**
+   - Explicitly skip: `/roadwork-atlas <atlas-slug> guidebooks skip`.
+2. **Repeating Work Hard Gate (`Q5 = Yes`):**
+   - If `Repeating work expected?` was answered `Yes`, Roadwork **refuses** activation until at least one pre-mapped destination naming this atlas is created (`/roadwork-destination <slug> pre-mapped <desc>`), mapped (`/roadwork-map <slug>`), and approved (`/roadwork-destination <slug> approve`).
+3. **Default Operator Checkpoint #1 — Before Activating the Atlas:**
+   - Run `/roadwork-atlas <atlas-slug> status active` so FORE validates and prints the 6-line activation checklist (`core documents present and validated`, `kind recorded`, `scoping answers recorded`, `folder charter read`, `repeating work defined`, `guidebook offer answered`) and waits for `activate` or `stop`.
+   - **Unless `PLAYBOOK_local.md` overrides this gate:** Pause via `./scripts/request-feedback.sh` summarizing the Atlas (`vision`/`intent`/`architecture` highlights + 6-line checklist) and get the Operator's go-ahead before replying **`activate`**.
+
+---
+
+## Phase 4 — Destinations, Maps, Navigation & Group Sanity Check
+
+1. **Propose Destinations from the Atlas:**
+   - Send `/roadwork-destination <atlas-slug> propose` (or take offer **`O1`** from the Atlas hand-back).
+   - **Default Operator Checkpoint #2 (unless overridden in `PLAYBOOK_local.md`):** Pause via `./scripts/request-feedback.sh` presenting the proposed destinations and asking the Operator to approve/adjust the breakdown before creating and navigating them.
+2. **Create Destinations & Optional Maps:**
+   - For each approved destination, run `/roadwork-destination <dest-slug> ...` (interview → `intent.md` + `<dest-slug>.prd.md` + guidebooks drawn on).
+   - Where process steps, stack details, or named waypoints add clarity, run `/roadwork-map <dest-slug>`.
+3. **Navigate & Sanity Check Before Building:**
+   - Run `/roadwork-nav-to-destination <dest-slug>` to cut the destination into `feature/` and `todo/` items + a group sanity todo.
+   - Run `/roadwork-navsanity <group>` and resolve any gaps before building any item in the group.
+
+---
+
+## Phase 5 — Ongoing Roadwork Execution Loop (Shift-by-Shift)
+
+1. **Orient on Shift Start / Resume:**
+   - Run **`/roadwork-inventory`** (read-only) to inspect every open Atlas, Destination, waypoint progress, and open Work Item with its exact next step.
+2. **Use Native Roadwork Shorthand:**
+   - **Offers:** Take any offer from FORE's **latest** reply by sending its number alone (`O1`, `O2`, ...). Older offer numbers expire on the next reply.
+   - **Interview rounds:** Reply with `go with recos` or `go with recos except: <short-name>: <answer>`.
+   - **Plain instructions:** Sending a plain work instruction automatically triggers `/roadwork-ingest` and stops with an interview offer — never expect FORE to jump straight into editing code.
+   - **Questions / lookups / reports:** Not work — ask freely without filing anything.
+   - **Explicit overrides (rare):** Size is never an exception. Only say *"outside the lifecycle, for this one change"* when genuinely warranted and allowed by `PLAYBOOK_local.md`.
+3. **Follow the Exact Per-Item Chain (Autonomous Within Approved Destinations):**
+   - `/roadwork-ingest` *(files item, stops)* →
+   - `/roadwork-intentify <ref>` *(interview rounds → `confirm`)* →
+   - `/roadwork-specplan <ref>` *(writes `spec.md` + `plan.md` + runs multi-reviewer pass → review against `northstar.md`/`manifesto.md`/`charter.md`, then reply **`spec accepted`** — **accepting a spec is NOT a go!**)* →
+   - `/roadwork-make <ref>` *(or `"build"` — explicit go; runs build under `/unlazy` and `GATES.md`)* →
+   - `/roadwork-verify-and-archive <ref>` *(inspect verified gate output & `/workspace/preview/` artifacts, then confirm archive as `shipped`)*.
+4. **Default Operator Checkpoint #3 — Target Repo Push:**
+   - `corhub` **never** pushes a Target Repo without explicit Operator instruction (`nexus/` pushes happen automatically at task boundaries).
+   - **Unless `PLAYBOOK_local.md` explicitly delegates Target Repo push authority:** Pause via `./scripts/request-feedback.sh` (attaching test/gate results and any `/workspace/preview/` link) before instructing FORE to push the Target Repo.
+
+---
+
+## Quick Reference: Super Autonomy vs. Operator Escalation (Default)
+
+| Stage / Event | Default Super Action *(overridable in `PLAYBOOK_local.md`)* |
+|---|---|
+| `L1–L8` checks, `L4` restart-stop, `/output-style`, init notes | **Autonomous** |
+| `/corhub-target-repo-setup` & `/corhub-reference-repo-setup` | **Autonomous** (escalate only if a GitHub FGT needs Operator creation/widening via `/github-auth`) |
+| `/roadwork-charter folder` (`## charter` receive) | **Autonomous** (once `charter.md` is finalized in `super-docs`) |
+| `/roadwork-atlas` interviews (`vision`, `intent`, `architecture`, `Q1–Q6`, guidebooks) | **Autonomous** using `super-docs` (escalate only on unsettled product/arch ambiguities) |
+| **`/roadwork-atlas <slug> status active` (`activate`)** | **Escalate (`request-feedback.sh`)** with 6-line checklist before typing `activate` |
+| **`/roadwork-destination <atlas> propose` breakdown** | **Escalate (`request-feedback.sh`)** to confirm destination split before creating/navigating |
+| `/roadwork-destination`, `/roadwork-map`, `/roadwork-nav-to-destination`, `/roadwork-navsanity` | **Autonomous** within approved destination list |
+| `/roadwork-ingest` → `/roadwork-intentify` → `/roadwork-specplan` → `/roadwork-make` → `/roadwork-verify-and-archive` | **Autonomous** within approved destinations (escalate on manifesto conflict, ambiguity, or 2+ failed retries) |
+| **Target Repo `git push`** | **Escalate (`request-feedback.sh`)** unless `PLAYBOOK_local.md` explicitly grants push authority |

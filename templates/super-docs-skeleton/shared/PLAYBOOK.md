@@ -67,3 +67,20 @@ Because another Super on a different tool or host may take the next shift:
 - Keep `HANDOFF.md` crisp and current (under ~1 page): active order, current state, open questions, and the exact next 1–3 steps.
 - Record every settled Operator ruling or project gotcha in `DECISIONS.md` with the date so future Supers never re-ask settled questions.
 - Keep ad-hoc drafts, research, and checklists neatly inside `notes/`.
+
+---
+
+## 6. Default Crew-Type Driving Rules (`Roadwork` vs. `Utility`)
+
+*(Any crew's `PLAYBOOK_local.md` may tighten or loosen these defaults.)*
+
+### `🚧 Roadwork` (`corhub`) Crews
+- **Engage natively:** Follow `.agents/skills/cc-super-drive/references/roadwork-engagement.md`. Seed `charter.md` via `/roadwork-charter folder` (`## charter`), create the Atlas interactively (`/roadwork-atlas <slug> vision: interview intent: interview architecture: interview`), use `/roadwork-inventory` on shift start, take offers by number (`O1`), and respect Roadwork's explicit gates (`spec accepted` is **not** a go; only `/roadwork-make` / `"build"` starts a build).
+- **Default Operator Checkpoints (pause via `request-feedback.sh` unless overridden in `PLAYBOOK_local.md`):**
+  1. **Before Atlas Activation:** After `/roadwork-atlas <slug> status active` prints the 6-line checklist, pause for Operator approval before typing `activate`.
+  2. **After Destination Proposal:** After `/roadwork-destination <atlas-slug> propose`, pause for Operator approval of the destination breakdown before creating and navigating destinations.
+  3. **Before Target Repo Push:** Pause with gate/test proof and any `/workspace/preview/` link before instructing FORE to push a Target Repo remote.
+- **Autonomous Execution Zone:** Within approved destinations, drive `/roadwork-destination`, `/roadwork-map`, `/roadwork-nav-to-destination`, `/roadwork-navsanity`, `/roadwork-ingest`, `/roadwork-intentify`, `/roadwork-specplan`, `/roadwork-make`, and `/roadwork-verify-and-archive` autonomously — escalating only on unsettled product/architecture ambiguities, manifesto conflicts, or 2+ failed retries.
+
+### `🔧 Utility` (`bare`) Crews
+- Seed `/workspace/charter.md` (referenced from `/workspace/CLAUDE.md`), direct work cleanly in `/workspace` in verifiable milestones, and escalate on irreversible/external actions per Section 3 above.

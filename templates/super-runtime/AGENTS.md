@@ -30,9 +30,9 @@ When a Crew (`<crew-slug>`, under `--project <project>` or standalone `crews/<sl
    - **Stage 3 (`cc-super-brief`):** Author Super-side live context `BRIEF.md` (repos, environments, current horizon, required tooling secret *key names* — zero values).
    - **Stage 4 (`cc-super-playbook`):** Author delta-only `PLAYBOOK_local.md` (Super-only overrides over `shared/PLAYBOOK.md`).
 4. **Provision per-crew tooling secrets** declared in `BRIEF.md` using `./scripts/crew-secrets.sh` (see Section 2 GSM Hierarchy below).
-5. **Seed `charter.md` into the Crew's Build System** once Claude Code is online (see `.agents/skills/cc-super-drive/SKILL.md`):
-   - `🚧 Roadwork`: hand `charter.md` to Claude Code in natural Operator voice to save & commit via `nexus-git` at **`<root>/corhub/nexus/roadwork/charter.md`** *(never write into `corhub/nexus/` directly via `/files`)*.
-   - `🔧 Utility`: seed at **`/workspace/charter.md`** (pointed to from `/workspace/CLAUDE.md`).
+5. **Seed `charter.md` & engage the Crew** once Claude Code is online (see `.agents/skills/cc-super-drive/SKILL.md` and `references/roadwork-engagement.md`):
+   - `🚧 Roadwork`: seed via Roadwork's native `/roadwork-charter folder` (`## charter`) so FORE commits it via `nexus-git` at **`<root>/corhub/nexus/roadwork/charter.md`** *(never write into `corhub/nexus/` directly via `/files`)*, then engage Roadwork natively starting with the interactive `/roadwork-atlas` interview.
+   - `🔧 Utility`: seed at **`/workspace/charter.md`** (pointed to from `/workspace/CLAUDE.md`) and direct work directly in `/workspace`.
 
 ### Mode C — Resume Existing Crew (or Multi-Crew Project) Shift
 1. If no slug was named, run `./scripts/roster-discover.sh` to list active crews.

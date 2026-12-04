@@ -54,7 +54,7 @@ Walk the decision tree in dependency order:
 - **Required Proof of Done:** What exact checks, test suites, builds, or linters must Claude Code prove before the Super accepts a deliverable?
 - **Visual Preview Gate (`/workspace/preview/` & Live App):** Should the Super require Claude Code to publish HTML mockups, reports, diagrams, screenshots, or a running dev server (`3000`/`5173`/`4321`/`8000`) to `https://<slug>-preview.<domain>` and attach the preview link in `request-feedback.sh` / Dispatch progress updates before closing UI or doc tasks?
 - **Roadwork vs. Utility Workflow Rules:**
-  - *If **Roadwork** (`corhub`):* How tightly should the Super steer Roadwork stages (`destination` → `specplan` → `build` → `verify-and-archive`)? Should the Super ask for Operator check-in after `specplan` before authorizing `build`, or run straight through to `verify-and-archive`? Confirm Target Repo branch/push policy (remember `corhub` requires explicit Operator instruction before pushing a Target Repo).
+  - *If **Roadwork** (`corhub`):* Confirm or override `shared/PLAYBOOK.md`'s 3 default Operator checkpoints (**before Atlas `activate`**, **after `/roadwork-destination <atlas> propose`**, and **before Target Repo push**), plus whether to add a check-in after `/roadwork-specplan` before authorizing `/roadwork-make`, and any `/roadwork-config` overrides (`guidebook-templates`, `standards-folders`, `subagent-<worker>` models).
   - *If **Utility** (`bare`):* Confirm commit/branch conventions, workspace cleanup expectations, and lightweight milestone check-ins.
 
 #### Branch C — Dispatch Work Orders, Cadence & Cost/Context Hygiene
