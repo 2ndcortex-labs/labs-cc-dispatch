@@ -52,7 +52,7 @@ If `/health` is unreachable (`530` / `404`), check whether `rw-${PROJECT_SLUG}` 
 
 Check `workerFlavor` from `GET ${WORKER_URL}/orchestration/status` (or `./scripts/roster-discover.sh --json`):
 - **`🔧 Utility` (`bare`):** Works directly in `/workspace` (no `corhub/`, no `nexus/`, no Launch Checks L1–L8). Skip `corhub`-specific steps below; launch Claude with `cc-launch` in `/workspace`, then run **Step 6 (Charter Seeding & Tooling Secrets Check)** below.
-- **`🚧 Roadwork` (`corhub`):** Runs a strict structured lifecycle led by **FORE** *(Foreman — the Claude Code session agent, currently labelled `AIR` in upstream `corhub`)*. **Always read and follow `references/roadwork-engagement.md`** once Claude Code is launched! Every volume (`/workspace`) is structured according to Directive 2 and `corhub`:
+- **`🚧 Roadwork` (`corhub`):** Runs a strict structured lifecycle led by **Fore** *(short for Foreman — the Claude Code session agent)*. **Always read and follow `references/roadwork-engagement.md`** once Claude Code is launched! Every volume (`/workspace`) is structured according to Directive 2 and `corhub`:
   - `/workspace/CLAUDE.md` — Root beacon (`# Root beacon`, byte-identical to `corhub/skeleton/beacon/CLAUDE.md`) that stops Claude if launched outside `corhub/nexus/` and checks that `corhub/CLAUDE.md` loaded in full.
   - `/workspace/corhub/` — Full clone of `2ndcortex-labs/corhub`.
   - `/workspace/corhub/.claude/settings.local.json` — Machine settings copied from `skeleton/settings/settings.local.json` at container boot (gitignored by `corhub`; selects the `"Terse bullets"` output style and stores Claude Code folder approvals).
@@ -136,7 +136,7 @@ Check `workerFlavor` from `GET ${WORKER_URL}/orchestration/status` (or `./script
    - If the Build System does **not** have `charter.md` yet AND the crew's `super-docs` folder contains a compiled, non-stub `charter.md`:
      - Verify membrane purity first (zero mentions of `super-docs`, `Super`, `northstar.md`, `manifesto.md`, `geometry.md`, or `cc-dispatch`).
      - Hand the contents of `charter.md` to Claude Code in **natural Operator voice** via `./scripts/send-and-wait.sh`:
-       - *Roadwork:* Use Roadwork's native zero-interview receive command so FORE saves it verbatim to `nexus/roadwork/charter.md` and commits cleanly via `nexus-git` *(never write directly into `/workspace/corhub/nexus/` via `/files`)*:
+       - *Roadwork:* Use Roadwork's native zero-interview receive command so Fore saves it verbatim to `nexus/roadwork/charter.md` and commits cleanly via `nexus-git` *(never write directly into `/workspace/corhub/nexus/` via `/files`)*:
          ```text
          /roadwork-charter folder
          ## charter

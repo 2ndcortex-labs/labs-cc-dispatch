@@ -35,7 +35,7 @@ super-docs/
 ```
 
 **Strict Membrane Rule:**
-- **Only `charter.md`** crosses into the Build System — seeded at `<root>/corhub/nexus/roadwork/charter.md` (Roadwork, written by the AIR via `nexus-git` on Operator instruction) or `/workspace/charter.md` (Utility).
+- **Only `charter.md`** crosses into the Build System — seeded at `<root>/corhub/nexus/roadwork/charter.md` (Roadwork, written by **Fore** — short for Foreman, the Claude Code session agent — via `nexus-git` on Operator instruction) or `/workspace/charter.md` (Utility).
 - Claude Code inside a Crew **never sees** `northstar.md`, `manifesto.md`, `geometry.md`, `BRIEF.md`, `PLAYBOOK_local.md`, `HANDOFF.md`, or `super-docs`.
 - **Upstream Evolution Rule:** When `northstar.md`, `manifesto.md`, or `geometry.md` evolve later, do **not** silently overwrite active crews' `charter.md` files — update each affected crew's **Super-side context** (`BRIEF.md` / `DECISIONS.md`) instead, and only recompile `charter.md` on explicit Operator request.
 

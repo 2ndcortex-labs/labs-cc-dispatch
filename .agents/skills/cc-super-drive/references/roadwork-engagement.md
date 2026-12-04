@@ -1,8 +1,8 @@
-# Roadwork Crew Engagement Guide (Super → FORE)
+# Roadwork Crew Engagement Guide (Super → Fore)
 
-Use this guide whenever driving a **`🚧 Roadwork`** (`corhub`) Crew. Unlike a `🔧 Utility` crew (where you can give free-form commands directly in `/workspace`), a Roadwork crew runs a strict, structured lifecycle inside `/workspace/corhub/nexus/` led by **FORE** *(Foreman — the Claude Code session agent, currently labelled `AIR` inside upstream `corhub`)* and its 6 subagent Workers (`reader`, `finder`, `explorer`, `researcher`, `builder`, `reviewer`).
+Use this guide whenever driving a **`🚧 Roadwork`** (`corhub`) Crew. Unlike a `🔧 Utility` crew (where you can give free-form commands directly in `/workspace`), a Roadwork crew runs a strict, structured lifecycle inside `/workspace/corhub/nexus/` led by **Fore** *(short for Foreman — the Claude Code session agent)* and its 6 subagent Workers (`reader`, `finder`, `explorer`, `researcher`, `builder`, `reviewer`).
 
-**Golden Rule:** Never fight the Roadwork lifecycle. Engage it natively in **natural Operator voice** using Roadwork's exact commands, shorthand (`O1`, `go with recos`, `confirm`, `activate`, `spec accepted`, `build`), and gates — while silently grounding every answer in your Super-side context (`northstar.md`, `manifesto.md`, `geometry.md`, `BRIEF.md`, `DECISIONS.md`) without ever naming those files to FORE.
+**Golden Rule:** Never fight the Roadwork lifecycle. Engage it natively in **natural Operator voice** using Roadwork's exact commands, shorthand (`O1`, `go with recos`, `confirm`, `activate`, `spec accepted`, `build`), and gates — while silently grounding every answer in your Super-side context (`northstar.md`, `manifesto.md`, `geometry.md`, `BRIEF.md`, `DECISIONS.md`) without ever naming those files to Fore.
 
 ---
 
@@ -10,14 +10,14 @@ Use this guide whenever driving a **`🚧 Roadwork`** (`corhub`) Crew. Unlike a 
 
 1. **Launch & 8 Startup Checks (`L1–L8`):**
    - Launch via `cc-launch` in `/workspace/corhub/nexus/`.
-   - On every launch (`--resume` included), send an opening message so FORE runs `L1–L8` before answering anything.
-   - If `L4 (R2)` pulled changes to `corhub/CLAUDE.md` or `corhub/.claude/`, FORE stops and asks for a restart — simply run `cc-launch` again and send an opening message to re-run `L1–L8`.
+   - On every launch (`--resume` included), send an opening message so Fore runs `L1–L8` before answering anything.
+   - If `L4 (R2)` pulled changes to `corhub/CLAUDE.md` or `corhub/.claude/`, Fore stops and asks for a restart — simply run `cc-launch` again and send an opening message to re-run `L1–L8`.
    - On existing crews upgrading to newer `corhub`, `L8` automatically refreshes `roadwork/docs/{teachme,facts,settings}.md` (`air: refresh ...`) and may report missing optional keys in `roadwork/config.json` (harmless; report-only).
 2. **Handle Once-Per-Init Notes Cleanly (Brand-New Crew):**
-   After `L8` completes on a brand-new `nexus-<slug>`, FORE walks through:
+   After `L8` completes on a brand-new `nexus-<slug>`, Fore walks through:
    - **Output style note:** Verify `/output-style` reads `Terse bullets`.
    - **Settings note:** Reply `"none for now"` unless `BRIEF.md` / `PLAYBOOK_local.md` specifies `/roadwork-config` overrides (see Phase 0.5).
-   - **Target Repository setup (`/corhub-target-repo-setup`):** Seat every read/write Target Repo listed in `BRIEF.md` (FORE verifies write access via `git push --dry-run`; widen GitHub FGT via Operator if prompted).
+   - **Target Repository setup (`/corhub-target-repo-setup`):** Seat every read/write Target Repo listed in `BRIEF.md` (Fore verifies write access via `git push --dry-run`; widen GitHub FGT via Operator if prompted).
    - **Reference Repository setup (`/corhub-reference-repo-setup`):** Install any read-only Reference Repos listed in `BRIEF.md` (or reply `"none"`).
    - **Remote Control note:** Acknowledge/skip — `cc-launch` already enables `--remote-control` on interactive OAuth crews.
 
@@ -29,7 +29,7 @@ No setting in `nexus/roadwork/config.json` is required. Only run `/roadwork-conf
 
 - **Org guidebook template store:** `/roadwork-config guidebook-templates <repo-url>` *(note: `templates.mjs` shallow-clones into system `/tmp`, so private template repos require a GitHub token covering that owner)*.
 - **Project standards folders:** `/roadwork-config standards-folders <path1> [<path2> ...]` *(paths relative to project root)*.
-- **Worker model overrides:** `/roadwork-config subagent-<worker> <family>` *(defaults: `reader`/`explorer`/`researcher` = `sonnet`, `finder` = `haiku`, `builder`/`reviewer` = `opus`; `fable` is reserved for FORE and refused for workers)*.
+- **Worker model overrides:** `/roadwork-config subagent-<worker> <family>` *(defaults: `reader`/`explorer`/`researcher` = `sonnet`, `finder` = `haiku`, `builder`/`reviewer` = `opus`; `fable` is reserved for Fore and refused for workers)*.
 - **Secret settings (`notify-token`, `status-token`) — NEVER type in chat:** Roadwork refuses both in conversation. If ever used, set them out-of-band in `/workspace/corhub/nexus/` using:
   `CONFIG_KEY=<key> CONFIG_VALUE="$V" node /workspace/corhub/.claude/skills/roadwork-config/scripts/config.mjs set-from-env` (or `set-from-file`), keeping `nexus-<slug>` strictly private.
 
@@ -62,8 +62,8 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
    ```
 
    *(Use a clean kebab-case `<atlas-slug>` for the major capability or product plane — never reuse a destination slug.)*
-2. **Walk FORE's 3 Document Interviews (`vision` → `intent` → `architecture`):**
-   - FORE reads `nexus/roadwork/charter.md` first, then asks one structured round per required part:
+2. **Walk Fore's 3 Document Interviews (`vision` → `intent` → `architecture`):**
+   - Fore reads `nexus/roadwork/charter.md` first, then asks one structured round per required part:
      - `vision.md`: **the problem**, **the target user**, **the desired future outcome**
      - `intent.md`: **the design principles**, **the trade-offs**, **the explicit non-goals**
      - `architecture.md`: **languages**, **frameworks**, **hosting**, **data layers**, **operational baselines**
@@ -71,9 +71,9 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
    - Escalate to the human Operator via `./scripts/request-feedback.sh` **only** if a question surfaces a genuine decision not settled by `super-docs`.
    - Review each printed document whole and reply **`confirm`** (or request edits before confirming).
 3. **Automatic Validation + Scoping & Kind Round (`Q1–Q6`):**
-   - After all 3 documents are confirmed, FORE automatically validates all 11 parts, plain contradictions, and boundaries against `roadwork/charter.md`. If any finding appears, resolve it cleanly.
+   - After all 3 documents are confirmed, Fore automatically validates all 11 parts, plain contradictions, and boundaries against `roadwork/charter.md`. If any finding appears, resolve it cleanly.
    - Answer the single scoping round (`Q1 One outcome?`, `Q2 One way of working?`, `Q3 One job or several?`, `Q4 Already housed?`, `Q5 Repeating work expected? [Yes/No/not known yet]`, `Q6 Which kind? [project-build, recurring-work, maintenance, dev-ops, audit, accounting, or custom]`) using `go with recos` or `go with recos except: ...`.
-   - FORE writes `atlases/<atlas-slug>/` in **`Status: pending`**. *(Nothing can be filed or built under a `pending` atlas yet!)*
+   - Fore writes `atlases/<atlas-slug>/` in **`Status: pending`**. *(Nothing can be filed or built under a `pending` atlas yet!)*
 
 ---
 
@@ -86,7 +86,7 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
 2. **Repeating Work Hard Gate (`Q5 = Yes`):**
    - If `Repeating work expected?` was answered `Yes`, Roadwork **refuses** activation until at least one pre-mapped destination naming this atlas is created (`/roadwork-destination <slug> pre-mapped <desc>`), mapped (`/roadwork-map <slug>`), and approved (`/roadwork-destination <slug> approve`).
 3. **Default Operator Checkpoint #1 — Before Activating the Atlas:**
-   - Run `/roadwork-atlas <atlas-slug> status active` so FORE validates and prints the 6-line activation checklist (`core documents present and validated`, `kind recorded`, `scoping answers recorded`, `folder charter read`, `repeating work defined`, `guidebook offer answered`) and waits for `activate` or `stop`.
+   - Run `/roadwork-atlas <atlas-slug> status active` so Fore validates and prints the 6-line activation checklist (`core documents present and validated`, `kind recorded`, `scoping answers recorded`, `folder charter read`, `repeating work defined`, `guidebook offer answered`) and waits for `activate` or `stop`.
    - **Unless `PLAYBOOK_local.md` overrides this gate:** Pause via `./scripts/request-feedback.sh` summarizing the Atlas (`vision`/`intent`/`architecture` highlights + 6-line checklist) and get the Operator's go-ahead before replying **`activate`**.
 
 ---
@@ -110,9 +110,9 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
 1. **Orient on Shift Start / Resume:**
    - Run **`/roadwork-inventory`** (read-only) to inspect every open Atlas, Destination, waypoint progress, and open Work Item with its exact next step.
 2. **Use Native Roadwork Shorthand:**
-   - **Offers:** Take any offer from FORE's **latest** reply by sending its number alone (`O1`, `O2`, ...). Older offer numbers expire on the next reply.
+   - **Offers:** Take any offer from Fore's **latest** reply by sending its number alone (`O1`, `O2`, ...). Older offer numbers expire on the next reply.
    - **Interview rounds:** Reply with `go with recos` or `go with recos except: <short-name>: <answer>`.
-   - **Plain instructions:** Sending a plain work instruction automatically triggers `/roadwork-ingest` and stops with an interview offer — never expect FORE to jump straight into editing code.
+   - **Plain instructions:** Sending a plain work instruction automatically triggers `/roadwork-ingest` and stops with an interview offer — never expect Fore to jump straight into editing code.
    - **Questions / lookups / reports:** Not work — ask freely without filing anything.
    - **Explicit overrides (rare):** Size is never an exception. Only say *"outside the lifecycle, for this one change"* when genuinely warranted and allowed by `PLAYBOOK_local.md`.
 3. **Follow the Exact Per-Item Chain (Autonomous Within Approved Destinations):**
@@ -123,7 +123,7 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
    - `/roadwork-verify-and-archive <ref>` *(inspect verified gate output & `/workspace/preview/` artifacts, then confirm archive as `shipped`)*.
 4. **Default Operator Checkpoint #3 — Target Repo Push:**
    - `corhub` **never** pushes a Target Repo without explicit Operator instruction (`nexus/` pushes happen automatically at task boundaries).
-   - **Unless `PLAYBOOK_local.md` explicitly delegates Target Repo push authority:** Pause via `./scripts/request-feedback.sh` (attaching test/gate results and any `/workspace/preview/` link) before instructing FORE to push the Target Repo.
+   - **Unless `PLAYBOOK_local.md` explicitly delegates Target Repo push authority:** Pause via `./scripts/request-feedback.sh` (attaching test/gate results and any `/workspace/preview/` link) before instructing Fore to push the Target Repo.
 
 ---
 
@@ -131,14 +131,14 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
 
 Every `/roadwork-make` build runs under **`unlazy`** (completion-discipline gate ledger). Know its 5 behaviors so you never misread pauses, handoffs, or multi-wave runs:
 
-1. **Gate Ledger (`GATES.md`) & Re-Verification:** FORE copies `plan.md`'s gates into `<item>/GATES.md`, lints them (`gate-lint.mjs`), and proves every runnable gate via digest-bound `CHECK:` / `EXPECT:` commands, 4 refinement passes, and parent `--reverify`. Do not accept a done claim unless `GATES.md` shows all required gates met.
-2. **Oracle Approval (`--approve`) & Restarts:** `unlazy` treats `CHECK:` lines as untrusted code and refuses to execute unapproved commands until FORE inspects and approves them (`gate-check.mjs --approve`; subagents never approve oracles). Approvals live under `~/.unlazy/approved` bound to command, `cwd`, and `PATH` — after a container restart or `PATH` change, FORE will re-inspect/re-approve oracles normally.
+1. **Gate Ledger (`GATES.md`) & Re-Verification:** Fore copies `plan.md`'s gates into `<item>/GATES.md`, lints them (`gate-lint.mjs`), and proves every runnable gate via digest-bound `CHECK:` / `EXPECT:` commands, 4 refinement passes, and parent `--reverify`. Do not accept a done claim unless `GATES.md` shows all required gates met.
+2. **Oracle Approval (`--approve`) & Restarts:** `unlazy` treats `CHECK:` lines as untrusted code and refuses to execute unapproved commands until Fore inspects and approves them (`gate-check.mjs --approve`; subagents never approve oracles). Approvals live under `~/.unlazy/approved` bound to command, `cwd`, and `PATH` — after a container restart or `PATH` change, Fore will re-inspect/re-approve oracles normally.
 3. **Three Distinct Stop States (Never Treat as "Done"):**
    - **`ABANDON: <id> <reason>` → `HANDOFF REQUIRED` (exit `1`):** Impossible gates are never silently deleted; abandonment halts as a required handoff, **never** completion. Resolve the blocker or escalate via `request-feedback.sh` for a disposition decision.
    - **`gated: "<date>: G<n> — <reason>"`:** A runnable gate stopped on something **outside the build** (missing tooling secret, unreachable service, Operator-supplied file). First check whether injecting a tooling secret via `./scripts/crew-secrets.sh` or fixing an environment prerequisite unblocks it; otherwise escalate via `request-feedback.sh`.
    - **Manual review gates:** Outcomes no command can verify (e.g., visual UI/UX check via `/workspace/preview/`) pause for explicit review — verify against `northstar.md`/`manifesto.md` or escalate with the preview URL.
-4. **Optional Stop Hook Offer (`install-hooks.mjs`):** `unlazy` may offer once to install a Claude Code Stop hook that returns `decision: "block"` while unmet gates remain (with a 6-block progress guard; removable with `--uninstall`; kept untracked alongside `.unlazy/` and `.unlazy-hook-state.json`). If FORE continues working after a Stop-hook block during `/roadwork-make`, that is `unlazy` enforcing completion — not a hang.
-5. **Orchestrated Cohort Waves (`.unlazy/<cm-name>/`):** On a Cohortmeister (`feature/cm-...`), `unlazy` fans out per-leaf ledgers (`gates/leaf-<member>.md`) in rolling waves with parent `--reverify`. Expect longer build turns, post 15m Dispatch heartbeats, and do not interrupt FORE mid-wave.
+4. **Optional Stop Hook Offer (`install-hooks.mjs`):** `unlazy` may offer once to install a Claude Code Stop hook that returns `decision: "block"` while unmet gates remain (with a 6-block progress guard; removable with `--uninstall`; kept untracked alongside `.unlazy/` and `.unlazy-hook-state.json`). If Fore continues working after a Stop-hook block during `/roadwork-make`, that is `unlazy` enforcing completion — not a hang.
+5. **Orchestrated Cohort Waves (`.unlazy/<cm-name>/`):** On a Cohortmeister (`feature/cm-...`), `unlazy` fans out per-leaf ledgers (`gates/leaf-<member>.md`) in rolling waves with parent `--reverify`. Expect longer build turns, post 15m Dispatch heartbeats, and do not interrupt Fore mid-wave.
 
 ---
 

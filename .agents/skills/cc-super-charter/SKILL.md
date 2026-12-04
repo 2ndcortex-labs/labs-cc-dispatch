@@ -95,7 +95,7 @@ Commit and push safely:
 
 ### 5. Build-System Seeding Handoff
 State clearly how the Super (or Operator) seeds this compiled `charter.md` into the Crew's Build System:
-- **🚧 Roadwork (`corhub`):** Send via Roadwork's native zero-interview receive command in **natural Operator voice** so FORE writes it verbatim to **`<root>/corhub/nexus/roadwork/charter.md`** and commits via `nexus-git` *(never write directly into `corhub/nexus/` via `/files`)*:
+- **🚧 Roadwork (`corhub`):** Send via Roadwork's native zero-interview receive command in **natural Operator voice** so **Fore** *(short for Foreman — the Claude Code session agent)* writes it verbatim to **`<root>/corhub/nexus/roadwork/charter.md`** and commits via `nexus-git` *(never write directly into `corhub/nexus/` via `/files`)*:
   ```text
   /roadwork-charter folder
   ## charter
