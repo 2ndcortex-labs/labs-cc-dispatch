@@ -5,8 +5,7 @@ on:
     branches: [main]
     paths:
       - 'templates/super-runtime/**'
-      - '.agents/skills/cc-super-drive/**'
-      - '.agents/skills/cc-super-docs/**'
+      - '.agents/skills/cc-super-*/**'
       - 'scripts/sync-cc-super.sh'
       - 'scripts/load-env.sh'
       - 'scripts/gsm-fetch.mjs'
@@ -19,6 +18,7 @@ on:
       - 'scripts/request-feedback.sh'
       - 'scripts/dispatch.sh'
       - 'scripts/super-docs.sh'
+      - 'scripts/crew-secrets.sh'
       - 'scripts/super-preflight.sh'
       - 'scripts/roster-discover.sh'
       - 'scripts/cc-init.sh'
