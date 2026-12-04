@@ -59,6 +59,11 @@ export function getPreviewDir() {
   return process.env.PREVIEW_DIR || path.join(workspaceDir, 'preview');
 }
 
+export function getRoadworkDir() {
+  const workspaceDir = process.env.WORKSPACE_DIR || '/workspace';
+  return process.env.ROADWORK_DIR || path.join(workspaceDir, 'corhub', 'nexus', 'roadwork');
+}
+
 function escapeHtml(raw = '') {
   return String(raw ?? '')
     .replace(/&/g, '&amp;')
@@ -257,6 +262,61 @@ function resolveSafePreviewFile(previewDir, rawRelPath) {
   return { realPath: realCandidate, stat, rootReal };
 }
 
+function resolveSafeRoadworkMd(roadworkDir, rawRelPath) {
+  const resolved = resolveSafePreviewFile(roadworkDir, rawRelPath);
+  if (!resolved || resolved.stat.isDirectory()) return null;
+  if (path.extname(resolved.realPath).toLowerCase() !== '.md') return null;
+  return resolved;
+}
+
+export function listRoadworkDocs(roadworkDir = getRoadworkDir(), { includeArchive = false } = {}) {
+  const items = [];
+  try {
+    if (!fs.existsSync(roadworkDir)) return [];
+    const rootReal = fs.realpathSync(roadworkDir);
+    const walk = (dir, baseRel, depth) => {
+      if (depth > 5 || items.length >= 120) return;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of entries) {
+        if (!ent.name || ent.name.startsWith('.')) continue;
+        if (!includeArchive && ent.isDirectory() && ent.name === 'archive') continue;
+        const full = path.join(dir, ent.name);
+        const rel = baseRel ? `${baseRel}/${ent.name}` : ent.name;
+        let st;
+        try {
+          st = fs.statSync(full);
+        } catch {
+          continue;
+        }
+        if (st.isDirectory()) {
+          walk(full, rel, depth + 1);
+        } else if (st.isFile() && ent.name.toLowerCase().endsWith('.md') && ent.name !== 'CLAUDE.md') {
+          items.push({
+            name: rel,
+            relPath: rel,
+            isDir: false,
+            ext: '.md',
+            size: st.size,
+            updatedAt: st.mtime.toISOString(),
+            mtimeMs: st.mtimeMs,
+            urlPath: `/__roadwork/${encodeRelPath(rel)}`,
+          });
+        }
+      }
+    };
+    walk(rootReal, '', 0);
+  } catch {
+    return [];
+  }
+  items.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.name.localeCompare(b.name));
+  return items.slice(0, 80).map(({ mtimeMs, ...rest }) => rest);
+}
+
 function formatBytes(n) {
   const v = Number(n || 0);
   if (v >= 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB`;
@@ -264,7 +324,7 @@ function formatBytes(n) {
   return `${v} B`;
 }
 
-function renderGalleryHtml({ slug, files, livePort, previewDir }) {
+function renderGalleryHtml({ slug, files, livePort, previewDir, hasRoadwork = false, title = 'Operator Review Preview', subtitle = '', backHref = '', refreshHref = '/__files/' }) {
   const liveBanner = livePort
     ? `<div class="live-banner">
         <div><strong>🚀 Live Dev Server detected on port ${livePort}</strong><div class="sub">Interactive app is running at the root of this preview domain.</div></div>
@@ -288,16 +348,22 @@ function renderGalleryHtml({ slug, files, livePort, previewDir }) {
         </div>`
       )).join('')
     : `<div class="empty">
-        <p><strong>No preview files in <code>${escapeHtml(previewDir)}</code> yet.</strong></p>
-        <p class="sub">Ask Claude to save an HTML report, mockup, diagram, screenshot, or PDF into <code>${escapeHtml(previewDir)}</code> — or start a live dev server on port <code>3000</code>, <code>5173</code>, <code>4321</code>, or <code>8000</code>.</p>
+        <p><strong>No files in <code>${escapeHtml(previewDir)}</code> yet.</strong></p>
+        <p class="sub">Ask Claude to save a draft, HTML report, mockup, diagram, screenshot, or PDF into <code>${escapeHtml(previewDir)}</code> — or start a live dev server on port <code>3000</code>, <code>5173</code>, <code>4321</code>, or <code>8000</code>.</p>
       </div>`;
+
+  const navBtns = [
+    hasRoadwork && refreshHref === '/__files/' ? '<a class="btn" href="/__roadwork/">🛣️ Roadwork Docs</a>' : '',
+    backHref ? `<a class="btn" href="${escapeHtml(backHref)}">← Previews</a>` : '',
+    `<a class="btn" href="${escapeHtml(refreshHref)}">↻ Refresh</a>`,
+  ].filter(Boolean).join(' ');
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Preview — ${escapeHtml(slug)}</title>
+  <title>${escapeHtml(title)} — ${escapeHtml(slug)}</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
@@ -329,10 +395,10 @@ function renderGalleryHtml({ slug, files, livePort, previewDir }) {
   <div class="wrap">
     <header>
       <div>
-        <h1>🌐 Operator Review Preview <span class="pill">${escapeHtml(slug)}</span></h1>
-        <div class="sub">Private Cloudflare Tunnel review space · Files from <code>${escapeHtml(previewDir)}</code></div>
+        <h1>🌐 ${escapeHtml(title)} <span class="pill">${escapeHtml(slug)}</span></h1>
+        <div class="sub">${subtitle || `Private Cloudflare Tunnel review space · Files from <code>${escapeHtml(previewDir)}</code>`}</div>
       </div>
-      <a class="btn" href="/__files/">↻ Refresh</a>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${navBtns}</div>
     </header>
     ${liveBanner}
     <div class="list">${rows}</div>
@@ -341,8 +407,145 @@ function renderGalleryHtml({ slug, files, livePort, previewDir }) {
 </html>`;
 }
 
-function renderMarkdownDocHtml(relPath, rawMd) {
-  const escaped = escapeHtml(rawMd);
+function inlineMdToSafeHtml(rawLine) {
+  let s = escapeHtml(rawLine);
+  // Inline code first (protect content from bold/italic transforms)
+  const codeSpans = [];
+  s = s.replace(/`([^`]+)`/g, (_m, code) => {
+    const idx = codeSpans.length;
+    codeSpans.push(`<code>${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+  // Safe http/https links
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+  s = s.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codeSpans[Number(i)] || '');
+  return s;
+}
+
+export function markdownToSafeHtml(rawMd) {
+  const lines = String(rawMd || '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let inCode = false;
+  let codeLines = [];
+  let listTag = '';
+  let inTable = false;
+
+  const closeList = () => {
+    if (listTag) {
+      out.push(`</${listTag}>`);
+      listTag = '';
+    }
+  };
+  const closeTable = () => {
+    if (inTable) {
+      out.push('</tbody></table>');
+      inTable = false;
+    }
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^```/.test(line.trim())) {
+      closeList();
+      closeTable();
+      if (!inCode) {
+        inCode = true;
+        codeLines = [];
+      } else {
+        out.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+        inCode = false;
+        codeLines = [];
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+    const trimmed = line.trim();
+    if (!trimmed) {
+      closeList();
+      closeTable();
+      continue;
+    }
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      closeList();
+      closeTable();
+      out.push('<hr />');
+      continue;
+    }
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      closeList();
+      closeTable();
+      const lvl = hMatch[1].length;
+      out.push(`<h${lvl}>${inlineMdToSafeHtml(hMatch[2])}</h${lvl}>`);
+      continue;
+    }
+    // Simple GFM table detection
+    if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+      const nextTrimmed = (lines[i + 1] || '').trim();
+      const cells = trimmed.slice(1, -1).split('|').map((c) => c.trim());
+      if (!inTable && /^\|[\s:|-]+\|$/.test(nextTrimmed)) {
+        closeList();
+        out.push(`<table><thead><tr>${cells.map((c) => `<th>${inlineMdToSafeHtml(c)}</th>`).join('')}</tr></thead><tbody>`);
+        inTable = true;
+        i += 1; // skip separator row
+        continue;
+      }
+      if (inTable) {
+        out.push(`<tr>${cells.map((c) => `<td>${inlineMdToSafeHtml(c)}</td>`).join('')}</tr>`);
+        continue;
+      }
+    } else {
+      closeTable();
+    }
+    if (trimmed.startsWith('> ')) {
+      closeList();
+      out.push(`<blockquote>${inlineMdToSafeHtml(trimmed.slice(2))}</blockquote>`);
+      continue;
+    }
+    const ulMatch = line.match(/^\s*[-*+]\s+(.*)$/);
+    if (ulMatch) {
+      if (listTag !== 'ul') {
+        closeList();
+        out.push('<ul>');
+        listTag = 'ul';
+      }
+      let itemText = ulMatch[1];
+      if (/^\[[xX]\]\s+/.test(itemText)) {
+        itemText = `☑ ${itemText.replace(/^\[[xX]\]\s+/, '')}`;
+      } else if (/^\[\s\]\s+/.test(itemText)) {
+        itemText = `☐ ${itemText.replace(/^\[\s\]\s+/, '')}`;
+      }
+      out.push(`<li>${inlineMdToSafeHtml(itemText)}</li>`);
+      continue;
+    }
+    const olMatch = line.match(/^\s*\d+\.\s+(.*)$/);
+    if (olMatch) {
+      if (listTag !== 'ol') {
+        closeList();
+        out.push('<ol>');
+        listTag = 'ol';
+      }
+      out.push(`<li>${inlineMdToSafeHtml(olMatch[1])}</li>`);
+      continue;
+    }
+    closeList();
+    out.push(`<p>${inlineMdToSafeHtml(trimmed)}</p>`);
+  }
+  if (inCode) {
+    out.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+  }
+  closeList();
+  closeTable();
+  return out.join('\n');
+}
+
+function renderMarkdownDocHtml(relPath, rawMd, { backHref = '/__files/', backLabel = '← All Previews', badge = '' } = {}) {
+  const rendered = markdownToSafeHtml(rawMd);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -351,24 +554,42 @@ function renderMarkdownDocHtml(relPath, rawMd) {
   <title>${escapeHtml(relPath)}</title>
   <style>
     :root { color-scheme: dark; }
-    body { margin: 0; padding: 24px 18px 48px; background: #0d1117; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    .wrap { max-width: 860px; margin: 0 auto; }
-    .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid #21262d; }
-    .btn { padding: 5px 10px; border-radius: 6px; border: 1px solid #30363d; background: #21262d; color: #e6edf3; text-decoration: none; font-size: 12px; }
-    pre { white-space: pre-wrap; word-break: break-word; background: #161b22; border: 1px solid #30363d; border-radius: 9px; padding: 16px 18px; line-height: 1.55; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    body { margin: 0; padding: 24px 18px 56px; background: #0d1117; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .wrap { max-width: 880px; margin: 0 auto; }
+    .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 12px; margin-bottom: 18px; border-bottom: 1px solid #21262d; }
+    .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #1f6feb26; border: 1px solid #388bfd66; color: #79c0ff; margin-left: 8px; }
+    .btn { padding: 5px 10px; border-radius: 6px; border: 1px solid #30363d; background: #21262d; color: #e6edf3; text-decoration: none; font-size: 12px; cursor: pointer; }
+    .btn:hover { background: #30363d; }
+    article.md { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 22px 26px; line-height: 1.6; font-size: 14.5px; }
+    article.md h1, article.md h2, article.md h3, article.md h4 { color: #f0f6fc; margin: 1.25em 0 0.55em; line-height: 1.3; }
+    article.md h1 { font-size: 1.55em; border-bottom: 1px solid #21262d; padding-bottom: 0.3em; margin-top: 0.2em; }
+    article.md h2 { font-size: 1.25em; border-bottom: 1px solid #21262d; padding-bottom: 0.25em; }
+    article.md p { margin: 0.65em 0; }
+    article.md ul, article.md ol { margin: 0.6em 0; padding-left: 1.5em; }
+    article.md li { margin: 0.25em 0; }
+    article.md code { background: #21262d; padding: 2px 5px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; color: #79c0ff; }
+    article.md pre { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 13px 15px; overflow-x: auto; line-height: 1.5; }
+    article.md pre code { background: none; padding: 0; color: #e6edf3; font-size: 12.5px; }
+    article.md blockquote { margin: 0.8em 0; padding: 6px 14px; border-left: 3px solid #388bfd; color: #9ea7b3; background: #0d111766; border-radius: 0 6px 6px 0; }
+    article.md table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 13px; }
+    article.md th, article.md td { border: 1px solid #30363d; padding: 7px 10px; text-align: left; }
+    article.md th { background: #0d1117; color: #f0f6fc; }
+    article.md hr { border: 0; border-top: 1px solid #30363d; margin: 1.4em 0; }
+    article.md a { color: #58a6ff; text-decoration: none; }
+    article.md a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="bar">
-      <strong>📝 ${escapeHtml(relPath)}</strong>
-      <div style="display:flex;gap:8px">
-        <a class="btn" href="?raw=1">Raw</a>
+      <div><strong>📝 ${escapeHtml(relPath)}</strong>${badge ? `<span class="pill">${escapeHtml(badge)}</span>` : ''}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn" href="?raw=1">Raw .md</a>
         <a class="btn" href="?download=1">Download</a>
-        <a class="btn" href="/__files/">← All Previews</a>
+        <a class="btn" href="${escapeHtml(backHref)}">${escapeHtml(backLabel)}</a>
       </div>
     </div>
-    <pre>${escaped}</pre>
+    <article class="md">${rendered}</article>
   </div>
 </body>
 </html>`;
@@ -488,12 +709,68 @@ export function createPreviewServer({ isAuthorized } = {}) {
     }
 
     const slug = process.env.PROJECT_SLUG || 'claude-worker';
+    const roadworkDir = getRoadworkDir();
+    const hasRoadwork = fs.existsSync(roadworkDir);
+
+    // Read-only rendered Markdown viewer for Roadwork docs (/workspace/corhub/nexus/roadwork/**/*.md)
+    // Strictly .md files only (never config.json or non-markdown files) — works even while a dev server runs!
+    if (urlObj.pathname === '/__roadwork' || urlObj.pathname === '/__roadwork/') {
+      const includeArchive = urlObj.searchParams.get('all') === '1';
+      const rwDocs = listRoadworkDocs(roadworkDir, { includeArchive });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(renderGalleryHtml({
+        slug,
+        files: rwDocs,
+        livePort: null,
+        previewDir: roadworkDir,
+        hasRoadwork,
+        title: 'Roadwork Docs (Read-Only)',
+        subtitle: `Read-only Markdown viewer for <code>${escapeHtml(roadworkDir)}</code> (zero chat token reprint)`,
+        backHref: '/__files/',
+        refreshHref: '/__roadwork/',
+      }));
+    }
+
+    if (urlObj.pathname.startsWith('/__roadwork/')) {
+      const rel = urlObj.pathname.slice('/__roadwork/'.length);
+      const resolved = resolveSafeRoadworkMd(roadworkDir, rel);
+      if (!resolved) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end('Roadwork markdown document not found');
+      }
+      const isDownload = urlObj.searchParams.get('download') === '1';
+      const isRaw = urlObj.searchParams.get('raw') === '1';
+      const content = fs.readFileSync(resolved.realPath, 'utf8');
+      if (!isDownload && !isRaw) {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        return res.end(renderMarkdownDocHtml(rel, content, {
+          backHref: '/__roadwork/',
+          backLabel: '← Roadwork Docs',
+          badge: 'Read-Only',
+        }));
+      }
+      const headers = {
+        'Content-Type': MIME_TYPES['.md'],
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      };
+      if (isDownload) {
+        const baseName = path.basename(resolved.realPath).replace(/["\r\n]/g, '_');
+        headers['Content-Disposition'] = `attachment; filename="${baseName}"`;
+      }
+      res.writeHead(200, headers);
+      return res.end(content);
+    }
 
     // Always serve saved preview files under /__files/ (even when a live dev server is running!)
     if (urlObj.pathname === '/__files' || urlObj.pathname === '/__files/') {
       const summary = await getPreviewSummary({ forceFresh: true });
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(renderGalleryHtml({ slug, files: summary.files, livePort: summary.livePort, previewDir: summary.dir }));
+      return res.end(renderGalleryHtml({ slug, files: summary.files, livePort: summary.livePort, previewDir: summary.dir, hasRoadwork }));
     }
 
     if (urlObj.pathname.startsWith('/__files/')) {
@@ -511,7 +788,7 @@ export function createPreviewServer({ isAuthorized } = {}) {
     if (urlObj.pathname === '/' || urlObj.pathname === '') {
       const files = listPreviewFiles(previewDir);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(renderGalleryHtml({ slug, files, livePort: null, previewDir }));
+      return res.end(renderGalleryHtml({ slug, files, livePort: null, previewDir, hasRoadwork }));
     }
 
     const directRel = urlObj.pathname.slice(1);

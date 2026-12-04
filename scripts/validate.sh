@@ -2812,6 +2812,42 @@ try {
   assert.equal(stillFilesRes.status, 200);
   assert.equal(await stillFilesRes.text(), '<h1>Q4 Report</h1>');
 
+  // Rendered Markdown viewer for /workspace/preview/drafts/*.md and read-only /__roadwork/**/*.md (works even while dev server runs!)
+  fs.mkdirSync(path.join(previewDir, 'drafts'), { recursive: true });
+  fs.writeFileSync(path.join(previewDir, 'drafts', 'spec-draft.md'), '# Spec Draft\n\n- **Goal:** Save tokens\n- [x] Rendered cleanly\n');
+  const rwDir = path.join(tmpDir, 'roadwork-mock');
+  fs.mkdirSync(path.join(rwDir, 'atlases', 'core'), { recursive: true });
+  fs.writeFileSync(path.join(rwDir, 'charter.md'), '# Crew Charter\n\n| Key | Value |\n|---|---|\n| Stack | Go |\n');
+  fs.writeFileSync(path.join(rwDir, 'config.json'), '{"notify-token":"super-secret-must-never-serve"}');
+  process.env.ROADWORK_DIR = rwDir;
+
+  const rDraftHtml = await fetch(`${pvBase}/__files/drafts/spec-draft.md`, { headers: authHeaders });
+  assert.equal(rDraftHtml.status, 200);
+  const draftHtml = await rDraftHtml.text();
+  assert.match(draftHtml, /<h1>Spec Draft<\/h1>/);
+  assert.match(draftHtml, /<strong>Goal:<\/strong>/);
+
+  const rRwIndex = await fetch(`${pvBase}/__roadwork/`, { headers: authHeaders });
+  assert.equal(rRwIndex.status, 200);
+  const rwIndexHtml = await rRwIndex.text();
+  assert.match(rwIndexHtml, /charter\.md/);
+  assert.ok(!rwIndexHtml.includes('config.json'), 'roadwork gallery must never list config.json');
+
+  const rRwDoc = await fetch(`${pvBase}/__roadwork/charter.md`, { headers: authHeaders });
+  assert.equal(rRwDoc.status, 200);
+  const rwDocHtml = await rRwDoc.text();
+  assert.match(rwDocHtml, /<h1>Crew Charter<\/h1>/);
+  assert.match(rwDocHtml, /<td>Stack<\/td>/);
+
+  const rRwRaw = await fetch(`${pvBase}/__roadwork/charter.md?raw=1`, { headers: authHeaders });
+  assert.equal(rRwRaw.status, 200);
+  assert.match(await rRwRaw.text(), /^# Crew Charter/);
+
+  // Non-markdown files (like config.json holding notify-token) MUST be blocked!
+  const rRwCfg = await fetch(`${pvBase}/__roadwork/config.json`, { headers: authHeaders });
+  assert.equal(rRwCfg.status, 404);
+  delete process.env.ROADWORK_DIR;
+
   console.log('Operator Review Preview Server tests passed!');
 } finally {
   delete process.env.PREVIEW_APP_PORT;
