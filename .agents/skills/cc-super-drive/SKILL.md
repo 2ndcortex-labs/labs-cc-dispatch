@@ -192,6 +192,12 @@ Every worker container installs non-blocking Claude Code lifecycle hooks in `/wo
 
 *(Fine-grained control: `./scripts/wait-for-claude.sh "${PROJECT_SLUG}" --state`, `--after-seq <N>`, and `--wait-for-resume` remain available whenever you send input manually or pause for operator intervention. To explicitly pause a crew and ask the Operator a question on CC Dispatch with an inline reply box, run `./scripts/request-feedback.sh "${PROJECT_SLUG}" "<question>" --wait --max-wait 600`.)*
 
+### Model Efficiency & Cache-Aware Switching
+Be actively mindful of Claude 5h/7d plan quota and metered API/OpenRouter spend on every shift:
+- **Match model to phase, not single turns:** Switching models mid-session invalidates Claude Code's prompt cache. Send `/model sonnet` or `/model opus` via `send-and-wait.sh` at **phase transitions, fresh/compacted sessions, or multi-step streaks** (e.g., `sonnet` for Utility chores or Roadwork `routine`/`some` streaks like ingest/inventory/nav/archive; `opus` for heavy architecture, `/roadwork-specplan`, and `/roadwork-make`) — **do not** flip models for a single tiny turn on a hot context.
+- **Keep context lean:** Run `/compact` (or start a fresh session at clean task boundaries) rather than carrying a 150k+ token context into routine tasks. Never ask CC/Fore to reprint files you can read via `/files` MCP.
+- **Respond to quota & billing mode:** On crews showing high 5h/7d usage in Dispatch — or metered `anthropic-api` / `openrouter` crews — default to `sonnet` and reserve `opus` strictly for heavy judgement steps (see `shared/PLAYBOOK.md` §7 and `references/roadwork-engagement.md`).
+
 ## 6. Human Web Terminal (`/terminal`) & Super Control (`/control`)
 - Share **`https://${WORKER_HOST}/terminal`** when the user wants to view or type in the live `claude-work` tmux session in their browser.
 - Share **`https://${WORKER_HOST}/control`** when the user wants a one-tap mobile/browser toggle to pause or resume Super writes (even while Claude is mid-turn). Direct prompts sent from Claude Remote Control or `/terminal` also trigger **Auto-Pause** automatically (announcing `⏸ Super paused` in chat), and the user can send `/cc-super-pause` or `/cc-super-resume` directly in Claude chat.

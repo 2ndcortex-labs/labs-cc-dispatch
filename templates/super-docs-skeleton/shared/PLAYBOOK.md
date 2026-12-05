@@ -84,3 +84,18 @@ Because another Super on a different tool or host may take the next shift:
 
 ### `🔧 Utility` (`bare`) Crews
 - Seed `/workspace/charter.md` (referenced from `/workspace/CLAUDE.md`), direct work cleanly in `/workspace` in verifiable milestones, and escalate on irreversible/external actions per Section 3 above.
+
+---
+
+## 7. Model Efficiency & Cache-Aware Switching
+
+Supers are actively responsible for conserving Claude 5h/7d plan quota and metered API/OpenRouter spend without sacrificing engineering quality:
+
+- **Default model tiers:**
+  - **`🚧 Roadwork` crews:** Configure Roadwork's model-cue keys during setup (`model-heavy` = `opus`, `model-some` = `sonnet`, `model-routine` = `sonnet`; subagent Workers stay tiered at `finder` = `haiku`, `reader`/`explorer`/`researcher` = `sonnet`, `builder`/`reviewer` = `opus`).
+  - **`🔧 Utility` crews:** Run on `sonnet` by default; escalate to `opus` only for hard architecture, tricky multi-file debugging, or deep specs.
+- **Cache-aware switching (no thrashing):** Switching models mid-session invalidates the prompt cache. Switch Fore/CC via `/model <family>` at **phase boundaries, fresh/compacted sessions, or multi-step streaks** (e.g., switching to `sonnet` for a deferring `&&` chain of ingest/nav/archive steps, or escalating to `opus` before `/roadwork-specplan` and `/roadwork-make`) — **never** flip models for a single short turn on a warm, large context.
+- **Context & token hygiene:**
+  - Use `/compact` — or start a fresh session at clean task boundaries (Roadwork keeps all state and parked questions on disk in `nexus/roadwork/`) — instead of dragging a 150k+ context through routine work.
+  - Leave Roadwork `review-mode` unset (`file` default), read written docs via `/files` MCP instead of asking Fore to print them in chat, and batch independent commands with ` && ` deferring chains.
+- **Quota & billing pressure:** When Dispatch reports high 5h/7d plan usage — or whenever a crew runs in metered `anthropic-api` / `openrouter` billing mode — bias aggressively toward `sonnet` and reserve `opus` strictly for heavy judgement steps.
