@@ -30,9 +30,11 @@ No setting in `nexus/roadwork/config.json` is required. Only run `/roadwork-conf
 - **Org guidebook template store:** `/roadwork-config guidebook-templates <repo-url>` *(note: `templates.mjs` shallow-clones into system `/tmp`, so private template repos require a GitHub token covering that owner)*.
 - **Project standards folders:** `/roadwork-config standards-folders <path1> [<path2> ...]` *(paths relative to project root)*.
 - **Worker model overrides:** `/roadwork-config subagent-<worker> <family>` *(defaults: `reader`/`explorer`/`researcher` = `sonnet`, `finder` = `haiku`, `builder`/`reviewer` = `opus`; `fable` is reserved for Fore and refused for workers)*.
+- **Model cue overrides:** `/roadwork-config model-heavy <family>`, `model-some <family>`, `model-routine <family>`, and `/roadwork-config task-ratings <skill>=<level> [...]` *(advisory cue printed above `O1`; unset prints only the rating; Fore never switches models itself)*.
 - **Token-saving file review (`review-mode` + read-only Preview Viewer):**
   - Roadwork's `review-mode` defaults to **`file`** (when unset in `config.json`), so Fore cites written register paths in `nexus/roadwork/` instead of printing entire authored docs verbatim in chat — leave it unset (never set `review-mode chat` unless explicitly requested).
   - **Never** ask Fore to print existing Roadwork docs (`charter.md`, `atlas.md`, `vision.md`, `spec.md`, `plan.md`, `GATES.md`, `ordering.md`) into chat — always read them directly via `/files` MCP to save Crew output tokens and context window.
+  - **Always inspect cited files before accepting:** When Fore returns a `review-mode: file` hand-back (path + 1-line summary after `/roadwork-specplan`, `/roadwork-atlas`, `/roadwork-destination`, `/roadwork-map`, `/roadwork-guidebook`, or a deferring chain), read the written `nexus/roadwork/...` file(s) via `/files` MCP before replying `spec accepted` / `O1` — never rubber-stamp from the 1-line summary.
   - Every Crew's private preview origin renders **all Roadwork Markdown docs read-only** directly from `nexus/roadwork/` at **`https://<slug>-preview.<domain>/__roadwork/<relPath>`** (and index sorted newest-first at `/__roadwork/`, with `config.json` hard-blocked). Attach those links in `request-feedback.sh` checkpoints so the human Operator reviews cleanly rendered docs in the browser instead of chat walls.
 - **External-wait webhooks to CC Dispatch (`notify-url` / `status-url`):** To surface Roadwork `external` waits directly on CC Dispatch (with 1-click Operator clearing), configure:
   - `/roadwork-config notify-url https://cc-dispatch.<domain>/api/roadwork/notify/<slug>`
@@ -116,8 +118,10 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
 
 1. **Orient on Shift Start / Resume:**
    - Run **`/roadwork-inventory`** (read-only) to inspect every open Atlas, Destination, waypoint progress, and open Work Item with its exact next step.
-2. **Use Native Roadwork Shorthand:**
+2. **Use Native Roadwork Shorthand & Chains:**
    - **Offers:** Take any offer from Fore's **latest** reply by sending its number alone (`O1`, `O2`, ...). Older offer numbers expire on the next reply.
+   - **Deferring chains (`&&`) & parked questions:** Join independent invocations on one line with ` && ` (e.g. `/roadwork-specplan feature/a && /roadwork-specplan feature/b` or `/roadwork-make feature/a given spec accepted && /roadwork-make feature/b given spec accepted`) to run multiple items in a single `send-and-wait.sh` turn. Fore runs each unit as far as it can without stopping, **parks** approvals (`spec accepted` and Operator review gates `G<n> accepted`), skips units that depend on a parked/failed/held unit, holds interviews to the end (one at a time), and hands back once with an answer-all `O1` chain + `except:` twin. Parked questions persist on disk in `nexus/roadwork/` and re-appear in back offers (9 states, surviving restarts/compactions).
+   - **Model cue line:** Fore prints an advisory model-cue line above `O1` (`heavy` / `some` / `routine` or configured model / `stay`). **Nothing waits on it** — never treat it as a question. When conserving 5h/7d plan quota (or when opted-in via `PLAYBOOK_local.md`), you may honor it via `/model <family>` (e.g. `sonnet` for `routine` tasks, `opus` for `heavy` tasks) before sending the next command.
    - **Interview rounds:** Reply with `go with recos` or `go with recos except: <short-name>: <answer>`.
    - **Plain instructions:** Sending a plain work instruction automatically triggers `/roadwork-ingest` and stops with an interview offer — never expect Fore to jump straight into editing code.
    - **Questions / lookups / reports:** Not work — ask freely without filing anything.
@@ -125,7 +129,7 @@ An **Atlas** (`atlases/<atlas-slug>/`) is the highest-order container above dest
 3. **Follow the Exact Per-Item Chain (Autonomous Within Approved Destinations):**
    - `/roadwork-ingest` *(files item, stops)* →
    - `/roadwork-intentify <ref>` *(interview rounds → `confirm`)* →
-   - `/roadwork-specplan <ref>` *(writes `spec.md` + `plan.md` + runs multi-reviewer pass → review against `northstar.md`/`manifesto.md`/`charter.md`, then reply **`spec accepted`** — **accepting a spec is NOT a go!**)* →
+   - `/roadwork-specplan <ref>` *(writes `spec.md` + `plan.md` + runs multi-reviewer pass → read both files via `/files` MCP against `northstar.md`/`manifesto.md`/`charter.md`, then reply **`spec accepted`** or `/roadwork-make <ref> given spec accepted` — **accepting a spec alone is NOT a go!**)* →
    - `/roadwork-make <ref>` *(or `"build"` — explicit go; runs build under `/unlazy` and `GATES.md`)* →
    - `/roadwork-verify-and-archive <ref>` *(inspect verified gate output & `/workspace/preview/` artifacts, then confirm archive as `shipped`)*.
 4. **Default Operator Checkpoint #3 — Target Repo Push:**
